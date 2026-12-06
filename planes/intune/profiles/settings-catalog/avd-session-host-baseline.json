@@ -1,0 +1,40 @@
+{
+  "name": "[avd-ops] AVD Multi-Session Host Baseline (RDP UDP, Session Limits)",
+  "description": "Declarative Settings Catalog baseline for Azure Virtual Desktop Windows Enterprise multi-session hosts.",
+  "platforms": "windows10",
+  "technologies": "mdm",
+  "settings": [
+    {
+      "settingId": "device_vendor_msft_policy_config_admx_terminalserver_ts_sessions_disconnected_timeout_2",
+      "value": "device_vendor_msft_policy_config_admx_terminalserver_ts_sessions_disconnected_timeout_2_1",
+      "children": [
+        {
+          "settingId": "device_vendor_msft_policy_config_admx_terminalserver_ts_sessions_disconnected_timeout_2_ts_sessions_enddisconnected",
+          "value": "device_vendor_msft_policy_config_admx_terminalserver_ts_sessions_disconnected_timeout_2_ts_sessions_enddisconnected_7200000"
+        }
+      ]
+    },
+    {
+      "settingId": "device_vendor_msft_policy_config_admx_terminalserver_ts_sessions_idle_limit_2",
+      "value": "device_vendor_msft_policy_config_admx_terminalserver_ts_sessions_idle_limit_2_1",
+      "children": [
+        {
+          "settingId": "device_vendor_msft_policy_config_admx_terminalserver_ts_sessions_idle_limit_2_ts_sessions_idlelimittext",
+          "value": "device_vendor_msft_policy_config_admx_terminalserver_ts_sessions_idle_limit_2_ts_sessions_idlelimittext_3600000"
+        }
+      ]
+    },
+    {
+      "settingId": "device_vendor_msft_policy_config_admx_terminalserver_ts_session_end_on_limit_2",
+      "value": "device_vendor_msft_policy_config_admx_terminalserver_ts_session_end_on_limit_2_1"
+    },
+    {
+      "settingId": "device_vendor_msft_policy_config_admx_terminalserver_ts_client_turn_off_udp",
+      "value": "device_vendor_msft_policy_config_admx_terminalserver_ts_client_turn_off_udp_0"
+    },
+    {
+      "settingId": "device_vendor_msft_policy_config_admx_terminalserver_ts_time_zone",
+      "value": "device_vendor_msft_policy_config_admx_terminalserver_ts_time_zone_1"
+    }
+  ]
+}
