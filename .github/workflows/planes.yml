@@ -1,0 +1,172 @@
+name: planes
+
+on:
+  pull_request:
+    paths:
+      - 'planes/**'
+      - 'contracts/**'
+      - '.github/workflows/planes.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'planes/**'
+      - 'contracts/**'
+      - '.github/workflows/planes.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      entra: ${{ steps.filter.outputs.entra }}
+      intune: ${{ steps.filter.outputs.intune }}
+      m365: ${{ steps.filter.outputs.m365 }}
+      power-platform: ${{ steps.filter.outputs.power-platform }}
+      networking: ${{ steps.filter.outputs.networking }}
+      security: ${{ steps.filter.outputs.security }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
+        id: filter
+        with:
+          filters: |
+            entra:
+              - 'planes/entra/**'
+              - 'contracts/**'
+              - '.github/workflows/planes.yml'
+            intune:
+              - 'planes/intune/**'
+              - 'contracts/**'
+              - '.github/workflows/planes.yml'
+            m365:
+              - 'planes/m365/**'
+              - 'contracts/**'
+              - '.github/workflows/planes.yml'
+            power-platform:
+              - 'planes/power-platform/**'
+              - 'contracts/**'
+              - '.github/workflows/planes.yml'
+            networking:
+              - 'planes/networking/**'
+              - 'contracts/**'
+              - '.github/workflows/planes.yml'
+            security:
+              - 'planes/security/**'
+              - 'contracts/**'
+              - '.github/workflows/planes.yml'
+
+  entra:
+    needs: changes
+    if: needs.changes.outputs.entra == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install pytest jsonschema
+      - run: pytest tests
+        working-directory: planes/entra
+      - name: Pester
+        shell: pwsh
+        working-directory: planes/entra
+        run: |
+          if (-not (Get-Module -ListAvailable -Name Pester | Where-Object Version -ge '5.0.0')) {
+            Install-Module Pester -MinimumVersion 5.0.0 -Force -Scope CurrentUser
+          }
+          Invoke-Pester -Path tests -CI
+
+  intune:
+    needs: changes
+    if: needs.changes.outputs.intune == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install pytest jsonschema
+      - run: pytest tests
+        working-directory: planes/intune
+      - name: Pester
+        shell: pwsh
+        working-directory: planes/intune
+        run: |
+          if (-not (Get-Module -ListAvailable -Name Pester | Where-Object Version -ge '5.0.0')) {
+            Install-Module Pester -MinimumVersion 5.0.0 -Force -Scope CurrentUser
+          }
+          Invoke-Pester -Path tests -CI
+
+  m365:
+    needs: changes
+    if: needs.changes.outputs.m365 == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install pytest jsonschema
+      - run: pytest tests
+        working-directory: planes/m365
+      - name: Pester
+        shell: pwsh
+        working-directory: planes/m365
+        run: |
+          if (-not (Get-Module -ListAvailable -Name Pester | Where-Object Version -ge '5.0.0')) {
+            Install-Module Pester -MinimumVersion 5.0.0 -Force -Scope CurrentUser
+          }
+          Invoke-Pester -Path tests -CI
+
+  power-platform:
+    needs: changes
+    if: needs.changes.outputs.power-platform == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install pytest jsonschema
+      - run: pytest tests
+        working-directory: planes/power-platform
+      - name: Pester
+        shell: pwsh
+        working-directory: planes/power-platform
+        run: |
+          if (-not (Get-Module -ListAvailable -Name Pester | Where-Object Version -ge '5.0.0')) {
+            Install-Module Pester -MinimumVersion 5.0.0 -Force -Scope CurrentUser
+          }
+          Invoke-Pester -Path tests -CI
+
+  networking:
+    needs: changes
+    if: needs.changes.outputs.networking == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Pester
+        shell: pwsh
+        working-directory: planes/networking
+        run: |
+          if (-not (Get-Module -ListAvailable -Name Pester | Where-Object Version -ge '5.0.0')) {
+            Install-Module Pester -MinimumVersion 5.0.0 -Force -Scope CurrentUser
+          }
+          Invoke-Pester -Path tests -CI
+
+  security:
+    needs: changes
+    if: needs.changes.outputs.security == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Pester
+        shell: pwsh
+        working-directory: planes/security
+        run: |
+          if (-not (Get-Module -ListAvailable -Name Pester | Where-Object Version -ge '5.0.0')) {
+            Install-Module Pester -MinimumVersion 5.0.0 -Force -Scope CurrentUser
+          }
+          Invoke-Pester -Path tests -CI

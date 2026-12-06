@@ -27,8 +27,8 @@
     "avd-entra": {
       "repo": "avd-ops/avd-entra",
       "url": "https://github.com/avd-ops/avd-entra",
-      "commit": "e161f2684dcaa55fe0c052cfb391cb77fb5972e3",
-      "shortCommit": "e161f26",
+      "commit": "ad6c3815c683386e9ba09660a61bb34959b6c092",
+      "shortCommit": "ad6c381",
       "entryPoint": "scripts/Deploy-AvdEntra.ps1",
       "teardownScript": "scripts/Remove-AvdEntra.ps1",
       "handoffManifest": "entra-manifest.json",
@@ -41,8 +41,8 @@
     "avd-intune": {
       "repo": "avd-ops/avd-intune",
       "url": "https://github.com/avd-ops/avd-intune",
-      "commit": "ca4169f6ead73ecf40014b9d47b18b151a614572",
-      "shortCommit": "ca4169f",
+      "commit": "792042d17e36a6483f5e46249b738b81837f332c",
+      "shortCommit": "792042d",
       "entryPoint": "scripts/Deploy-AvdIntune.ps1",
       "teardownScript": "scripts/Remove-AvdIntune.ps1",
       "consumes": [
@@ -58,8 +58,8 @@
     "avd-m365": {
       "repo": "avd-ops/avd-m365",
       "url": "https://github.com/avd-ops/avd-m365",
-      "commit": "c8876d24b7936d476243c0609f01e5dc20cbe931",
-      "shortCommit": "c8876d2",
+      "commit": "0734ae42b8620c18c3d377df2928086fe6d4479a",
+      "shortCommit": "0734ae4",
       "entryPoint": "scripts/Deploy-AvdM365.ps1",
       "teardownScript": "scripts/Remove-AvdM365.ps1",
       "consumes": [
@@ -92,8 +92,8 @@
     "avd-power-platform": {
       "repo": "avd-ops/avd-power-platform",
       "url": "https://github.com/avd-ops/avd-power-platform",
-      "commit": "cccf46ac00bb396c7c4d59488ee3d085c1b752f2",
-      "shortCommit": "cccf46a",
+      "commit": "24eb1ce082291122389ef72de3e1bd0d741db70e",
+      "shortCommit": "24eb1ce",
       "entryPoint": "scripts/Deploy-AvdPowerPlatform.ps1",
       "teardownScript": "scripts/Remove-AvdPowerPlatform.ps1",
       "consumes": [
@@ -110,8 +110,8 @@
     "avd-networking": {
       "repo": "avd-ops/avd-networking",
       "url": "https://github.com/avd-ops/avd-networking",
-      "commit": "db03780cbbb96243500bc3caf17e92313f31397c",
-      "shortCommit": "db03780",
+      "commit": "ffcb5361cc86e9d24d17a14b67b0159cef7c630f",
+      "shortCommit": "ffcb536",
       "entryPoint": "scripts/deploy/deploy.sh",
       "teardownScript": null,
       "handoffManifest": "networking-outputs.json",
@@ -131,7 +131,7 @@
     "schemas/azure-outputs.schema.json": "7fa5106e10c39b802fcc062c970694d72e946607737456f5d9bfd239fbf6ea86",
     "schemas/entra-manifest.schema.json": "423aa7fae703c7bf866f48fb599955d26f03151db0723d4389ac6fef984fa4b9",
     "schemas/fact-register.schema.json": "9d1174812123da87439595bb5f3727758655a89d1cf2ad4d9553861c4b328eb5",
-    "schemas/intune-manifest.schema.json": "59b4a2a1aa985df16ff412d8fa3973217d9a712dab22d1cd23bef30ec8745f7f",
+    "schemas/intune-manifest.schema.json": "ab1a9533784de78acbe8e7b09853d444c936cbd3e0c389a011b60feb4b82aaed",
     "schemas/m365-manifest.schema.json": "5cb1ccb9a64e5e67589a92c20f46d48a3992204463f988027090e31638cbfa5b",
     "schemas/networking-outputs.schema.json": "46721667d940c923f6864f4e02af56bfd9c99d722435af06339aeb76ca856020",
     "schemas/power-platform-manifest.schema.json": "5a02ee2bf4fdf9c0b87fd9f3801b5c00baa14ac6061584d5b4f06bfc74dd2702",

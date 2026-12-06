@@ -187,11 +187,19 @@ function Resolve-AvdControlPlaneRepo {
   [CmdletBinding(SupportsShouldProcess)]
   param(
     [Parameter(Mandatory)][pscustomobject] $Plane,
+    [string] $RepoRoot,
     [string] $WorkspaceRoot,
     [string] $SiblingRoot,
     [switch] $NoCheckout,
     [switch] $IsDryRun
   )
+  if ($RepoRoot -and $Plane.PSObject.Properties['localPath'] -and $Plane.localPath) {
+    $localCandidate = Join-Path $RepoRoot $Plane.localPath
+    if (Test-Path -LiteralPath $localCandidate) {
+      return [IO.Path]::GetFullPath($localCandidate)
+    }
+  }
+
   $siblingPath = Join-Path $SiblingRoot $Plane.name
   $candidates = @()
   if ($WorkspaceRoot) {
@@ -531,6 +539,7 @@ foreach ($planeId in $sequenceOrder) {
 
   $planeRepoDir = Resolve-AvdControlPlaneRepo `
     -Plane $plane `
+    -RepoRoot $repoRoot `
     -WorkspaceRoot $WorkspaceDirectory `
     -SiblingRoot $repoParent `
     -NoCheckout:$SkipCheckout `
@@ -568,7 +577,7 @@ foreach ($planeId in $sequenceOrder) {
       if ($DryRun -and (-not (Test-Path -LiteralPath $runManifestPath) -or -not $teardownScriptPath -or -not (Test-Path -LiteralPath $teardownScriptPath))) {
         Write-Host "  [DRY-RUN] Run manifest '$runManifestPath' or script not present; skipping $($plane.name) teardown." -ForegroundColor DarkGray
       }
-      elseif ($PSCmdlet.ShouldProcess("$($plane.name) ($NamePrefix-$Environment)", 'Remove control plane resources')) {
+      elseif ($DryRun -or $PSCmdlet.ShouldProcess("$($plane.name) ($NamePrefix-$Environment)", 'Remove control plane resources')) {
         Push-Location $planeRepoDir
         try {
           $tdArgs = @{
@@ -578,6 +587,7 @@ foreach ($planeId in $sequenceOrder) {
           }
           $tdCmd = Get-Command $teardownScriptPath -ErrorAction SilentlyContinue
           if ($tdCmd -and $tdCmd.Parameters.ContainsKey('Cloud')) { $tdArgs['Cloud'] = $Cloud }
+          if ($DryRun -and $tdCmd -and $tdCmd.Parameters.ContainsKey('Confirm')) { $tdArgs['Confirm'] = $false }
           & $teardownScriptPath @tdArgs | Out-Null
         }
         finally {
@@ -763,7 +773,7 @@ foreach ($planeId in $sequenceOrder) {
           throw "avd-azure deployment failed with exit code $LASTEXITCODE."
         }
         if (-not (Test-Path -LiteralPath $handoffPath)) {
-          Write-AvdAzureOutputManifest -OutputPath $handoffPath -Prefix $NamePrefix -EnvName $Environment -Region $Location -CloudName $Cloud -SubId $SubscriptionId
+          throw "Live Azure deployment did not emit required handoff manifest '$handoffPath'."
         }
       }
     }

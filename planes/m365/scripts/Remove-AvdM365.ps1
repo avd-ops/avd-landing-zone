@@ -68,7 +68,7 @@ function Test-AvdM365CloudBoundary {
     }
     if ($null -ne $azCtxCmd) {
         $azCtx = & $azCtxCmd -ErrorAction SilentlyContinue
-        if ($null -ne $azCtx -and $null -ne $azCtx.Environment -and -not [string]::IsNullOrWhiteSpace([string]$azCtx.Environment.Name)) {
+        if ($null -ne $azCtx -and $azCtx.PSObject.Properties['Environment'] -and $null -ne $azCtx.Environment -and $azCtx.Environment.PSObject.Properties['Name'] -and -not [string]::IsNullOrWhiteSpace([string]$azCtx.Environment.Name)) {
             $activeAzEnv = [string]$azCtx.Environment.Name
             if ($activeAzEnv -ne $expectedAzEnv) {
                 throw "Cloud boundary mismatch: active Az context environment '$activeAzEnv' does not match target cloud '$TargetCloud' ('$expectedAzEnv')."
@@ -82,7 +82,7 @@ function Test-AvdM365CloudBoundary {
     }
     if ($null -ne $mgCtxCmd) {
         $mgCtx = & $mgCtxCmd -ErrorAction SilentlyContinue
-        if ($null -ne $mgCtx -and -not [string]::IsNullOrWhiteSpace([string]$mgCtx.Environment)) {
+        if ($null -ne $mgCtx -and $mgCtx.PSObject.Properties['Environment'] -and -not [string]::IsNullOrWhiteSpace([string]$mgCtx.Environment)) {
             $activeMgEnv = [string]$mgCtx.Environment
             if ($activeMgEnv -ne $expectedEntraEnv) {
                 throw "Cloud boundary mismatch: active MgGraph environment '$activeMgEnv' does not match target cloud '$TargetCloud' ('$expectedEntraEnv'). Use Connect-MgGraph -Environment $expectedEntraEnv."
