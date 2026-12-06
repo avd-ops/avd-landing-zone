@@ -129,7 +129,7 @@ function Assert-AvdCloudBoundary {
 
     if (Get-Command -Name 'Get-AzContext' -ErrorAction SilentlyContinue) {
         $azCtx = Get-AzContext -ErrorAction SilentlyContinue
-        if ($null -ne $azCtx -and $null -ne $azCtx.Environment -and -not [string]::IsNullOrWhiteSpace([string]$azCtx.Environment.Name)) {
+        if ($null -ne $azCtx -and $azCtx.PSObject.Properties['Environment'] -and $null -ne $azCtx.Environment -and $azCtx.Environment.PSObject.Properties['Name'] -and -not [string]::IsNullOrWhiteSpace([string]$azCtx.Environment.Name)) {
             if ([string]$azCtx.Environment.Name -ne $CloudEnv.psEnvironmentName) {
                 throw "Cloud mismatch: active Az PowerShell environment '$($azCtx.Environment.Name)' does not match expected '$($CloudEnv.psEnvironmentName)' for cloud '$($CloudEnv.id)'."
             }
@@ -138,7 +138,7 @@ function Assert-AvdCloudBoundary {
 
     if (Get-Command -Name 'Get-MgContext' -ErrorAction SilentlyContinue) {
         $mgCtx = Get-MgContext -ErrorAction SilentlyContinue
-        if ($null -ne $mgCtx -and -not [string]::IsNullOrWhiteSpace([string]$mgCtx.Environment)) {
+        if ($null -ne $mgCtx -and $mgCtx.PSObject.Properties['Environment'] -and -not [string]::IsNullOrWhiteSpace([string]$mgCtx.Environment)) {
             if ([string]$mgCtx.Environment -ne $CloudEnv.entraEnvironment) {
                 throw "Cloud mismatch: active Microsoft Graph environment '$($mgCtx.Environment)' does not match expected '$($CloudEnv.entraEnvironment)' for cloud '$($CloudEnv.id)'."
             }
@@ -268,7 +268,7 @@ if (-not $cloudExplicit) {
     }
     elseif (Get-Command -Name 'Get-AzContext' -ErrorAction SilentlyContinue) {
         $azCtx = Get-AzContext -ErrorAction SilentlyContinue
-        if ($null -ne $azCtx -and $null -ne $azCtx.Environment -and [string]$azCtx.Environment.Name -eq 'AzureUSGovernment') {
+        if ($null -ne $azCtx -and $azCtx.PSObject.Properties['Environment'] -and $null -ne $azCtx.Environment -and $azCtx.Environment.PSObject.Properties['Name'] -and [string]$azCtx.Environment.Name -eq 'AzureUSGovernment') {
             $Cloud = 'usgov'
         }
     }

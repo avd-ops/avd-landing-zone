@@ -67,7 +67,7 @@ if ($cloudExplicit -and -not [string]::IsNullOrWhiteSpace($manifestCloud) -and $
 $cloudEnv = Resolve-AvdCloudEnvironment -CloudProfile $Cloud
 if (Get-Command -Name 'Get-AzContext' -ErrorAction SilentlyContinue) {
     $azCtx = Get-AzContext -ErrorAction SilentlyContinue
-    if ($null -ne $azCtx -and $null -ne $azCtx.Environment -and -not [string]::IsNullOrWhiteSpace([string]$azCtx.Environment.Name)) {
+    if ($null -ne $azCtx -and $azCtx.PSObject.Properties['Environment'] -and $null -ne $azCtx.Environment -and $azCtx.Environment.PSObject.Properties['Name'] -and -not [string]::IsNullOrWhiteSpace([string]$azCtx.Environment.Name)) {
         if ([string]$azCtx.Environment.Name -ne $cloudEnv.psEnvironmentName) {
             throw "Cloud mismatch: active Az PowerShell environment '$($azCtx.Environment.Name)' does not match expected '$($cloudEnv.psEnvironmentName)' for cloud '$($cloudEnv.id)'."
         }
