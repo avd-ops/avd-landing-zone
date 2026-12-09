@@ -49,6 +49,7 @@ Add a lesson whenever a real run fails for a reason the tests didn't catch. The 
 | 0041 | [Single-key hashtable unrolling and `[OrderedDictionary]` key wrapping in PowerShell](0041-single-key-hashtable-unrolling.md) | PowerShell | #132 | Pester (`Recovery.Tests.ps1`) + offline scenario (`Recovery.Scenario.ps1`) |
 | 0042 | [Referencing a module loop `.outputs` inside a `var` comprehension fails `BCP182`](0042-bicep-var-module-outputs-bcp182.md) | Bicep | — | CI Bicep lint + Template test (`cm-resource-parent`) |
 | 0043 | [A new Log Analytics workspace can outpace Insights DCR/alert validation, and -Fix KV recovery can recreate extra rg-&lt;prefix&gt;-&lt;env&gt;-* groups](0043-law-propagation-retry-and-extra-rg-teardown.md) | deploy.sh, Cleanup | — | Offline scenarios: Deploy (`law-retry`) + PostDeployment (`remove-lz`) |
+| 0044 | [`[decimal]$double` in .NET 10+ keeps binary tail digits, breaking batch hashes across PowerShell versions](0044-batch-hash-dotnet10-decimal.md) | Sandbox runs, PowerShell | — | Pester (`SandboxRuns.Tests.ps1`: v1 golden hash and binary float precision) |
 
 ## Template
 
