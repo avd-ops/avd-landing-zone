@@ -450,7 +450,9 @@ function Write-AvdRecordStoreBlob {
   param([Parameter(Mandatory)] $Context, [Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)][string] $Path, [string] $ETag)
   $client = (Get-AzStorageContainer -Name $script:RecordsContainer -Context $Context -ErrorAction Stop).BlobContainerClient.GetBlobClient($Name)
   $conditions = [Azure.Storage.Blobs.Models.BlobRequestConditions]::new()
-  if ($ETag) { $conditions.IfMatch = [Azure.ETag]::new($ETag) } else { $conditions.IfNoneMatch = [Azure.ETag]::All }
+  # Az.Accounts isolates Azure.Core.dll in its own AssemblyLoadContext, so [Azure.ETag] fails by name; resolve it via IfMatch's Nullable<T>.
+  $etagType = $conditions.GetType().GetProperty('IfMatch').PropertyType.GetGenericArguments()[0]
+  if ($ETag) { $conditions.IfMatch = $etagType::new($ETag) } else { $conditions.IfNoneMatch = $etagType::All }
   $options = [Azure.Storage.Blobs.Models.BlobUploadOptions]::new()
   $options.Conditions = $conditions
   $stream = [IO.File]::OpenRead($Path)

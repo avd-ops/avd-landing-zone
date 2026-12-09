@@ -204,6 +204,11 @@ Describe 'Records store sync' {
     { Save-AvdRunRecordStore -Store ([pscustomobject]@{ path = $A; context = $null; local = $true }) } | Should -Not -Throw
     $script:Blobs.Count | Should -Be 0
   }
+  It 'avoids direct [Azure.ETag] type literals so isolated Az.Accounts AssemblyLoadContexts work' {
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot/../../scripts/ops/AvdSpend.psm1", [ref]$null, [ref]$null)
+    $etagTypes = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.TypeExpressionAst] -and $n.TypeName.FullName -eq 'Azure.ETag' }, $true))
+    $etagTypes.Count | Should -Be 0
+  }
 }
 
 Describe 'Items' {
