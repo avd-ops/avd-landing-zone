@@ -477,6 +477,12 @@ Describe 'Resuming after Cloud Shell drops' {
     Format-AvdBatchTime '2026-10-21T01:05:00Z' | Should -Be '2026-10-21 01:05 UTC'
     Format-AvdBatchTime ([datetime]::new(2026, 10, 21, 1, 5, 0, [DateTimeKind]::Utc)) | Should -Be '2026-10-21 01:05 UTC'
   }
+  It 'hashes binary floats like 5.12 and 0.36 at decimal precision across .NET versions' {
+    $doubleBatch = [ordered]@{ total = [double]5.12; rate = [double]0.36; singleRate = [single]0.36; count = [int]26; bigCount = [long]48; fixed = 4.76d }
+    $decimalBatch = [ordered]@{ total = 5.12d; rate = 0.36d; singleRate = 0.36d; count = 26d; bigCount = 48d; fixed = 4.76d }
+    Get-AvdBatchHash $doubleBatch | Should -Be (Get-AvdBatchHash $decimalBatch)
+    Get-AvdBatchHash ($doubleBatch | ConvertTo-Json | ConvertFrom-Json -AsHashtable) | Should -Be (Get-AvdBatchHash $decimalBatch)
+  }
 }
 
 Describe 'Deadline teardown (decision 0021)' {
