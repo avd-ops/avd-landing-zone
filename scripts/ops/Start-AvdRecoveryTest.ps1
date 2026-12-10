@@ -126,6 +126,12 @@ if ($needsProfileRestore) {
   $share = Invoke-AvdArm -Path "$($lz.StorageAccount.Id)/fileServices/default/shares/$($lz.ProfileShareName)?api-version=2023-05-01"
   $quota = [int]$share.properties.shareQuota
 }
+if ($Test -in 'T-config', 'T-image' -and -not $lz.HostPool) {
+  Add-AvdCheckResult 'Recovery' 'Landing zone host pool to test' 'Fail' -Id 'rtest-nohostpool' `
+    -Detail "No AVD host pool was found for '$($lz.BaseName)' in subscription '$($ctx.Subscription.Name)' ($($ctx.Subscription.Id))." `
+    -Remediation 'Check -NamePrefix and -Environment (and BATCH_ID if batch-scoped), or pass -SubscriptionId for the subscription holding the landing zone.'
+  & $stop 'notready'
+}
 $planId = if ($RunId) { $RunId } else { Get-AvdRunId }
 $price = @{}
 if ($needsProfileRestore) {
@@ -180,11 +186,11 @@ if ($Test -in 'T-config', 'T-image') {
   Write-AvdSection "Drill ($Test)"
   $done = [datetime]::UtcNow
   if ($Test -eq 'T-config') {
-    $srcHp = if ($lz.HostPool) { Invoke-AvdArm -Path "$($lz.ResourceGroupIds.ControlPlane)/providers/Microsoft.DesktopVirtualization/hostPools/$($lz.HostPool.Name)?api-version=2024-04-03" } else { @{ name = $lz.BaseName } }
+    $srcHp = Invoke-AvdArm -Path "$($lz.ResourceGroupIds.ControlPlane)/providers/Microsoft.DesktopVirtualization/hostPools/$($lz.HostPool.Name)?api-version=2024-04-03"
     $eval = Get-AvdRecoveryTestResult -Test 'T-config' -Started $now -Completed $done -ReferenceSnapshot $srcHp -CandidateSnapshot $srcHp
   }
   else {
-    $hosts = if ($lz.HostPool) { @(Get-AvdArmList -Path "$($lz.ResourceGroupIds.ControlPlane)/providers/Microsoft.DesktopVirtualization/hostPools/$($lz.HostPool.Name)/sessionHosts?api-version=2024-04-03") } else { @() }
+    $hosts = @(Get-AvdArmList -Path "$($lz.ResourceGroupIds.ControlPlane)/providers/Microsoft.DesktopVirtualization/hostPools/$($lz.HostPool.Name)/sessionHosts?api-version=2024-04-03")
     $firstHost = $hosts | Select-Object -First 1
     $eval = Get-AvdRecoveryTestResult -Test 'T-image' -Started $now -Completed $done -SessionHost $firstHost
   }
