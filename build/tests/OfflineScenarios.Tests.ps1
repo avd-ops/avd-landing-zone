@@ -926,7 +926,11 @@ Describe 'Same-tenant recovery (build/specs/recovery-spec.md)' {
   It 'is met for R0 with a pushed commit, a copied identity snapshot and a passed test' {
     $out | Should -Match 'RESULT export-identity groups=2 members=1 commit=True'
     Get-StepExit $out 'status-met' | Should -Be 0
-    $out | Should -Match 'RESULT status-met status=met met=8/8 ids=$'
+    $out | Should -Match '(?m)RESULT status-met status=met met=8/8 ids=\r?$'
+  }
+  It 'stops with notready instead of false-passing T-config when no host pool exists in the active subscription' {
+    Get-StepExit $out 'test-config-nohostpool' | Should -Be 1
+    $out | Should -Match '(?m)RESULT test-config-nohostpool status=notready ids=rtest-nohostpool addedRuns=0\r?$'
   }
 }
 
