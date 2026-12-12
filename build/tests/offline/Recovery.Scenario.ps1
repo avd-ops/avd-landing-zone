@@ -116,4 +116,14 @@ Copy-Run $folder
 Invoke-ScenarioStep 'status-met' { & ./scripts/ops/Get-AvdRecoveryStatus.ps1 -NamePrefix avdlz -Environment dev -LocalRoot $root } *>&1 | Tee-Object -Variable out
 $s = & $state $out
 Write-Host "RESULT status-met status=$($s.status) met=$($s.context.met)/$($s.context.total) ids=$(& $ids $s)"
+
+$savedRgs = $global:St.rgs
+$global:St.rgs = @()
+$beforeRuns = @(Get-ChildItem $runs -Filter run.json -Recurse).Count
+Invoke-ScenarioStep 'test-config-nohostpool' { & ./scripts/ops/Start-AvdRecoveryTest.ps1 -NamePrefix avdlz -Environment dev -Test T-config -Go -LocalRoot $root } *>&1 | Tee-Object -Variable out
+$s = & $state $out
+$afterRuns = @(Get-ChildItem $runs -Filter run.json -Recurse).Count
+Write-Host "RESULT test-config-nohostpool status=$($s.status) ids=$(& $ids $s) addedRuns=$($afterRuns - $beforeRuns)"
+$global:St.rgs = $savedRgs
+
 Remove-Item -Recurse -Force $root

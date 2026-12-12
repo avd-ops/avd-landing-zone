@@ -204,6 +204,11 @@ Describe 'Records store sync' {
     { Save-AvdRunRecordStore -Store ([pscustomobject]@{ path = $A; context = $null; local = $true }) } | Should -Not -Throw
     $script:Blobs.Count | Should -Be 0
   }
+  It 'avoids direct [Azure.ETag] type literals so isolated Az.Accounts AssemblyLoadContexts work' {
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot/../../scripts/ops/AvdSpend.psm1", [ref]$null, [ref]$null)
+    $etagTypes = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.TypeExpressionAst] -and $n.TypeName.FullName -eq 'Azure.ETag' }, $true))
+    $etagTypes.Count | Should -Be 0
+  }
 }
 
 Describe 'Items' {
@@ -476,6 +481,12 @@ Describe 'Resuming after Cloud Shell drops' {
   It 'prints record times the same however JSON read them' {
     Format-AvdBatchTime '2026-10-21T01:05:00Z' | Should -Be '2026-10-21 01:05 UTC'
     Format-AvdBatchTime ([datetime]::new(2026, 10, 21, 1, 5, 0, [DateTimeKind]::Utc)) | Should -Be '2026-10-21 01:05 UTC'
+  }
+  It 'hashes binary floats like 5.12 and 0.36 at decimal precision across .NET versions' {
+    $doubleBatch = [ordered]@{ total = [double]5.12; rate = [double]0.36; singleRate = [single]0.36; count = [int]26; bigCount = [long]48; fixed = 4.76d }
+    $decimalBatch = [ordered]@{ total = 5.12d; rate = 0.36d; singleRate = 0.36d; count = 26d; bigCount = 48d; fixed = 4.76d }
+    Get-AvdBatchHash $doubleBatch | Should -Be (Get-AvdBatchHash $decimalBatch)
+    Get-AvdBatchHash ($doubleBatch | ConvertTo-Json | ConvertFrom-Json -AsHashtable) | Should -Be (Get-AvdBatchHash $decimalBatch)
   }
 }
 

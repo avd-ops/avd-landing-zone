@@ -313,7 +313,16 @@ function ConvertTo-AvdBatchCanonical {
   if ($Value -is [datetime]) { return $Value.ToUniversalTime().ToString('o') }
   if ($Value -is [string]) { return $Value }
   if ($Value -is [System.Collections.IEnumerable]) { return , @($Value | ForEach-Object { ConvertTo-AvdBatchCanonical $_ }) }
-  if ($Value -is [double] -or $Value -is [decimal] -or $Value -is [single] -or $Value -is [int] -or $Value -is [long]) { return [decimal]$Value }
+  if ($Value -is [decimal] -or $Value -is [int] -or $Value -is [long]) { return [decimal]$Value }
+  if ($Value -is [double] -or $Value -is [single]) {
+    # .NET 10+ preserves binary float tail digits in (decimal)(double); format at decimal precision first so hashes match .NET 8 / PS 7.4.
+    $fmt = if ($Value -is [single]) { 'G7' } else { 'G15' }
+    return [decimal]::Parse(
+      $Value.ToString($fmt, [System.Globalization.CultureInfo]::InvariantCulture),
+      [System.Globalization.NumberStyles]::Float,
+      [System.Globalization.CultureInfo]::InvariantCulture
+    )
+  }
   $Value
 }
 
