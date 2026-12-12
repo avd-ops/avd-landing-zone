@@ -1,4 +1,5 @@
 #Requires -Version 7.0
+# Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
 <#
 .SYNOPSIS
     Emits a redacted avd-security-outputs/v1 manifest from deployment outputs.
@@ -25,6 +26,8 @@ param(
     [object]$SentinelEnabled = $false,
 
     [string[]]$PolicyAssignmentIds = @(),
+
+    [hashtable]$NearZeroSiem,
 
     [string]$OutputPath
 )
@@ -64,12 +67,27 @@ $manifest = [ordered]@{
     policyAssignmentNames = $assignmentNames
 }
 
+if ($null -ne $NearZeroSiem) {
+    $allowedKeys = @(
+        'dailyQuotaGb', 'retentionDays', 'coldLakeEnabled', 'coldLakeSharedKeysDisabled',
+        'coldLakeNetworkDefaultAction', 'coldLakeContainers', 'compactionEnabled', 'auxTablesEnabled',
+        'activityLogAlertRulePreflightOk', 'defenderPortalLinked', 'sentinelDataLakeAttached', 'unsupportedInCloud'
+    )
+    $nzOut = [ordered]@{}
+    foreach ($k in $allowedKeys) {
+        if ($NearZeroSiem.ContainsKey($k)) {
+            $nzOut[$k] = $NearZeroSiem[$k]
+        }
+    }
+    $manifest.nearZeroSiem = $nzOut
+}
+
 if (-not [string]::IsNullOrWhiteSpace($OutputPath)) {
     $dir = Split-Path -Parent $OutputPath
     if ($dir -and -not (Test-Path $dir)) {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
     }
-    $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path $OutputPath -Encoding utf8NoBOM
+    $manifest | ConvertTo-Json -Depth 6 | Set-Content -Path $OutputPath -Encoding utf8NoBOM
 }
 
 return $manifest
