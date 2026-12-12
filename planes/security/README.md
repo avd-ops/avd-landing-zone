@@ -25,13 +25,16 @@ AVD security control plane (Defender for Cloud, Microsoft Sentinel KQL detection
 1. **Security Control Plane (`bicep/`, `sentinel/`):**
    - **Defender for Cloud (`bicep/modules/defender-plans.bicep`):** In `lab` (`Auto`), leaves existing subscription Defender plans untouched so it never downgrades paid protection or incurs spend. In `enterprise`, configures `Standard` (`VirtualMachines` P1, `KeyVaults`, `StorageAccounts` V2 with `OnUploadMalwareScanning` and `SensitiveDataDiscovery` disabled by default). See [docs/cost-model.md](docs/cost-model.md).
    - **Azure Policy (`bicep/modules/policy-assignments.bicep`):** Assigns 5 built-in policies (Key Vault soft-delete, Key Vault purge protection, Storage minimum TLS 1.2, NIC no public IP with `resourceSelectors` and `DoNotEnforce` in `lab`, and VM Trusted Launch `Audit` with `resourceSelectors`), using `Audit` in `lab` and `Deny` (where supported) in `enterprise`.
-   - **Microsoft Sentinel (`bicep/modules/sentinel-analytics.bicep`):** Opt-in (`enableSentinel = false` by default) KQL rules loaded from `sentinel/rules/` (`avd-connection-storm.kql`, `avd-bruteforce-signin.kql`, `avd-tsclient-exfiltration.kql`, `avd-local-admin-change.kql`).
-   - **Cloud parity (`commercial` and `usgov`):** Aligned with `avd-assess` C19; see [docs/usgov-parity.md](docs/usgov-parity.md).
+   - **Microsoft Sentinel (`bicep/modules/sentinel-analytics.bicep`):** Opt-in (`enableSentinel = false` by default; preflight blocks `enableSentinel` if Defender portal or Sentinel Data Lake is already active) KQL rules loaded from `sentinel/rules/` (`avd-connection-storm.kql`, `avd-bruteforce-signin.kql`, `avd-tsclient-exfiltration.kql`, `avd-local-admin-change.kql`).
+   - **Near-Zero SIEM Phase A (`bicep/modules/near-zero-siem.bicep`, `bicep/modules/activity-diagnostics.bicep`, `parameters/near-zero-siem-lab.bicepparam`):** Opt-in (`enableNearZeroSiem`) capped Log Analytics workspace (`dailyQuotaGb = 0.05`, `31d` retention), separated `raw-logs` (`Standard_LRS`, `allowSharedKeyAccess: false`, `networkAcls.defaultAction: Deny`, `bypass: AzureServices`, zero self-targeting diagnostics) + optional write-once `compacted-parquet` Blob lake, and baseline `$0` Activity Log Alert.
+   - **Cloud parity (`commercial` and `usgov`):** Aligned with `avd-assess` C26; see [docs/usgov-parity.md](docs/usgov-parity.md).
 2. **Posture Verification (`scripts/Invoke-AvdSecurityAudit.ps1`, PowerShell 7+):**
-   - Consumes `avd-current-state` `C11` fact bundles (`-C11Facts` / `-C11FactsPath`, `mode: "c11-facts"`) or schema-validated self-reported fixtures (`-InputData` / `-FixturePath`, `mode: "self-reported"`) and emits `C34` (`avd-security-posture/v1`).
-3. **Redacted Outputs & Cleanup (`scripts/`):**
+   - Consumes `avd-current-state` `C11` fact bundles (`-C11Facts` / `-C11FactsPath`, `mode: "c11-facts"`) or schema-validated self-reported fixtures (`-InputData` / `-FixturePath`, `mode: "self-reported"`) and emits `C34` (`avd-security-posture/v1`), including optional near-zero SIEM checks (`_LogOperation` quota saturation, billing headroom, cold-lake isolation).
+3. **Preflight, Path Validation, Outputs, & Cleanup (`scripts/`):**
+   - [Test-AvdNearZeroSiemPreflight.ps1](scripts/Test-AvdNearZeroSiemPreflight.ps1) checks Defender portal/Data Lake blockers, `< 100` Activity Log Alert headroom, billing-account 5 GB/mo headroom, and lake self-logging loops.
+   - [Test-AvdBlobLogPath.ps1](scripts/Test-AvdBlobLogPath.ps1) validates Azure Monitor `PT1H.json` Blob paths via parsed-field allowlists and builds safe `--prefix=` arguments.
    - [Export-AvdSecurityOutputs.ps1](scripts/Export-AvdSecurityOutputs.ps1) emits `C33` (`avd-security-outputs/v1`) with GUIDs redacted.
-   - [Remove-AvdSecurityTier.ps1](scripts/Remove-AvdSecurityTier.ps1) resets Defender plans back to `Free` (supports `-WhatIf`).
+   - [Remove-AvdSecurityTier.ps1](scripts/Remove-AvdSecurityTier.ps1) resets Defender plans to `Free` while protecting pre-existing `Standard` plans (`-PreExistingTiers`), and [Remove-AvdNearZeroSiem.ps1](scripts/Remove-AvdNearZeroSiem.ps1) runs Step (0) sole-copy/immutability preflight before ordered teardown.
 
 ## Quickstart
 
