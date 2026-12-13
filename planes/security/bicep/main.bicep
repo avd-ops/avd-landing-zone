@@ -130,7 +130,7 @@ var sentinelResourceGroupName = (!empty(logAnalyticsWorkspaceId) && length(split
   ? split(logAnalyticsWorkspaceId, '/')[4]
   : ''
 var deployNearZeroSiem = enableNearZeroSiem && !empty(siemResourceGroupName)
-var plannedActivityLogAlerts = (deployNearZeroSiem && enableActivityLogAlerts) ? 1 : 0
+var plannedActivityLogAlerts = (deployNearZeroSiem && enableActivityLogAlerts) ? 4 : 0
 var unsupportedCandidates = [
   'sentinel'
   'office-activity'
