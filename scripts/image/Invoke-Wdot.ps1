@@ -116,9 +116,9 @@ function Get-AvdWdotRunProblem {
 }
 
 function Initialize-AvdWdotEventLog {
-  # WDOT v1.1 creates its event log with -Source passed twice, which Windows PowerShell 5.1 refuses,
-  # so its own events (the evidence Get-AvdWdotRunProblem reads) never get written. The build
-  # creates the log and every source first; WDOT then finds it and only repeats the refused call.
+  # WDOT v1.1 (before upstream commit ff2574c0) passed -Source twice to New-EventLog, which
+  # threw a terminating ParameterAlreadyBound error on Windows PowerShell 5.1. Pre-creating
+  # the log and sources with the expected 4 MB retention still guarantees events can be read.
   [CmdletBinding(SupportsShouldProcess)]
   param([Parameter(Mandatory)][string[]] $Source)
   if (-not $PSCmdlet.ShouldProcess('WDOT event log', 'Create')) { return }

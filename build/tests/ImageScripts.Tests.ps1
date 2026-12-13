@@ -115,6 +115,10 @@ Describe 'WDOT run verification' {
     foreach ($s in 'WDOT', 'Services', 'ScheduledTasks', 'DefaultUserSettings', 'Autologgers', 'AdvancedOptimizations') { $lock.verify.eventSources | Should -Contain $s }
     $lock.toolVersion | Should -Match '^\d+\.\d+\.\d+\.\d+$'
   }
+  It 'pins a WDOT commit after the v1.1 New-EventLog ParameterAlreadyBound fix' {
+    $lock.commit | Should -Not -Be 'f20d6b7748d01e6e6c55518e8a9496af2749ca41'
+    $lock.verify.knownErrors.PSObject.Properties.Name | Should -Not -Contain 'ParameterAlreadyBound,Microsoft.PowerShell.Commands.NewEventLogCommand'
+  }
   It 'records success only after the verification' {
     $text = Get-Content (Join-Path $root 'scripts/image/Invoke-Wdot.ps1') -Raw
     $text | Should -Not -Match "WdotResult\s*=\s*'Succeeded'"
