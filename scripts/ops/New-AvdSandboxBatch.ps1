@@ -51,6 +51,8 @@ param(
   [string] $RecorderSha,
   # Also open a batch issue in -Repo (the GitHub CLI, signed in).
   [switch] $PostIssue,
+  [switch] $DryRun,
+  [switch] $Json,
   # Install missing PowerShell modules (CurrentUser scope).
   [switch] $Fix
 )
@@ -62,10 +64,11 @@ Import-Module (Join-Path $PSScriptRoot 'AvdSandboxBatch.psm1') -Force
 if (-not $RecordsPath) { $RecordsPath = Get-AvdRecordsDefaultPath }
 if (-not ($ItemsPath -or $Repo -or $IssuesPath)) { throw 'Give the queue: -ItemsPath (a folder of sandbox-run/v1 item files), -Repo (owner/repo with sandbox-run issues) or -IssuesPath.' }
 if ($PostIssue -and -not $Repo) { throw '-PostIssue needs -Repo.' }
+if ($DryRun -and $PostIssue) { throw '-DryRun cannot be combined with -PostIssue.' }
 
 # ---- Items ----
 $issues = if ($ItemsPath) {
-  Write-Host "Reading queue items from $ItemsPath ..." -ForegroundColor DarkGray
+  if (-not $Json) { Write-Host "Reading queue items from $ItemsPath ..." -ForegroundColor DarkGray }
   @(Get-ChildItem -LiteralPath $ItemsPath -Filter '*.json' -File | Sort-Object Name | ForEach-Object {
       $i = ConvertFrom-AvdBatchItemFile -Item (Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json -AsHashtable)
       $i | Add-Member -NotePropertyName labels -NotePropertyValue @([pscustomobject]@{ name = 'queue:ready' }) -PassThru
@@ -73,7 +76,7 @@ $issues = if ($ItemsPath) {
 }
 elseif ($IssuesPath) { Get-Content -LiteralPath $IssuesPath -Raw | ConvertFrom-Json -Depth 20 }
 else {
-  Write-Host "Reading open sandbox-run issues from $Repo ..." -ForegroundColor DarkGray
+  if (-not $Json) { Write-Host "Reading open sandbox-run issues from $Repo ..." -ForegroundColor DarkGray }
   gh issue list -R $Repo --label sandbox-run --state open --limit 100 --json 'number,title,body,labels' | ConvertFrom-Json -Depth 20
   if ($LASTEXITCODE) { throw "gh issue list failed (exit $LASTEXITCODE). Sign in with gh auth login, or use -ItemsPath." }
 }
@@ -111,7 +114,7 @@ $resolve = {
 }
 $pins = @{}
 foreach ($i in $items | Where-Object { -not $_.problems.Count }) {
-  Write-Host "Pinning $($i.source) and checking what #$($i.number) depends on ..." -ForegroundColor DarkGray
+  if (-not $Json) { Write-Host "Pinning $($i.source) and checking what #$($i.number) depends on ..." -ForegroundColor DarkGray }
   $p = & $resolve $i.source
   if (-not $p.sha -or $p.sha -notmatch '^[0-9a-f]{40}$') { $i.problems += "Could not pin $($i.source) to a commit" } else { $pins[$i.source] = $p }
   foreach ($d in $i.dependsOn) { if (-not (& $resolve $d).merged) { $i.problems += "Waits for $d to be merged" } }
@@ -121,6 +124,7 @@ $usable = @($items | Where-Object { -not $_.problems.Count })
 
 # ---- The run recorder: this checkout ----
 $recorder = $null
+$recorderDirty = $false
 if (@($usable | Where-Object { $_.record }).Count) {
   if ($offline -and $offline.ContainsKey('recorder')) { $recorder = $offline['recorder'] }
   else {
@@ -128,26 +132,81 @@ if (@($usable | Where-Object { $_.record }).Count) {
     $own = -not $RecorderSha
     if ($own) { $RecorderSha = "$(git -C $root rev-parse HEAD 2>$null)".Trim() }
     if (-not $RecorderRepo) { $RecorderRepo = "$(git -C $root remote get-url origin 2>$null)".Trim() -replace '^https://github\.com/', '' -replace '^git@github\.com:', '' -replace '\.git$', '' }
-    if ($RecorderSha -notmatch '^[0-9a-f]{40}$' -or $RecorderRepo -notmatch '^[\w.-]+/[\w.-]+$') { throw 'Could not read this checkout''s origin and commit for the run recorder. Pass -RecorderRepo and -RecorderSha.' }
     $dirty = "$(git -C $root status --porcelain -- scripts 2>$null)".Trim()
-    if ($own -and $dirty) { throw 'This checkout has local changes under scripts/: the run recorder must be a commit the approval can name. Commit or discard them first.' }
-    $recorder = @{ repo = $RecorderRepo; sha = $RecorderSha }
+    if ($DryRun) {
+      if ($own -and $dirty) { $recorderDirty = $true }
+      if ($RecorderSha -notmatch '^[0-9a-f]{40}$') { $RecorderSha = '0' * 40; $recorderDirty = $true }
+      if ($RecorderRepo -notmatch '^[\w.-]+/[\w.-]+$') { $RecorderRepo = 'avd-ops/avd-landing-zone' }
+      $recorder = @{ repo = $RecorderRepo; sha = $RecorderSha }
+    }
+    else {
+      if ($RecorderSha -notmatch '^[0-9a-f]{40}$' -or $RecorderRepo -notmatch '^[\w.-]+/[\w.-]+$') { throw 'Could not read this checkout''s origin and commit for the run recorder. Pass -RecorderRepo and -RecorderSha.' }
+      if ($own -and $dirty) { throw 'This checkout has local changes under scripts/: the run recorder must be a commit the approval can name. Commit or discard them first.' }
+      $recorder = @{ repo = $RecorderRepo; sha = $RecorderSha }
+    }
   }
-  Write-Host "Run recorder: $($recorder.repo)@$($recorder.sha.Substring(0, 12))" -ForegroundColor DarkGray
+  if (-not $Json) { Write-Host "Run recorder: $($recorder.repo)@$($recorder.sha.Substring(0, 12))" -ForegroundColor DarkGray }
 }
 
 # ---- Records and month to date ----
 $subId = $SubscriptionId
-if (-not ($Local -and $MonthToDate -ge 0)) { $subId = (Initialize-AvdAzContext -SubscriptionId $SubscriptionId -Fix:$Fix).Subscription.Id }
-$store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -Local:$Local
-$openSpendRuns = @(Get-AvdSpendRun -RecordsPath $RecordsPath -Sandbox $Sandbox | Where-Object { $_.status -in 'open', 'leftovers' })
-if ($MonthToDate -lt 0) {
-  Write-Host 'Reading month-to-date cost from Cost Management ...' -ForegroundColor DarkGray
-  $MonthToDate = Get-AvdSpendMonthToDate -SubscriptionId $subId -Now $Now
+$store = $null
+$openSpendRuns = @()
+$monthToDateSource = if ($MonthToDate -ge 0) { 'caller' } else { 'cost-management' }
+$effectiveMtd = if ($MonthToDate -ge 0) { $MonthToDate } else { 0.0 }
+if ($DryRun) {
+  if ($RecordsPath -and (Test-Path -LiteralPath $RecordsPath)) {
+    $openSpendRuns = @(Get-AvdSpendRun -RecordsPath $RecordsPath -Sandbox $Sandbox | Where-Object { $_.status -in 'open', 'leftovers' })
+  }
+  if ($MonthToDate -lt 0) {
+    if ($Local) {
+      $monthToDateSource = 'unavailable'
+    }
+    else {
+      try {
+        $subId = (& { (Initialize-AvdAzContext -SubscriptionId $SubscriptionId -Fix:$Fix).Subscription.Id } 6>$null)
+        if (-not $Json) { Write-Host 'Reading month-to-date cost from Cost Management ...' -ForegroundColor DarkGray }
+        $effectiveMtd = (& { Get-AvdSpendMonthToDate -SubscriptionId $subId -Now $Now } 6>$null)
+        $monthToDateSource = 'cost-management'
+      }
+      catch {
+        $monthToDateSource = 'unavailable'
+      }
+    }
+  }
+}
+else {
+  if (-not ($Local -and $MonthToDate -ge 0)) {
+    if ($Json) { $subId = (& { (Initialize-AvdAzContext -SubscriptionId $SubscriptionId -Fix:$Fix).Subscription.Id } 6>$null) }
+    else { $subId = (Initialize-AvdAzContext -SubscriptionId $SubscriptionId -Fix:$Fix).Subscription.Id }
+  }
+  if ($Json) { $store = (& { Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -Local:$Local } 6>$null) }
+  else { $store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -Local:$Local }
+  $openSpendRuns = @(Get-AvdSpendRun -RecordsPath $RecordsPath -Sandbox $Sandbox | Where-Object { $_.status -in 'open', 'leftovers' })
+  if ($MonthToDate -lt 0) {
+    if (-not $Json) { Write-Host 'Reading month-to-date cost from Cost Management ...' -ForegroundColor DarkGray }
+    if ($Json) { $effectiveMtd = (& { Get-AvdSpendMonthToDate -SubscriptionId $subId -Now $Now } 6>$null) }
+    else { $effectiveMtd = Get-AvdSpendMonthToDate -SubscriptionId $subId -Now $Now }
+  }
 }
 
 # ---- Plan ----
-$plan = Get-AvdBatchPlan -Groups @(Get-AvdBatchGroup -Items $usable) -BatchCap $BatchCap -RunCap $RunCap -MonthlyCap $MonthlyCap -MonthToDate $MonthToDate
+$plan = Get-AvdBatchPlan -Groups @(Get-AvdBatchGroup -Items $usable) -BatchCap $BatchCap -RunCap $RunCap -MonthlyCap $MonthlyCap -MonthToDate $effectiveMtd
+$capCheck = [ordered]@{
+  ok                = $true
+  monthToDateSource = $monthToDateSource
+  monthlyCap        = $MonthlyCap
+  runCap            = $RunCap
+  batchCap          = $BatchCap
+  monthToDate       = $(if ($monthToDateSource -eq 'unavailable') { $null } else { [math]::Round($effectiveMtd, 2) })
+  monthlyRemaining  = $plan.monthlyRemaining
+  reason            = $null
+}
+if ($DryRun -and $monthToDateSource -eq 'unavailable' -and $MonthlyCap -gt 0) {
+  $capCheck.ok = $false
+  $capCheck.reason = 'MonthToDate is unavailable while MonthlyCap > 0 (pass -MonthToDate or sign in to Azure).'
+  $plan = [ordered]@{ groups = @(); leftOut = @($plan.leftOut); total = 0.0; batchCap = $BatchCap; monthlyRemaining = $null }
+}
 $batchArgs = @{ Plan = $plan; Items = $usable; Pins = $pins; Now = $Now; Recorder = $recorder }
 if ($recorder) { $batchArgs.RecorderRepo = $recorder.repo }
 if ($Sandbox) { $batchArgs.TargetSandbox = $Sandbox }
@@ -157,7 +216,7 @@ $md = @("## Sandbox batch $($batch.batchId)", '')
 if (-not $batch.groups.Count) { $md += 'Nothing to run: no ready item fits.', '' }
 else {
   if ($Sandbox) { $md += "**Target sandbox:** ``$Sandbox``", '' }
-  $md += "**Total $(Format-AvdBatchMoney $batch.total)** (batch cap $(Format-AvdBatchMoney $BatchCap); month to date $(Format-AvdBatchMoney $MonthToDate)$(if ($MonthlyCap -gt 0) { " of $(Format-AvdBatchMoney $MonthlyCap)" }))", ''
+  $md += "**Total $(Format-AvdBatchMoney $batch.total)** (batch cap $(Format-AvdBatchMoney $BatchCap); month to date $(Format-AvdBatchMoney $effectiveMtd)$(if ($MonthlyCap -gt 0) { " of $(Format-AvdBatchMoney $MonthlyCap)" }))", ''
   $md += '| Group | Items | Region | Hours (deadline) | Estimate | Alone it would be | Runs |', '|---|---|---|---|---:|---:|---|'
   foreach ($g in $batch.groups) {
     $names = ($g.members | ForEach-Object { "#$($_.number) $($_.purpose)" }) -join '<br>'
@@ -209,25 +268,51 @@ if ($blocked.Count) {
 }
 
 # ---- Write ----
-$dir = Join-Path $RecordsPath 'queue' $Now.ToUniversalTime().ToString('yyyy-MM') $batch.batchId
-if ($batch.groups.Count) {
-  # The approval is tied to the file's hash, so a private value can't be masked after the fact: refuse it.
-  $json = $batch | ConvertTo-Json -Depth 30
-  $private = @(Test-AvdSpendPrivateValue $json)
-  if ($private.Count) { throw "An item holds $($private -join ' and ') (in its commands or text). Replace it with a variable the command reads at run time, then rebuild." }
-  New-Item -ItemType Directory -Force -Path $dir | Out-Null
-  $json | Set-Content -Path (Join-Path $dir 'batch.json') -Encoding utf8NoBOM
-  Hide-AvdSpendId ($md -join "`n") | Set-Content -Path (Join-Path $dir 'batch.md') -Encoding utf8NoBOM
-  Save-AvdRunRecordStore -Store $store
+if (-not $DryRun) {
+  $dir = Join-Path $RecordsPath 'queue' $Now.ToUniversalTime().ToString('yyyy-MM') $batch.batchId
+  if ($batch.groups.Count) {
+    # The approval is tied to the file's hash, so a private value can't be masked after the fact: refuse it.
+    $batchJson = $batch | ConvertTo-Json -Depth 30
+    $private = @(Test-AvdSpendPrivateValue $batchJson)
+    if ($private.Count) { throw "An item holds $($private -join ' and ') (in its commands or text). Replace it with a variable the command reads at run time, then rebuild." }
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $batchJson | Set-Content -Path (Join-Path $dir 'batch.json') -Encoding utf8NoBOM
+    Hide-AvdSpendId ($md -join "`n") | Set-Content -Path (Join-Path $dir 'batch.md') -Encoding utf8NoBOM
+    Save-AvdRunRecordStore -Store $store
+  }
+  if (-not $Json) { Write-AvdSpendSummary $md }
+  if ($env:GITHUB_OUTPUT -and $batch.groups.Count) { Add-Content -Path $env:GITHUB_OUTPUT -Value "batch_id=$($batch.batchId)" }
+  if ($PostIssue -and $batch.groups.Count) {
+    if (-not $Json) { Write-Host "Opening the batch issue in $Repo ..." -ForegroundColor DarkGray }
+    # gh issue create fails on a label the repo doesn't have yet; create it once.
+    gh label create sandbox-batch -R $Repo --color 5319E7 --description 'A sandbox batch waiting for a go' 2>$null
+    if ($LASTEXITCODE -and -not $Json) { Write-Host '  Label sandbox-batch already exists.' -ForegroundColor DarkGray }
+    $issueTitle = if ($Sandbox) { "Sandbox batch $($batch.batchId) [$Sandbox]: $(Format-AvdBatchMoney $batch.total)" } else { "Sandbox batch $($batch.batchId): $(Format-AvdBatchMoney $batch.total)" }
+    gh issue create -R $Repo --title $issueTitle --label sandbox-batch --body-file (Join-Path $dir 'batch.md')
+    if ($LASTEXITCODE) { throw "gh issue create failed (exit $LASTEXITCODE). The batch is written to $dir." }
+  }
 }
-Write-AvdSpendSummary $md
-if ($env:GITHUB_OUTPUT -and $batch.groups.Count) { Add-Content -Path $env:GITHUB_OUTPUT -Value "batch_id=$($batch.batchId)" }
-if ($PostIssue -and $batch.groups.Count) {
-  Write-Host "Opening the batch issue in $Repo ..." -ForegroundColor DarkGray
-  # gh issue create fails on a label the repo doesn't have yet; create it once.
-  gh label create sandbox-batch -R $Repo --color 5319E7 --description 'A sandbox batch waiting for a go' 2>$null
-  if ($LASTEXITCODE) { Write-Host '  Label sandbox-batch already exists.' -ForegroundColor DarkGray }
-  $issueTitle = if ($Sandbox) { "Sandbox batch $($batch.batchId) [$Sandbox]: $(Format-AvdBatchMoney $batch.total)" } else { "Sandbox batch $($batch.batchId): $(Format-AvdBatchMoney $batch.total)" }
-  gh issue create -R $Repo --title $issueTitle --label sandbox-batch --body-file (Join-Path $dir 'batch.md')
-  if ($LASTEXITCODE) { throw "gh issue create failed (exit $LASTEXITCODE). The batch is written to $dir." }
+elseif (-not $Json) {
+  Write-AvdSpendSummary $md
+  Write-Host '[dry-run] No batch files written or pushed.' -ForegroundColor DarkGray
+}
+if ($Json) {
+  [ordered]@{
+    dryRun            = [bool]$DryRun
+    batchId           = $batch.batchId
+    targetSandbox     = $(if ($Sandbox) { $Sandbox } else { $null })
+    total             = $batch.total
+    batchCap          = $BatchCap
+    monthlyCap        = $MonthlyCap
+    runCap            = $RunCap
+    monthToDate       = $capCheck.monthToDate
+    monthToDateSource = $monthToDateSource
+    capCheck          = $capCheck
+    groups            = @($batch.groups)
+    leftOut           = @($plan.leftOut)
+    blocked           = @($blocked)
+    openSpendRuns     = @($openSpendRuns)
+    recorder          = $recorder
+    recorderDirty     = [bool]$recorderDirty
+  } | ConvertTo-Json -Depth 30
 }
