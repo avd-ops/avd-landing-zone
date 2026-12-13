@@ -67,6 +67,9 @@ Describe 'avd-security Bicep control plane' {
             $compiled | Should -Match 'compacted-writeonce'
             $compiled | Should -Match '"conditionVersion"\s*:\s*"2\.0"'
             $compiled | Should -Not -Match '"StorageWrite"'
+            $compiled | Should -Match '"field"\s*:\s*"operationName"'
+            $compiled | Should -Match '"containsAny"'
+            $compiled | Should -Not -Match '"anyOf"'
 
             $out2 = az bicep build-params --file (Join-Path $repoRoot 'parameters/near-zero-siem-lab.bicepparam') --outfile $paramOut 2>&1
             $LASTEXITCODE | Should -Be 0 -Because ($out2 -join "`n")

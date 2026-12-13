@@ -54,6 +54,7 @@ Add a lesson whenever a real run fails for a reason the tests didn't catch. The 
 | 0046 | [`Start-AvdRecoveryTest.ps1` must stop when `$lz.HostPool` is missing for `T-config` and `T-image`](0046-recovery-test-missing-hostpool.md) | Ops scripts, Recovery | — | Offline scenario: Recovery (`test-config-nohostpool`) |
 | 0047 | [WDOT `New-EventLog` duplicate `-Source` binding terminates the script on Windows PowerShell 5.1](0047-wdot-eventlog-parameter-binding-terminates.md) | Image pipeline | #214 | Pester (`ImageScripts.Tests.ps1`: post-fix commit & no `ParameterAlreadyBound` in `knownErrors`) |
 | 0048 | [AIB `validation.log` capture, Packer build account under `runAsSystem`, and PS 5.1 `ConvertFrom-Json` array unrolling](0048-aib-validation-log-and-ps51-json-array.md) | Image pipeline | — | Pester (`ImageScripts.Tests.ps1`) + Offline scenario (`ImageBuild`: `separate-validation-log`) |
+| 0049 | [Subscription-scope `Administrative` Activity Log Alerts require a top-level leaf filter (`containsAny`), not nested `anyOf`](0049-activity-log-alert-subscription-condition.md) | planes/security, Bicep | — | Pester (`planes/security/tests/AvdSecurity.Tests.ps1`: `containsAny` on `operationName`, no `anyOf`) |
 
 ## Template
 
