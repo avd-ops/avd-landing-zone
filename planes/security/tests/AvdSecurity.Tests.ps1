@@ -62,6 +62,10 @@ Describe 'avd-security Bicep control plane' {
             $compiled | Should -Match 'raw-logs'
             $compiled | Should -Match 'compacted-parquet'
             $compiled | Should -Match 'blobs/add/action'
+            $compiled | Should -Match 'avd-siem-role'
+            $compiled | Should -Match 'Microsoft\.Authorization/roleAssignments'
+            $compiled | Should -Match 'compacted-writeonce'
+            $compiled | Should -Match '"conditionVersion"\s*:\s*"2\.0"'
             $compiled | Should -Not -Match '"StorageWrite"'
 
             $out2 = az bicep build-params --file (Join-Path $repoRoot 'parameters/near-zero-siem-lab.bicepparam') --outfile $paramOut 2>&1
@@ -69,6 +73,7 @@ Describe 'avd-security Bicep control plane' {
             $paramsDoc = Get-Content -Path $paramOut -Raw | ConvertFrom-Json
             $paramsDoc.parameters.enableSentinel.value | Should -BeFalse
             $paramsDoc.parameters.enableNearZeroSiem.value | Should -BeTrue
+            $paramsDoc.parameters.enableRawLogsContainer.value | Should -BeFalse
             $paramsDoc.parameters.dailyQuotaGb.value | Should -Be '0.05'
         }
         finally {
@@ -79,9 +84,11 @@ Describe 'avd-security Bicep control plane' {
 }
 
 Describe 'Near-zero SIEM preflight, path validation, and teardown' {
-    It 'blocks enableSentinel when Defender portal or Data Lake is active and detects lake self-logging' {
+    It 'blocks enableSentinel when Defender portal, Data Lake, or attestation fails and throws on missing keys' {
         $scriptPath = Join-Path $repoRoot 'scripts/Test-AvdNearZeroSiemPreflight.ps1'
-        $bad = & $scriptPath -EnableSentinel -DailyQuotaGb 0.05 -State @{
+        { & $scriptPath -State @{} } | Should -Throw '*Required preflight state key missing*'
+
+        $bad = & $scriptPath -EnableSentinel -AttestDefenderPortalState -DailyQuotaGb 0.05 -State @{
             defenderPortalLinked          = $false
             sentinelDataLakeAttached      = $true
             billingAccountReadAccess      = $true
@@ -92,6 +99,17 @@ Describe 'Near-zero SIEM preflight, path validation, and teardown' {
         }
         $bad.passed | Should -BeFalse
         $bad.findings.Count | Should -Be 3
+
+        $noAttest = & $scriptPath -EnableSentinel -DailyQuotaGb 0.05 -State @{
+            defenderPortalLinked     = $null
+            sentinelDataLakeAttached = $false
+            billingAccountReadAccess = $true
+            activityLogAlertCount    = 5
+            lakeSelfLoggingDetected  = $false
+            budgetConfigured         = $true
+        }
+        $noAttest.passed | Should -BeFalse
+        $noAttest.findings.Count | Should -Be 2
 
         $noBilling = & $scriptPath -DailyQuotaGb 0.05 -State @{
             defenderPortalLinked     = $false
@@ -106,11 +124,19 @@ Describe 'Near-zero SIEM preflight, path validation, and teardown' {
         $noBilling.recommendedDailyQuotaGb | Should -Be 0.02
     }
 
-    It 'parses valid Azure Monitor PT1H.json paths and rejects traversal/glob/leading-hyphen inputs' {
+    It 'parses valid activity-log and resource-log PT1H.json paths and rejects invalid dates or traversal' {
         $scriptPath = Join-Path $repoRoot 'scripts/Test-AvdBlobLogPath.ps1'
+        $actPath = 'insights-activity-logs/resourceId=/SUBSCRIPTIONS/11111111-2222-3333-4444-555555555555/y=2026/m=12/d=13/h=04/m=00/PT1H.json'
+        $actParsed = & $scriptPath -BlobPath $actPath
+        $actParsed.valid | Should -BeTrue
+        $actParsed.kind | Should -Be 'activity-log'
+        $actParsed.container | Should -Be 'insights-activity-logs'
+        $actParsed.day | Should -Be 13
+
         $goodPath = 'insights-logs-KeyVault/resourceId=/SUBSCRIPTIONS/11111111-2222-3333-4444-555555555555/RESOURCEGROUPS/rg-avd-sec/PROVIDERS/MICROSOFT.KEYVAULT/VAULTS/kv-avd-01/y=2026/m=12/d=11/h=09/m=00/PT1H.json'
         $parsed = & $scriptPath -BlobPath $goodPath
         $parsed.valid | Should -BeTrue
+        $parsed.kind | Should -Be 'resource-log'
         $parsed.container | Should -Be 'insights-logs-keyvault'
         $parsed.month | Should -Be 12
         $parsed.hour | Should -Be 9
@@ -120,14 +146,17 @@ Describe 'Near-zero SIEM preflight, path validation, and teardown' {
             'insights-logs-KeyVault/resourceId=/SUBSCRIPTIONS/11111111-2222-3333-4444-555555555555/RESOURCEGROUPS/../PROVIDERS/MICROSOFT.KEYVAULT/VAULTS/kv/y=2026/m=12/d=11/h=09/m=00/PT1H.json',
             'insights-logs-KeyVault/resourceId=/SUBSCRIPTIONS/11111111-2222-3333-4444-555555555555/RESOURCEGROUPS/rg/PROVIDERS/MICROSOFT.KEYVAULT/VAULTS/{kv}/y=2026/m=12/d=11/h=09/m=00/PT1H.json',
             'insights-logs-KeyVault/resourceId=/SUBSCRIPTIONS/not-a-guid/RESOURCEGROUPS/rg/PROVIDERS/MICROSOFT.KEYVAULT/VAULTS/kv/y=2026/m=12/d=11/h=09/m=00/PT1H.json',
-            'insights-logs-KeyVault/resourceId=/SUBSCRIPTIONS/11111111-2222-3333-4444-555555555555/RESOURCEGROUPS/-bad/PROVIDERS/MICROSOFT.KEYVAULT/VAULTS/kv/y=2026/m=12/d=11/h=09/m=00/PT1H.json'
+            'insights-logs-KeyVault/resourceId=/SUBSCRIPTIONS/11111111-2222-3333-4444-555555555555/RESOURCEGROUPS/-bad/PROVIDERS/MICROSOFT.KEYVAULT/VAULTS/kv/y=2026/m=12/d=11/h=09/m=00/PT1H.json',
+            'insights-activity-logs/resourceId=/SUBSCRIPTIONS/11111111-2222-3333-4444-555555555555/y=2026/m=02/d=31/h=04/m=00/PT1H.json'
         )) {
             { & $scriptPath -BlobPath $bad } | Should -Throw
         }
     }
 
-    It 'aborts Remove-AvdNearZeroSiem.ps1 before Step 1 when sole-copy proof is missing, and runs ordered teardown with -DiscardLastCopy' {
+    It 'enforces sole-copy SHA-256 verification, empty-manifest, legal-hold, and leftover checks in Remove-AvdNearZeroSiem.ps1' {
         $scriptPath = Join-Path $repoRoot 'scripts/Remove-AvdNearZeroSiem.ps1'
+        { & $scriptPath -ResourceManifest @{} -Confirm:$false -InvokeStep { } } | Should -Throw '*zero resources*'
+
         $called = [System.Collections.Generic.List[string]]::new()
         $manifest = @{
             diagnosticSettings     = @('sub-activity')
@@ -135,27 +164,46 @@ Describe 'Near-zero SIEM preflight, path validation, and teardown' {
             logAnalyticsWorkspaces = @('avd-sec-law')
             storageAccounts        = @('stavdsec')
             customRbacRoles        = @('compacted-writeonce')
+            policyAssignments      = @('avd-sec-pol1')
             hasLockedImmutability  = $false
+            hasLegalHolds          = $false
             sentinelOffboardLocked = $false
             operatorRbacVerified   = $true
             sentinelEnabled        = $false
         }
 
+        { & $scriptPath -ResourceManifest $manifest -VerifiedBackupHash 'x' -Confirm:$false -InvokeStep { param($s, $t, $a) $called.Add($s) } } | Should -Throw '*VerifiedBackupPath*'
         { & $scriptPath -ResourceManifest $manifest -Confirm:$false -InvokeStep { param($s, $t, $a) $called.Add($s) } } | Should -Throw '*sole-copy*'
         $called.Count | Should -Be 0
 
-        $res = & $scriptPath -ResourceManifest $manifest -DiscardLastCopy -Confirm:$false -InvokeStep { param($s, $t, $a) $called.Add($s) }
-        $res.status | Should -Be 'completed'
-        $called[0] | Should -Be 'Step1-Exporter'
-        $called[1] | Should -Be 'Step2-Alert'
-        $called[2] | Should -Be 'Step3-Sink'
-        $called[-1] | Should -Be 'Step3-Identity'
+        $tmpBackup = Join-Path ([System.IO.Path]::GetTempPath()) "avd-backup-$([guid]::NewGuid()).json"
+        try {
+            '{"ok":true}' | Set-Content -Path $tmpBackup -Encoding utf8NoBOM
+            $sha = (Get-FileHash -Path $tmpBackup -Algorithm SHA256).Hash
+            $res = & $scriptPath -ResourceManifest $manifest -VerifiedBackupPath $tmpBackup -VerifiedBackupHash $sha -Confirm:$false -InvokeStep { param($s, $t, $a) $called.Add($s) }
+            $res.status | Should -Be 'completed'
+            $called[0] | Should -Be 'Step1-Exporter'
+            $called[1] | Should -Be 'Step2-Alert'
+            $called[2] | Should -Be 'Step3-Sink'
+            $called[-1] | Should -Be 'Step3-Identity'
+        }
+        finally {
+            if (Test-Path $tmpBackup) { Remove-Item $tmpBackup -Force }
+        }
+
+        { & $scriptPath -ResourceManifest $manifest -DiscardLastCopy -Confirm:$false -InvokeStep { } -CheckLeftovers { @('leftover-setting') } } | Should -Throw '*leftover*'
     }
 
-    It 'protects pre-existing Standard Defender plans in Remove-AvdSecurityTier.ps1 unless -ForceDowngradeAll is passed' {
+    It 'protects pre-existing Standard Defender plans in Remove-AvdSecurityTier.ps1 and refuses empty snapshot' {
         $scriptPath = Join-Path $repoRoot 'scripts/Remove-AvdSecurityTier.ps1'
-        $whatIfOut = & $scriptPath -SubscriptionId '11111111-2222-3333-4444-555555555555' -PreExistingTiers @{ VirtualMachines = 'Standard' } -WhatIf 4>&1
-        ($whatIfOut -join "`n") | Should -Not -Match 'pricings/VirtualMachines'
+        { & $scriptPath -SubscriptionId '11111111-2222-3333-4444-555555555555' -WhatIf } | Should -Throw '*PreExistingTiers*'
+        $whatIfOut = & $scriptPath -SubscriptionId '11111111-2222-3333-4444-555555555555' -PreExistingTiers @{
+            VirtualMachines = 'Standard'
+            KeyVaults       = 'Free'
+            StorageAccounts = 'Free'
+        } -Verbose -WhatIf 4>&1
+        ($whatIfOut -join "`n") | Should -Match "Skipping Defender plan 'VirtualMachines'"
+        ($whatIfOut -join "`n") | Should -Not -Match "Skipping Defender plan 'KeyVaults'"
     }
 }
 
@@ -170,12 +218,12 @@ Describe 'Export-AvdSecurityOutputs.ps1' {
             coldLakeEnabled                 = $true
             coldLakeSharedKeysDisabled      = $true
             coldLakeNetworkDefaultAction    = 'Deny'
-            coldLakeContainers              = @('raw-logs')
+            coldLakeContainers              = @('insights-activity-logs')
             compactionEnabled               = $false
             auxTablesEnabled                = $false
             activityLogAlertRulePreflightOk = $true
-            defenderPortalLinked            = $false
-            sentinelDataLakeAttached        = $false
+            defenderPortalLinked            = $null
+            sentinelDataLakeAttached        = $null
             unsupportedInCloud              = @()
         }
         $result = & $scriptPath -CostProfile 'lab' -CloudProfile 'usgov' -DefenderPlansDeployed $false -DefenderTier 'Unchanged' -PolicyEffect 'Audit' -SentinelEnabled 'false' -PolicyAssignmentIds @($sampleId) -NearZeroSiem $nz
@@ -250,7 +298,7 @@ Describe 'Invoke-AvdSecurityAudit.ps1 (C11 facts mode)' {
         $report.summary.unknown | Should -Be 1
     }
 
-    It 'evaluates near-zero SIEM C11 telemetry and emits valid nearZeroSiem posture summary' {
+    It 'evaluates near-zero SIEM C11 telemetry and enforces cap, query status, unknown states, and cold-lake isolation' {
         $scriptPath = Join-Path $repoRoot 'scripts/Invoke-AvdSecurityAudit.ps1'
         $schemaPath = Join-Path $repoRoot 'contracts/avd-security-posture.schema.json'
         $c11Pass = @{
@@ -260,10 +308,13 @@ Describe 'Invoke-AvdSecurityAudit.ps1 (C11 facts mode)' {
                     defenderPlans   = @{ VirtualMachines = 'Standard' }
                     policy          = @{ assignments = 6; doNotEnforce = 0 }
                     storageAccounts = @(
-                        @{ id = 'st-00000001'; sharedKeyAccess = $false; selfTargetingDiagnostics = $false }
+                        @{ id = 'st-00000001'; isColdLake = $true; sharedKeyAccess = $false; selfTargetingDiagnostics = $false },
+                        @{ id = 'st-fslogix'; isColdLake = $false; sharedKeyAccess = $true; selfTargetingDiagnostics = $false }
                     )
                     logAnalytics    = @{
                         dailyQuotaGb                 = 0.05
+                        uncappedWorkspaces           = 0
+                        quotaQueryStatus             = 'ok'
                         quotaSaturatedEvents         = 0
                         billingAccountHeadroomStatus = 'ok'
                         sentinelEnabled              = $false
@@ -283,16 +334,52 @@ Describe 'Invoke-AvdSecurityAudit.ps1 (C11 facts mode)' {
         $okReport = & $scriptPath -C11Facts $c11Pass
         $okJson = $okReport | ConvertTo-Json -Depth 6
         Test-Json -Json $okJson -SchemaFile $schemaPath | Should -BeTrue
-        $okReport.summary.total | Should -Be 9
-        $okReport.summary.pass | Should -Be 9
+        $okReport.summary.total | Should -Be 10
+        $okReport.summary.pass | Should -Be 10
         $okReport.nearZeroSiem.dailyQuotaGb | Should -Be 0.05
+        $okReport.nearZeroSiem.uncappedWorkspaces | Should -Be 0
+        $okReport.nearZeroSiem.quotaQueryStatus | Should -Be 'ok'
         $okReport.nearZeroSiem.quotaSaturatedDetected | Should -BeFalse
 
-        $c11Pass.subscriptions[0].logAnalytics.quotaSaturatedEvents = 2
-        $c11Pass.subscriptions[0].storageAccounts[0].selfTargetingDiagnostics = $true
-        $failReport = & $scriptPath -C11Facts $c11Pass
+        $c11Fail = @{
+            schema        = 'avd-current-state-facts/v1'
+            subscriptions = @(
+                @{
+                    defenderPlans   = @{ VirtualMachines = 'Standard' }
+                    policy          = @{ assignments = 6; doNotEnforce = 0 }
+                    storageAccounts = @(
+                        @{ id = 'st-00000001'; isColdLake = $true; sharedKeyAccess = $false; selfTargetingDiagnostics = $true }
+                    )
+                    logAnalytics    = @{
+                        dailyQuotaGb                 = $null
+                        uncappedWorkspaces           = 1
+                        quotaQueryStatus             = 'failed'
+                        quotaSaturatedEvents         = $null
+                        billingAccountHeadroomStatus = 'ok'
+                        sentinelEnabled              = $false
+                        defenderPortalLinked         = $null
+                        sentinelDataLakeAttached     = $null
+                    }
+                    monitoring      = @{ activityLogAlerts = 4 }
+                    hostPools       = @(
+                        @{
+                            redirection  = @{ drives = 'off'; clipboard = 'off'; usb = 'off' }
+                            sessionHosts = @{ total = 2; trustedLaunch = 2; encryptionAtHost = 2; edrMissing = 0 }
+                        }
+                    )
+                }
+            )
+        }
+        $failReport = & $scriptPath -C11Facts $c11Fail
+        $failJson = $failReport | ConvertTo-Json -Depth 6
+        Test-Json -Json $failJson -SchemaFile $schemaPath | Should -BeTrue
         $failReport.summary.fail | Should -Be 2
-        $failReport.nearZeroSiem.quotaSaturatedDetected | Should -BeTrue
+        $failReport.summary.unknown | Should -Be 1
+        $failReport.nearZeroSiem.dailyQuotaGb | Should -BeNullOrEmpty
+        $failReport.nearZeroSiem.uncappedWorkspaces | Should -Be 1
+        $failReport.nearZeroSiem.quotaQueryStatus | Should -Be 'failed'
+        $failReport.nearZeroSiem.quotaSaturatedDetected | Should -BeNullOrEmpty
+        $failReport.nearZeroSiem.defenderPortalLinked | Should -BeNullOrEmpty
         $failReport.nearZeroSiem.lakeSelfLoggingDetected | Should -BeTrue
     }
 }

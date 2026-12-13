@@ -1,7 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "avd-security-outputs/v1",
+  "$id": "https://assess.avd-ops.dev/schemas/avd-security-outputs/v1.json",
+  "title": "avd-security-outputs/v1: Security control-plane deployment outputs",
+  "description": "Redacted security control-plane outputs produced by avd-landing-zone (planes/security/) and consumed by avd-current-state.",
   "type": "object",
+  "additionalProperties": false,
   "required": [
     "schema",
     "generatedAt",
@@ -18,7 +21,8 @@
       "const": "avd-security-outputs/v1"
     },
     "generatedAt": {
-      "type": "string"
+      "type": "string",
+      "format": "date-time"
     },
     "costProfile": {
       "type": "string",
@@ -44,10 +48,14 @@
     },
     "policyAssignmentNames": {
       "type": "array",
-      "items": { "type": "string" }
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
     },
     "nearZeroSiem": {
       "type": "object",
+      "description": "Optional redacted summary of the near-zero SIEM deployment posture (hot capped workspace + cold Blob lake).",
       "additionalProperties": false,
       "properties": {
         "dailyQuotaGb": { "type": "number", "minimum": 0 },
@@ -58,13 +66,13 @@
         "coldLakeContainers": {
           "type": "array",
           "uniqueItems": true,
-          "items": { "enum": ["raw-logs", "compacted-parquet"] }
+          "items": { "type": "string", "pattern": "^(insights-activity-logs|insights-logs-[a-z0-9-]+|raw-logs|compacted-parquet)$" }
         },
         "compactionEnabled": { "type": "boolean" },
         "auxTablesEnabled": { "type": "boolean" },
         "activityLogAlertRulePreflightOk": { "type": "boolean" },
-        "defenderPortalLinked": { "type": "boolean" },
-        "sentinelDataLakeAttached": { "type": "boolean" },
+        "defenderPortalLinked": { "type": ["boolean", "null"] },
+        "sentinelDataLakeAttached": { "type": ["boolean", "null"] },
         "unsupportedInCloud": {
           "type": "array",
           "uniqueItems": true,
@@ -72,6 +80,5 @@
         }
       }
     }
-  },
-  "additionalProperties": false
+  }
 }

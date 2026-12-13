@@ -9,6 +9,7 @@ param siemResourceGroupName = 'rg-avd-sec-nz-lab'
 param dailyQuotaGb = '0.05'
 param workspaceRetentionDays = 31
 param enableColdLake = true
+param enableRawLogsContainer = false
 param exportActivityToBlob = true
 param enableCompactedParquetContainer = false
 param enableActivityLogAlerts = true

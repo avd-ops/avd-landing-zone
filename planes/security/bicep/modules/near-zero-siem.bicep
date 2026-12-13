@@ -19,11 +19,26 @@ param dailyQuotaGb string = '0.05'
 @maxValue(730)
 param retentionInDays int = 31
 
-@description('Deploy the separated LRS Blob cold-lake storage account (raw-logs container).')
+@description('Deploy the separated LRS Blob cold-lake storage account for Azure Monitor insights-* exports.')
 param enableColdLake bool = true
+
+@description('Create optional raw-logs staging container inside the cold-lake account (off by default; Azure Monitor writes natively to insights-activity-logs and insights-logs-*).')
+param enableRawLogsContainer bool = false
 
 @description('Create optional compacted-parquet container and write-once custom RBAC role.')
 param enableCompactedParquetContainer bool = false
+
+@description('Optional principal ID granted the write-once compaction role scoped by ABAC condition to compacted-parquet.')
+param compactionPrincipalId string = ''
+
+@allowed([
+  'ServicePrincipal'
+  'User'
+  'Group'
+  'ForeignGroup'
+  'Device'
+])
+param compactionPrincipalType string = 'ServicePrincipal'
 
 @description('Days before moving compacted Parquet block blobs to Cool tier (>= 30; never applied to raw-logs append blobs).')
 @minValue(30)
@@ -73,6 +88,9 @@ var actionGroupReceivers = [
 resource logAnalyticsWorkspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   name: workspaceName
   location: location
+  tags: {
+    'avd-siem-role': 'siem-workspace'
+  }
   properties: {
     sku: {
       name: 'PerGB2018'
@@ -80,6 +98,9 @@ resource logAnalyticsWorkspace 'Microsoft.OperationalInsights/workspaces@2023-09
     retentionInDays: retentionInDays
     workspaceCapping: {
       dailyQuotaGb: json(dailyQuotaGb)
+    }
+    features: {
+      disableLocalAuth: true
     }
     publicNetworkAccessForIngestion: 'Enabled'
     publicNetworkAccessForQuery: 'Enabled'
@@ -89,6 +110,9 @@ resource logAnalyticsWorkspace 'Microsoft.OperationalInsights/workspaces@2023-09
 resource coldLakeStorage 'Microsoft.Storage/storageAccounts@2023-05-01' = if (enableColdLake) {
   name: storageName
   location: location
+  tags: {
+    'avd-siem-role': 'cold-lake'
+  }
   sku: {
     name: 'Standard_LRS'
   }
@@ -114,7 +138,7 @@ resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01'
   name: 'default'
 }
 
-resource rawLogsContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = if (enableColdLake) {
+resource rawLogsContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = if (enableColdLake && enableRawLogsContainer) {
   parent: blobService
   name: 'raw-logs'
   properties: {
@@ -165,6 +189,7 @@ resource coldLakeLifecycle 'Microsoft.Storage/storageAccounts/managementPolicies
 }
 
 // Write-once compaction role: grants blobs/add/action without blobs/write (overwrite) or delete.
+// Caveat: blobs/add/action also permits Append Block and Snapshot operations; pair with container-scoped ABAC and no secondary write role.
 resource compactedWriteOnceRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (enableColdLake && enableCompactedParquetContainer) {
   name: guid(resourceGroup().id, '${namePrefix}-compacted-writeonce')
   properties: {
@@ -187,6 +212,18 @@ resource compactedWriteOnceRole 'Microsoft.Authorization/roleDefinitions@2022-04
     assignableScopes: [
       resourceGroup().id
     ]
+  }
+}
+
+resource compactedWriteOnceAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (enableColdLake && enableCompactedParquetContainer && !empty(compactionPrincipalId)) {
+  name: guid(coldLakeStorage.id, compactionPrincipalId, 'compacted-writeonce')
+  scope: coldLakeStorage
+  properties: {
+    roleDefinitionId: compactedWriteOnceRole.id
+    principalId: compactionPrincipalId
+    principalType: compactionPrincipalType
+    condition: '@Resource[Microsoft.Storage/storageAccounts/blobServices/containers:name] StringEquals \'compacted-parquet\''
+    conditionVersion: '2.0'
   }
 }
 
@@ -237,6 +274,6 @@ output workspaceId string = logAnalyticsWorkspace.id
 output workspaceName string = logAnalyticsWorkspace.name
 output storageAccountId string = enableColdLake ? coldLakeStorage.id : ''
 output storageAccountName string = enableColdLake ? coldLakeStorage.name : ''
-output rawLogsContainerName string = enableColdLake ? rawLogsContainer.name : ''
+output rawLogsContainerName string = (enableColdLake && enableRawLogsContainer) ? rawLogsContainer.name : ''
 output compactedContainerName string = (enableColdLake && enableCompactedParquetContainer) ? compactedParquetContainer.name : ''
 output activityLogAlertId string = enableActivityLogAlerts ? adminSecurityActivityAlert.id : ''

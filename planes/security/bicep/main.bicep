@@ -48,6 +48,9 @@ param defenderPortalLinked bool = false
 @description('Set true by preflight when Sentinel Data Lake is already attached in the tenant/region (blocks Sentinel opt-in).')
 param sentinelDataLakeAttached bool = false
 
+@description('Explicit operator attestation confirming tenant Defender portal and Sentinel Data Lake state before enabling Sentinel.')
+param attestDefenderPortalState bool = false
+
 @description('Deploy the Phase A near-zero SIEM foundation (capped Log Analytics workspace, cold Blob lake, and $0 Activity Log Alert).')
 param enableNearZeroSiem bool = false
 
@@ -62,14 +65,20 @@ param dailyQuotaGb string = '0.05'
 @maxValue(730)
 param workspaceRetentionDays int = 31
 
-@description('Deploy the LRS cold-lake storage account (raw-logs container, shared keys off, networkAcls Deny).')
+@description('Deploy the LRS cold-lake storage account (insights-* Azure Monitor exports, shared keys off, networkAcls Deny).')
 param enableColdLake bool = true
+
+@description('Create optional raw-logs staging container inside the cold-lake storage account (off by default).')
+param enableRawLogsContainer bool = false
 
 @description('Also export subscription Azure Activity logs to the cold-lake Blob account.')
 param exportActivityToBlob bool = true
 
 @description('Create optional compacted-parquet container and write-once custom RBAC role.')
 param enableCompactedParquetContainer bool = false
+
+@description('Optional principal ID assigned the ABAC-conditioned write-once role on compacted-parquet.')
+param compactionPrincipalId string = ''
 
 @description('Days before moving compacted Parquet block blobs to Cool tier (>= 30).')
 @minValue(30)
@@ -86,6 +95,21 @@ param allowedResourceInstanceIds array = []
 
 @description('Deploy baseline $0 Azure Activity Log Alert for administrative security changes.')
 param enableActivityLogAlerts bool = true
+
+@description('Existing enabled Activity Log Alert rules in the subscription (including Service Health and Resource Health).')
+param existingActivityLogAlerts int = 0
+
+@description('Preflight ceiling for Activity Log Alert rules before deployment (Azure hard limit is 100).')
+param activityLogAlertCeiling int = 80
+
+@description('Whether Billing Account Reader access verified the 5 GB/mo PAYG allowance during preflight.')
+param billingAccountReadAccess bool = false
+
+@description('Fail deployment when Billing Account Reader access is unavailable (default warns and tightens via preflight rather than blocking).')
+param blockOnUnverifiedBillingRead bool = false
+
+@description('Commercial-only capabilities verified as available when targeting usgov.')
+param usgovSupportedCapabilities array = []
 
 @description('Optional Action Group resource IDs for Activity Log Alerts.')
 param actionGroupIds array = []
@@ -105,8 +129,28 @@ var effectivePolicyEffect = costProfile == 'enterprise' ? 'Deny' : 'Audit'
 var sentinelResourceGroupName = (!empty(logAnalyticsWorkspaceId) && length(split(logAnalyticsWorkspaceId, '/')) >= 5)
   ? split(logAnalyticsWorkspaceId, '/')[4]
   : ''
-var sentinelCanDeploy = enableSentinel && !defenderPortalLinked && !sentinelDataLakeAttached && !empty(sentinelResourceGroupName) && !empty(logAnalyticsWorkspaceId)
 var deployNearZeroSiem = enableNearZeroSiem && !empty(siemResourceGroupName)
+var plannedActivityLogAlerts = (deployNearZeroSiem && enableActivityLogAlerts) ? 1 : 0
+var unsupportedCandidates = [
+  'sentinel'
+  'office-activity'
+  'auxiliary-logs'
+  'prompt-shields'
+]
+var unsupportedInCloud = cloudProfile == 'usgov'
+  ? filter(unsupportedCandidates, cap => !contains(usgovSupportedCapabilities, cap))
+  : []
+var sentinelCanDeploy = (enableSentinel && !defenderPortalLinked && !sentinelDataLakeAttached && attestDefenderPortalState && !empty(sentinelResourceGroupName) && !empty(logAnalyticsWorkspaceId) && !(cloudProfile == 'usgov' && !contains(usgovSupportedCapabilities, 'sentinel')))
+  ? true
+  : (enableSentinel
+      ? fail('Refusing enableSentinel=true: defenderPortalLinked/sentinelDataLakeAttached active, attestDefenderPortalState=false, or sentinel unavailable in usgov.')
+      : false)
+var alertHeadroomGuard = (existingActivityLogAlerts + plannedActivityLogAlerts) > activityLogAlertCeiling
+  ? fail('Subscription Activity Log Alert count plus planned rules exceeds activityLogAlertCeiling.')
+  : true
+var billingReadGuard = (blockOnUnverifiedBillingRead && !billingAccountReadAccess)
+  ? fail('blockOnUnverifiedBillingRead=true requires billingAccountReadAccess=true.')
+  : true
 
 module defenderPlans 'modules/defender-plans.bicep' = if (deployDefenderPlans) {
   name: '${namePrefix}-defender-plans'
@@ -144,7 +188,9 @@ module nearZeroSiem 'modules/near-zero-siem.bicep' = if (deployNearZeroSiem) {
     dailyQuotaGb: dailyQuotaGb
     retentionInDays: workspaceRetentionDays
     enableColdLake: enableColdLake
+    enableRawLogsContainer: enableRawLogsContainer
     enableCompactedParquetContainer: enableCompactedParquetContainer
+    compactionPrincipalId: compactionPrincipalId
     coolAfterDays: coolAfterDays
     allowedOperatorIpPrefixes: allowedOperatorIpPrefixes
     allowedSubnetIds: allowedSubnetIds
@@ -170,6 +216,8 @@ output defenderTier string = deployDefenderPlans ? effectiveDefenderTier : 'Unch
 output policyEffect string = effectivePolicyEffect
 output sentinelEnabled bool = sentinelCanDeploy
 output policyAssignmentIds array = policyAssignments.outputs.assignmentIds
-output nearZeroSiemEnabled bool = deployNearZeroSiem
+output nearZeroSiemEnabled bool = deployNearZeroSiem && alertHeadroomGuard && billingReadGuard
 output nearZeroSiemWorkspaceId string = deployNearZeroSiem ? nearZeroSiem!.outputs.workspaceId : ''
 output nearZeroSiemStorageAccountId string = deployNearZeroSiem ? nearZeroSiem!.outputs.storageAccountId : ''
+output nearZeroSiemRawLogsContainerName string = deployNearZeroSiem ? nearZeroSiem!.outputs.rawLogsContainerName : ''
+output unsupportedInCloud array = unsupportedInCloud
