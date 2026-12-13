@@ -1,7 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "avd-security-posture/v1",
+  "$id": "https://assess.avd-ops.dev/schemas/avd-security-posture/v1.json",
+  "title": "avd-security-posture/v1: AVD security posture verification report",
+  "description": "Structured security posture report produced by avd-landing-zone (planes/security/) or avd-current-state from C11 facts or self-reported inputs.",
   "type": "object",
+  "additionalProperties": false,
   "required": [
     "schema",
     "checkedAt",
@@ -14,7 +17,8 @@
       "const": "avd-security-posture/v1"
     },
     "checkedAt": {
-      "type": "string"
+      "type": "string",
+      "format": "date-time"
     },
     "mode": {
       "type": "string",
@@ -22,6 +26,7 @@
     },
     "summary": {
       "type": "object",
+      "additionalProperties": false,
       "required": ["total", "pass", "warn", "fail", "unknown"],
       "properties": {
         "total": { "type": "integer", "minimum": 0 },
@@ -29,21 +34,23 @@
         "warn": { "type": "integer", "minimum": 0 },
         "fail": { "type": "integer", "minimum": 0 },
         "unknown": { "type": "integer", "minimum": 0 }
-      },
-      "additionalProperties": false
+      }
     },
     "nearZeroSiem": {
       "type": "object",
+      "description": "Optional redacted posture summary for near-zero SIEM guardrails (daily cap, quota saturation, lake isolation, Activity Log Alert headroom).",
       "additionalProperties": false,
       "properties": {
-        "sentinelEnabled": { "type": "boolean" },
-        "defenderPortalLinked": { "type": "boolean" },
-        "sentinelDataLakeAttached": { "type": "boolean" },
-        "dailyQuotaGb": { "type": "number", "minimum": 0 },
-        "quotaSaturatedDetected": { "type": "boolean" },
+        "sentinelEnabled": { "type": ["boolean", "null"] },
+        "defenderPortalLinked": { "type": ["boolean", "null"] },
+        "sentinelDataLakeAttached": { "type": ["boolean", "null"] },
+        "dailyQuotaGb": { "type": ["number", "null"], "minimum": 0 },
+        "uncappedWorkspaces": { "type": "integer", "minimum": 0 },
+        "quotaQueryStatus": { "enum": ["ok", "partial", "failed", "skipped", "unknown"] },
+        "quotaSaturatedDetected": { "type": ["boolean", "null"] },
         "billingAccountHeadroomStatus": { "enum": ["ok", "warning-unverified-billing-read", "exceeded"] },
         "activityLogAlertCount": { "type": "integer", "minimum": 0 },
-        "lakeSelfLoggingDetected": { "type": "boolean" },
+        "lakeSelfLoggingDetected": { "type": ["boolean", "null"] },
         "keepRunningUntil": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
       }
     },
@@ -51,19 +58,18 @@
       "type": "array",
       "items": {
         "type": "object",
+        "additionalProperties": false,
         "required": ["id", "pillar", "status", "claimRef", "message"],
         "properties": {
-          "id": { "type": "string" },
-          "assessCheckId": { "type": "string" },
-          "pillar": { "type": "string" },
+          "id": { "type": "string", "minLength": 1 },
+          "assessCheckId": { "type": "string", "minLength": 1 },
+          "pillar": { "type": "string", "minLength": 1 },
           "status": { "type": "string", "enum": ["pass", "warn", "fail", "unknown"] },
-          "claimRef": { "type": "string" },
-          "message": { "type": "string" },
+          "claimRef": { "type": "string", "minLength": 1 },
+          "message": { "type": "string", "minLength": 1 },
           "remediationHint": { "type": "string" }
-        },
-        "additionalProperties": false
+        }
       }
     }
-  },
-  "additionalProperties": false
+  }
 }

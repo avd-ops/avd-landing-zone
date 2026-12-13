@@ -16,11 +16,17 @@ param(
 
     [switch]$EnableSentinel,
 
+    [switch]$AttestDefenderPortalState,
+
     [double]$DailyQuotaGb = 0.05,
 
     [double]$EstimatedBurstGb = 0.25,
 
-    [int]$ActivityLogAlertCeiling = 80
+    [int]$PlannedActivityLogAlerts = 1,
+
+    [int]$ActivityLogAlertCeiling = 80,
+
+    [switch]$BlockOnUnverifiedBillingRead
 )
 
 Set-StrictMode -Version Latest
@@ -30,13 +36,32 @@ if ($null -eq $State) {
     throw 'Provide -State hashtable from live discovery or test fixture.'
 }
 
+foreach ($requiredKey in @('activityLogAlertCount', 'defenderPortalLinked', 'sentinelDataLakeAttached', 'lakeSelfLoggingDetected')) {
+    if (-not $State.ContainsKey($requiredKey)) {
+        throw "Required preflight state key missing: '$requiredKey'."
+    }
+}
+
 $findings = [System.Collections.Generic.List[string]]::new()
 $warnings = [System.Collections.Generic.List[string]]::new()
 
-$defenderPortalLinked = if ($State.ContainsKey('defenderPortalLinked')) { [bool]$State['defenderPortalLinked'] } else { $false }
-$sentinelDataLakeAttached = if ($State.ContainsKey('sentinelDataLakeAttached')) { [bool]$State['sentinelDataLakeAttached'] } else { $false }
-if ($EnableSentinel -and ($defenderPortalLinked -or $sentinelDataLakeAttached)) {
-    $findings.Add('Refusing enableSentinel=true: tenant Defender portal linkage or Sentinel Data Lake attachment is already active (offboarding Data Lake requires a support request).')
+$defenderPortalLinked = if ($null -eq $State['defenderPortalLinked']) { $null } else { [bool]$State['defenderPortalLinked'] }
+$sentinelDataLakeAttached = if ($null -eq $State['sentinelDataLakeAttached']) { $null } else { [bool]$State['sentinelDataLakeAttached'] }
+if ($EnableSentinel) {
+    if (-not $AttestDefenderPortalState) {
+        $findings.Add('Refusing enableSentinel=true: operator -AttestDefenderPortalState confirmation is required before enabling Sentinel.')
+    }
+    if ($true -eq $defenderPortalLinked -or $true -eq $sentinelDataLakeAttached) {
+        $findings.Add('Refusing enableSentinel=true: tenant Defender portal linkage or Sentinel Data Lake attachment is already active (offboarding Data Lake requires a support request).')
+    }
+    elseif ($null -eq $defenderPortalLinked -or $null -eq $sentinelDataLakeAttached) {
+        $findings.Add('Refusing enableSentinel=true: Defender portal linkage or Sentinel Data Lake state is unknown.')
+    }
+}
+
+$uncappedWorkspaces = if ($State.ContainsKey('uncappedWorkspaces') -and $null -ne $State['uncappedWorkspaces']) { [int]$State['uncappedWorkspaces'] } else { 0 }
+if ($uncappedWorkspaces -gt 0) {
+    $findings.Add("Detected $uncappedWorkspaces Log Analytics workspace(s) without a positive dailyQuotaGb cap.")
 }
 
 $billingReadOk = if ($State.ContainsKey('billingAccountReadAccess')) { [bool]$State.billingAccountReadAccess } else { $false }
@@ -46,21 +71,34 @@ $headroomStatus = 'ok'
 $recommendedCapGb = $DailyQuotaGb
 
 if (-not $billingReadOk) {
-    $headroomStatus = 'warning-unverified-billing-read'
     $recommendedCapGb = [Math]::Min($DailyQuotaGb, 0.02)
-    $warnings.Add("Billing Account Reader access unavailable; lowering recommended dailyQuotaGb to $recommendedCapGb and requiring go batch budget sign-off.")
+    if ($BlockOnUnverifiedBillingRead) {
+        $headroomStatus = 'exceeded'
+        $findings.Add("Billing Account Reader access unavailable and -BlockOnUnverifiedBillingRead is set; lowering recommended dailyQuotaGb to $recommendedCapGb.")
+    }
+    else {
+        $headroomStatus = 'warning-unverified-billing-read'
+        $warnings.Add("Billing Account Reader access unavailable; lowering recommended dailyQuotaGb to $recommendedCapGb and requiring go batch budget sign-off.")
+    }
 }
 elseif ($projectedMonthlyGb -gt 5.0) {
     $headroomStatus = 'exceeded'
     $findings.Add("Projected billing-account PAYG ingestion ($('{0:N2}' -f $projectedMonthlyGb) GB/mo) exceeds the 5.00 GB/mo free grant.")
 }
 
-$alertCount = if ($State.ContainsKey('activityLogAlertCount') -and $null -ne $State.activityLogAlertCount) { [int]$State.activityLogAlertCount } else { 0 }
-if ($alertCount -ge $ActivityLogAlertCeiling) {
-    $findings.Add("Subscription Activity Log Alert count ($alertCount including Service/Resource Health) meets or exceeds preflight ceiling ($ActivityLogAlertCeiling of 100 hard limit).")
+if ($null -eq $State['activityLogAlertCount']) {
+    throw "Required preflight state key 'activityLogAlertCount' cannot be null."
+}
+$alertCount = [int]$State['activityLogAlertCount']
+$projectedAlerts = $alertCount + $PlannedActivityLogAlerts
+if ($projectedAlerts -gt $ActivityLogAlertCeiling) {
+    $findings.Add("Subscription Activity Log Alert count ($alertCount existing + $PlannedActivityLogAlerts planned including Service/Resource Health) exceeds preflight ceiling ($ActivityLogAlertCeiling of 100 hard limit).")
 }
 
-$lakeSelfLogging = if ($State.ContainsKey('lakeSelfLoggingDetected')) { [bool]$State['lakeSelfLoggingDetected'] } else { $false }
+if ($null -eq $State['lakeSelfLoggingDetected']) {
+    throw "Required preflight state key 'lakeSelfLoggingDetected' cannot be null."
+}
+$lakeSelfLogging = [bool]$State['lakeSelfLoggingDetected']
 if ($lakeSelfLogging) {
     $findings.Add('Cold-lake storage account has a self-targeting diagnostic setting (StorageRead/Write/Delete -> self), risking a $0.25/GB Platform Logs Data Processed loop.')
 }
@@ -78,7 +116,8 @@ return [ordered]@{
     recommendedDailyQuotaGb       = $recommendedCapGb
     projectedBillingAccountGb     = [Math]::Round($projectedMonthlyGb, 3)
     activityLogAlertCount         = $alertCount
-    activityLogAlertPreflightOk   = ($alertCount -lt $ActivityLogAlertCeiling)
+    activityLogAlertPreflightOk   = ($projectedAlerts -le $ActivityLogAlertCeiling)
+    uncappedWorkspaces            = $uncappedWorkspaces
     defenderPortalLinked          = $defenderPortalLinked
     sentinelDataLakeAttached      = $sentinelDataLakeAttached
     lakeSelfLoggingDetected       = $lakeSelfLogging

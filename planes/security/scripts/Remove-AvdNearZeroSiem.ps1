@@ -19,16 +19,33 @@
 #>
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
 param(
-    [Parameter(Mandatory = $true)]
     [hashtable]$ResourceManifest,
+
+    [string]$DeploymentName = '',
+
+    [string]$SubscriptionId = '',
+
+    [string]$ResourceGroupName = '',
+
+    [string]$BatchId = '',
+
+    [string]$NamePrefix = '',
 
     [switch]$DiscardLastCopy,
 
+    [string]$VerifiedBackupPath = '',
+
     [string]$VerifiedBackupHash = '',
+
+    [switch]$AllowEmptyManifest,
+
+    [switch]$SkipLeftoverCheck,
 
     [string]$KeepRunningUntil = '',
 
-    [scriptblock]$InvokeStep
+    [scriptblock]$InvokeStep,
+
+    [scriptblock]$CheckLeftovers
 )
 
 Set-StrictMode -Version Latest
@@ -53,33 +70,184 @@ function Get-OptKey {
     return $Default
 }
 
+function Invoke-AzCliDelete {
+    param(
+        [string]$Step,
+        [string]$Target,
+        [string]$SubId,
+        [string]$RgName
+    )
+    if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
+        throw "status=incomplete: Azure CLI (az) is required when -InvokeStep is omitted (failed at $Step for '$Target')."
+    }
+    $subArgs = if (-not [string]::IsNullOrWhiteSpace($SubId)) { @('--subscription', $SubId) } else { @() }
+    switch ($Step) {
+        'Step1-Exporter' {
+            if ($Target -like 'vnet-flow:*') {
+                $id = $Target.Substring(10)
+                az resource delete --ids $id @subArgs | Out-Null
+            }
+            elseif ($Target -match '\|') {
+                $parts = $Target -split '\|', 2
+                az monitor diagnostic-settings delete --resource $parts[0] --name $parts[1] @subArgs | Out-Null
+            }
+            else {
+                az monitor diagnostic-settings subscription delete --name $Target @subArgs | Out-Null
+            }
+        }
+        'Step2-Alert' {
+            if ($Target -like '/subscriptions/*') {
+                az resource delete --ids $Target @subArgs | Out-Null
+            }
+            elseif (-not [string]::IsNullOrWhiteSpace($RgName)) {
+                az monitor activity-log alert delete --name $Target --resource-group $RgName @subArgs | Out-Null
+            }
+            else {
+                throw "status=incomplete: Activity Log Alert '$Target' requires full resource ID or -ResourceGroupName."
+            }
+        }
+        'Step3-Sink' {
+            if ($Target -like '*Microsoft.OperationalInsights/workspaces*') {
+                az monitor log-analytics workspace delete --ids $Target --force true --yes @subArgs | Out-Null
+            }
+            elseif ($Target -like '*Microsoft.Storage/storageAccounts*') {
+                az storage account delete --ids $Target --yes @subArgs | Out-Null
+            }
+            elseif (-not [string]::IsNullOrWhiteSpace($RgName)) {
+                # Handle short names by trying workspace force delete first, then storage account delete.
+                if ($Target -like '*-law-*') {
+                    az monitor log-analytics workspace delete --workspace-name $Target --resource-group $RgName --force true --yes @subArgs | Out-Null
+                }
+                else {
+                    az storage account delete --name $Target --resource-group $RgName --yes @subArgs | Out-Null
+                }
+            }
+            else {
+                throw "status=incomplete: Sink '$Target' requires full ARM resource ID or -ResourceGroupName."
+            }
+        }
+        'Step3-Identity' {
+            if ($Target -like '*policyAssignments*') {
+                az policy assignment delete --ids $Target | Out-Null
+            }
+            elseif ($Target -like 'policy:*') {
+                az policy assignment delete --name $Target.Substring(7) @subArgs | Out-Null
+            }
+            elseif ($Target -like '*roleAssignments*') {
+                az role assignment delete --ids $Target | Out-Null
+            }
+            elseif ($Target -like '*roleDefinitions*') {
+                $roleId = ($Target -split '/')[-1]
+                az role definition delete --name $roleId @subArgs | Out-Null
+            }
+            elseif ($Target -like '/subscriptions/*') {
+                az resource delete --ids $Target @subArgs | Out-Null
+            }
+            else {
+                az role definition delete --name $Target @subArgs | Out-Null
+            }
+        }
+        default {
+            if ($Target -like '/subscriptions/*') {
+                az resource delete --ids $Target @subArgs | Out-Null
+            }
+            else {
+                throw "status=incomplete: Step '$Step' target '$Target' requires a full ARM resource ID for automated az deletion."
+            }
+        }
+    }
+    if ($LASTEXITCODE -ne 0) {
+        throw "status=incomplete: Azure CLI delete failed at $Step for '$Target' (exit $LASTEXITCODE)."
+    }
+}
+
 function Invoke-TeardownAction {
-    [CmdletBinding(SupportsShouldProcess = $true)]
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
     param(
         [string]$Step,
         [string]$Target,
         [string]$Action,
-        [scriptblock]$Callback
+        [scriptblock]$Callback,
+        [string]$SubId,
+        [string]$RgName
     )
     if ($PSCmdlet.ShouldProcess($Target, "$Step`: $Action")) {
         $actionsTaken.Add("$Step`: $Target ($Action)")
         if ($null -ne $Callback) {
             & $Callback $Step $Target $Action
         }
+        else {
+            Invoke-AzCliDelete -Step $Step -Target $Target -SubId $SubId -RgName $RgName
+        }
+    }
+}
+
+if ($null -eq $ResourceManifest) {
+    if ([string]::IsNullOrWhiteSpace($DeploymentName)) {
+        throw 'Provide -ResourceManifest hashtable or -DeploymentName for deployment-derived teardown discovery.'
+    }
+    if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
+        throw 'Azure CLI (az) is required for -DeploymentName manifest discovery.'
+    }
+    $subArgs = if (-not [string]::IsNullOrWhiteSpace($SubscriptionId)) { @('--subscription', $SubscriptionId) } else { @() }
+    $depJson = az deployment sub show --name $DeploymentName @subArgs -o json
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to read subscription deployment '$DeploymentName'."
+    }
+    $dep = $depJson | ConvertFrom-Json -AsHashtable
+    $outputs = if ($dep.properties -and $dep.properties.outputs) { $dep.properties.outputs } else { @{} }
+    $wsId = if ($outputs.ContainsKey('nearZeroSiemWorkspaceId')) { [string]$outputs.nearZeroSiemWorkspaceId.value } else { '' }
+    $stId = if ($outputs.ContainsKey('nearZeroSiemStorageAccountId')) { [string]$outputs.nearZeroSiemStorageAccountId.value } else { '' }
+    $polIds = if ($outputs.ContainsKey('policyAssignmentIds') -and $null -ne $outputs.policyAssignmentIds.value) { @($outputs.policyAssignmentIds.value) } else { @() }
+    $diagList = @()
+    if (-not [string]::IsNullOrWhiteSpace($NamePrefix)) {
+        $diagList = @("$NamePrefix-sub-activity")
+    }
+    $ResourceManifest = @{
+        diagnosticSettings     = $diagList
+        logAnalyticsWorkspaces = if (-not [string]::IsNullOrWhiteSpace($wsId)) { @($wsId) } else { @() }
+        storageAccounts        = if (-not [string]::IsNullOrWhiteSpace($stId)) { @($stId) } else { @() }
+        policyAssignments      = $polIds
     }
 }
 
 # Step (0): Non-destructive preflight checks BEFORE touching Diagnostic Settings.
 $laWorkspaces = @(Get-OptKey -Map $ResourceManifest -Key 'logAnalyticsWorkspaces' -Default @() | Where-Object { $null -ne $_ })
 $stAccounts = @(Get-OptKey -Map $ResourceManifest -Key 'storageAccounts' -Default @() | Where-Object { $null -ne $_ })
-$hasCopyProof = $DiscardLastCopy -or (-not [string]::IsNullOrWhiteSpace($VerifiedBackupHash))
+$manifestResourceCount = $laWorkspaces.Count + $stAccounts.Count
+foreach ($k in @('diagnosticSettings', 'vnetFlowLogs', 'dcrAssociations', 'activityLogAlerts', 'scheduledQueryRules', 'actionGroups', 'automationSchedules', 'compactionJobs', 'containerRegistries', 'contentSafetyResources', 'budgets', 'temporaryIpRules', 'customRbacRoles', 'policyAssignments', 'federatedCredentials')) {
+    $manifestResourceCount += @(Get-OptKey -Map $ResourceManifest -Key $k -Default @() | Where-Object { $null -ne $_ }).Count
+}
+if ($manifestResourceCount -eq 0 -and -not $AllowEmptyManifest) {
+    throw 'Step (0) preflight aborted: ResourceManifest contains zero resources (pass -AllowEmptyManifest to override).'
+}
+
+$backupVerified = $false
+if (-not [string]::IsNullOrWhiteSpace($VerifiedBackupPath)) {
+    if (-not (Test-Path -Path $VerifiedBackupPath -PathType Leaf)) {
+        throw "Step (0) preflight aborted: -VerifiedBackupPath not found: '$VerifiedBackupPath'."
+    }
+    $computedHash = (Get-FileHash -Path $VerifiedBackupPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if (-not [string]::IsNullOrWhiteSpace($VerifiedBackupHash) -and ($computedHash -ne $VerifiedBackupHash.Trim().ToLowerInvariant())) {
+        throw "Step (0) preflight aborted: recomputed backup SHA-256 ($computedHash) does not match -VerifiedBackupHash."
+    }
+    $backupVerified = ($computedHash -match '^[0-9a-f]{64}$')
+}
+elseif (-not [string]::IsNullOrWhiteSpace($VerifiedBackupHash) -and -not $DiscardLastCopy) {
+    throw 'Step (0) preflight aborted: -VerifiedBackupHash alone is insufficient; provide -VerifiedBackupPath so SHA-256 can be recomputed.'
+}
+
+$hasCopyProof = $DiscardLastCopy -or $backupVerified
 $hasDataSinks = ($laWorkspaces.Count -gt 0) -or ($stAccounts.Count -gt 0)
 if ($hasDataSinks -and -not $hasCopyProof) {
-    throw 'Step (0) preflight aborted: sole-copy data guard triggered. Provide -DiscardLastCopy or -VerifiedBackupHash covering LA-only hot tables and cold-lake blobs before modifying Diagnostic Settings.'
+    throw 'Step (0) preflight aborted: sole-copy data guard triggered. Provide -DiscardLastCopy or -VerifiedBackupPath covering LA-only hot tables and cold-lake blobs before modifying Diagnostic Settings.'
 }
 
 if ([bool](Get-OptKey -Map $ResourceManifest -Key 'hasLockedImmutability' -Default $false)) {
     throw 'Step (0) preflight aborted: locked blob immutability policy detected on cold-lake container.'
+}
+if ([bool](Get-OptKey -Map $ResourceManifest -Key 'hasLegalHolds' -Default $false)) {
+    throw 'Step (0) preflight aborted: blob legal hold detected on cold-lake container.'
 }
 if ([bool](Get-OptKey -Map $ResourceManifest -Key 'sentinelOffboardLocked' -Default $false)) {
     throw 'Step (0) preflight aborted: Sentinel offboard lock or Data Lake support-request block is active.'
@@ -94,65 +262,94 @@ if ([bool](Get-OptKey -Map $ResourceManifest -Key 'sentinelDataLakeAttached' -De
 
 # Step (1): Exporters first (Diagnostic Settings & VNet Flow Logs).
 foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'diagnosticSettings' -Default @() | Where-Object { $null -ne $_ })) {
-    Invoke-TeardownAction -Step 'Step1-Exporter' -Target ([string]$item) -Action 'Remove diagnostic setting' -Callback $InvokeStep
+    Invoke-TeardownAction -Step 'Step1-Exporter' -Target ([string]$item) -Action 'Remove diagnostic setting' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'vnetFlowLogs' -Default @() | Where-Object { $null -ne $_ })) {
-    Invoke-TeardownAction -Step 'Step1-Exporter' -Target ([string]$item) -Action 'Remove VNet flow log' -Callback $InvokeStep
+    Invoke-TeardownAction -Step 'Step1-Exporter' -Target ("vnet-flow:$([string]$item)") -Action 'Remove VNet flow log' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 
 # Step (2): Pipelines, rules, schedules, compaction compute, Sentinel.
 foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'dcrAssociations' -Default @() | Where-Object { $null -ne $_ })) {
-    Invoke-TeardownAction -Step 'Step2-Pipeline' -Target ([string]$item) -Action 'Remove DCR/DCE association' -Callback $InvokeStep
+    Invoke-TeardownAction -Step 'Step2-Pipeline' -Target ([string]$item) -Action 'Remove DCR/DCE association' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'activityLogAlerts' -Default @() | Where-Object { $null -ne $_ })) {
-    Invoke-TeardownAction -Step 'Step2-Alert' -Target ([string]$item) -Action 'Remove Activity Log Alert' -Callback $InvokeStep
+    Invoke-TeardownAction -Step 'Step2-Alert' -Target ([string]$item) -Action 'Remove Activity Log Alert' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'scheduledQueryRules' -Default @() | Where-Object { $null -ne $_ })) {
-    Invoke-TeardownAction -Step 'Step2-Alert' -Target ([string]$item) -Action 'Remove Scheduled Query Rule' -Callback $InvokeStep
+    Invoke-TeardownAction -Step 'Step2-Alert' -Target ([string]$item) -Action 'Remove Scheduled Query Rule' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'actionGroups' -Default @() | Where-Object { $null -ne $_ })) {
-    Invoke-TeardownAction -Step 'Step2-Alert' -Target ([string]$item) -Action 'Remove Action Group' -Callback $InvokeStep
+    Invoke-TeardownAction -Step 'Step2-Alert' -Target ([string]$item) -Action 'Remove Action Group' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'automationSchedules' -Default @() | Where-Object { $null -ne $_ })) {
-    Invoke-TeardownAction -Step 'Step2-Automation' -Target ([string]$item) -Action 'Remove Automation schedule/account' -Callback $InvokeStep
+    Invoke-TeardownAction -Step 'Step2-Automation' -Target ([string]$item) -Action 'Remove Automation schedule/account' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'compactionJobs' -Default @() | Where-Object { $null -ne $_ })) {
-    Invoke-TeardownAction -Step 'Step2-Compute' -Target ([string]$item) -Action 'Remove Container Apps job/environment' -Callback $InvokeStep
+    Invoke-TeardownAction -Step 'Step2-Compute' -Target ([string]$item) -Action 'Remove Container Apps job/environment' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 if ([bool](Get-OptKey -Map $ResourceManifest -Key 'sentinelEnabled' -Default $false)) {
-    Invoke-TeardownAction -Step 'Step2-Sentinel' -Target 'sentinel-tables' -Action 'Reset per-table retention <= 90 days before Sentinel removal' -Callback $InvokeStep
-    Invoke-TeardownAction -Step 'Step2-Sentinel' -Target 'sentinel-solution' -Action 'Remove Microsoft Sentinel (allow up to 48h offboard SLA)' -Callback $InvokeStep
+    Invoke-TeardownAction -Step 'Step2-Sentinel' -Target 'sentinel-tables' -Action 'Reset per-table retention <= 90 days before Sentinel removal' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
+    Invoke-TeardownAction -Step 'Step2-Sentinel' -Target 'sentinel-solution' -Action 'Remove Microsoft Sentinel (allow up to 48h offboard SLA)' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 
 # Step (3): Sinks, auxiliary resources, and identities.
 foreach ($ws in $laWorkspaces) {
-    Invoke-TeardownAction -Step 'Step3-Sink' -Target ([string]$ws) -Action 'Delete Log Analytics workspace (forceDelete=true)' -Callback $InvokeStep
+    Invoke-TeardownAction -Step 'Step3-Sink' -Target ([string]$ws) -Action 'Delete Log Analytics workspace (forceDelete=true)' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 foreach ($st in $stAccounts) {
-    Invoke-TeardownAction -Step 'Step3-Sink' -Target ([string]$st) -Action 'Delete cold-lake/throwaway Storage Account' -Callback $InvokeStep
+    Invoke-TeardownAction -Step 'Step3-Sink' -Target ([string]$st) -Action 'Delete cold-lake/throwaway Storage Account' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'containerRegistries' -Default @() | Where-Object { $null -ne $_ })) {
-    Invoke-TeardownAction -Step 'Step3-Aux' -Target ([string]$item) -Action 'Delete Container Registry' -Callback $InvokeStep
+    Invoke-TeardownAction -Step 'Step3-Aux' -Target ([string]$item) -Action 'Delete Container Registry' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'contentSafetyResources' -Default @() | Where-Object { $null -ne $_ })) {
-    Invoke-TeardownAction -Step 'Step3-Aux' -Target ([string]$item) -Action 'Delete Content Safety resource' -Callback $InvokeStep
+    Invoke-TeardownAction -Step 'Step3-Aux' -Target ([string]$item) -Action 'Delete Content Safety resource' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'budgets' -Default @() | Where-Object { $null -ne $_ })) {
-    Invoke-TeardownAction -Step 'Step3-Aux' -Target ([string]$item) -Action 'Delete Cost Management budget' -Callback $InvokeStep
+    Invoke-TeardownAction -Step 'Step3-Aux' -Target ([string]$item) -Action 'Delete Cost Management budget' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'temporaryIpRules' -Default @() | Where-Object { $null -ne $_ })) {
-    Invoke-TeardownAction -Step 'Step3-Network' -Target ([string]$item) -Action 'Remove temporary storage IP rule' -Callback $InvokeStep
+    Invoke-TeardownAction -Step 'Step3-Network' -Target ([string]$item) -Action 'Remove temporary storage IP rule' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'customRbacRoles' -Default @() | Where-Object { $null -ne $_ })) {
-    Invoke-TeardownAction -Step 'Step3-Identity' -Target ([string]$item) -Action 'Remove custom RBAC role/assignment' -Callback $InvokeStep
+    Invoke-TeardownAction -Step 'Step3-Identity' -Target ([string]$item) -Action 'Remove custom RBAC role/assignment' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
+}
+foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'policyAssignments' -Default @() | Where-Object { $null -ne $_ })) {
+    Invoke-TeardownAction -Step 'Step3-Identity' -Target ([string]$item) -Action 'Remove subscription Policy Assignment' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'federatedCredentials' -Default @() | Where-Object { $null -ne $_ })) {
-    Invoke-TeardownAction -Step 'Step3-Identity' -Target ([string]$item) -Action 'Remove federated OIDC credential' -Callback $InvokeStep
+    Invoke-TeardownAction -Step 'Step3-Identity' -Target ([string]$item) -Action 'Remove federated OIDC credential' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 
+# Step (4): Verify zero leftovers when running live or when custom -CheckLeftovers probe is supplied.
+$leftovers = @()
+if (-not $SkipLeftoverCheck -and -not $WhatIfPreference) {
+    if ($null -ne $CheckLeftovers) {
+        $leftovers = @(& $CheckLeftovers | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_) })
+    }
+    elseif ($null -eq $InvokeStep) {
+        $subArgs = if (-not [string]::IsNullOrWhiteSpace($SubscriptionId)) { @('--subscription', $SubscriptionId) } else { @() }
+        if (-not [string]::IsNullOrWhiteSpace($NamePrefix)) {
+            $remDiag = (az monitor diagnostic-settings subscription list @subArgs --query "value[?name=='$NamePrefix-sub-activity'].name" -o tsv 2>$null)
+            if (-not [string]::IsNullOrWhiteSpace($remDiag)) { $leftovers += @($remDiag -split "`n") }
+            $remPol = (az policy assignment list @subArgs --query "[?starts_with(name, '$NamePrefix-')].name" -o tsv 2>$null)
+            if (-not [string]::IsNullOrWhiteSpace($remPol)) { $leftovers += @($remPol -split "`n") }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($BatchId)) {
+            $remTag = (az resource list @subArgs --tag "batch-id=$BatchId" --query '[].id' -o tsv 2>$null)
+            if (-not [string]::IsNullOrWhiteSpace($remTag)) { $leftovers += @($remTag -split "`n") }
+        }
+    }
+}
+if ($leftovers.Count -gt 0) {
+    throw "Teardown verification failed: $($leftovers.Count) leftover resource(s) remain ($($leftovers -join ', '))."
+}
+
+$status = if ($WhatIfPreference) { 'whatif' } else { 'completed' }
 return [ordered]@{
-    status           = 'completed'
+    status           = $status
     actionsTaken     = @($actionsTaken)
     warnings         = @($warnings)
     keepRunningUntil = $KeepRunningUntil
+    leftovers        = @($leftovers)
 }
