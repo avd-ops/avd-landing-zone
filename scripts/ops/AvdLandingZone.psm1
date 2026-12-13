@@ -737,9 +737,9 @@ function Get-AvdPrivateEndpointDnsZoneId {
 }
 
 function Find-AvdLandingZone {
-  <# Landing zones in the current subscription, from their rg-<prefix>-<env>[-bYYYYMMDD-HHMM]-network resource groups. #>
+  <# Landing zones in the current subscription, from their rg-<prefix>-<env>[-bYYYYMMDD-HHMM|-bYYYYMMDD-<alnum>]-network resource groups. #>
   @(Get-AzResourceGroup -ErrorAction SilentlyContinue | ForEach-Object {
-      if ($_.ResourceGroupName -match '^rg-(?<prefix>[a-z0-9]+)-(?<env>dev|test|prod)(?:-(?<batch>b[0-9]{8}-[0-9]{4}))?-network$') {
+      if ($_.ResourceGroupName -match '^rg-(?<prefix>[a-z0-9]+)-(?<env>dev|test|prod)(?:-(?<batch>b[0-9]{8}-(?:[0-9]{4}|[a-z0-9]{2,8})))?-network$') {
         [pscustomobject]@{ NamePrefix = $Matches.prefix; Environment = $Matches.env; BatchId = $Matches.batch; Location = $_.Location }
       }
     })

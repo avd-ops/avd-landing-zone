@@ -18,7 +18,7 @@
 #>
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory, ParameterSetName = 'Id')][ValidatePattern('^b\d{8}-\d{4}$')][string] $BatchId,
+  [Parameter(Mandatory, ParameterSetName = 'Id')][ValidatePattern('^b\d{8}-(?:\d{4}|[a-z0-9]{2,8})$')][string] $BatchId,
   [Parameter(Mandatory, ParameterSetName = 'Path')][string] $BatchPath,
   [string] $Phrase,
   [string] $ApprovedBy = 'operator',

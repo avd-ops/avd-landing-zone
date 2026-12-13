@@ -636,8 +636,8 @@ function Get-AvdBatchDeadline {
   $discards = [bool]($lead -and "$($lead.teardown)" -match '(?i)(^|\s)-DiscardLastCopy\b')
   $lz = Get-AvdBatchLandingZoneName -Group $Group -NamePrefix $NamePrefix -BatchId "$($Batch.batchId)"
   # The runbook accepts only this shape; arming a value it would reject leaves nothing to fire.
-  if ($lz.resourceGroupPrefix -cnotmatch '^rg-[a-z0-9]{2,8}-(dev|test|prod)(?:-b[0-9]{8}-[0-9]{4})?-$') {
-    throw "The deadline teardown can't cover $($lz.resourceGroupPrefix)*: the runbook takes rg-<2 to 8 lowercase letters or digits>-<dev|test|prod>[-bYYYYMMDD-HHMM]-."
+  if ($lz.resourceGroupPrefix -cnotmatch '^rg-[a-z0-9]{2,8}-(dev|test|prod)(?:-b[0-9]{8}-(?:[0-9]{4}|[a-z0-9]{2,8}))?-$') {
+    throw "The deadline teardown can't cover $($lz.resourceGroupPrefix)*: the runbook takes rg-<2 to 8 lowercase letters or digits>-<dev|test|prod>[-bYYYYMMDD-HHMM|-bYYYYMMDD-<alnum>]-."
   }
   $minutes = [double]$Group.deadlineHours * 60 + (Get-AvdBatchTeardownBudget -Group $Group) + $GraceMinutes
   $fireAt = $Now.ToUniversalTime().AddMinutes([math]::Ceiling($minutes))

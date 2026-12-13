@@ -765,7 +765,7 @@ Describe 'Per-batch-group NamePrefix isolation' {
     $removeDemo | Should -Match '\$env:BATCH_ID'
     $healthScript | Should -Match 'otherEnvGroups'
     $healthScript | Should -Match 'param\([\s\S]*\$BatchId'
-    $deadlineScript | Should -Match 'b\[0-9\]\{8\}-\[0-9\]\{4\}'
+    $deadlineScript | Should -Match 'b\[0-9\]\{8\}-\(\?:\[0-9\]\{4\}\|\[a-z0-9\]\{2,8\}\)'
   }
 }
 
@@ -842,5 +842,94 @@ Describe 'New-AvdSandboxBatch.ps1' {
     $md = Get-Content $mdPath -Raw
     # hours = 2 + 1 = 3, ceil(3 * 1.5) = 5, max(rate) = 0.5 => $2.50; weakest-link(infracost, zero-spend) = infracost
     $md | Should -Match '\$2\.50 \(infracost\)'
+  }
+
+  It 'supports -DryRun -Json and fails closed when MonthToDate is unavailable' {
+    $root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
+    $work = Join-Path $TestDrive 'batch-dryrun-json'
+    $itemsDir = Join-Path $work 'items'
+    $pricingDir = Join-Path $work 'pricing'
+    $recordsDir = Join-Path $work 'records'
+    New-Item -ItemType Directory -Force -Path $itemsDir, $pricingDir, $recordsDir | Out-Null
+
+    [ordered]@{
+      schema = 'sandbox-run/v1'; number = 1; purpose = 'DryRun JSON test'
+      source = "contoso/lab-tests@$($('a' * 40))"; tests = 'Check passes'
+      kind = 'avd'; sandbox = 'lab'; region = 'northcentralus'
+      shape = 'dev LZ, 1 x D2as_v5'; deploymentKey = 'lz-dry'
+      ratePerHour = 0.5; hours = 2; hoursWhenSharing = 1
+      estimateNote = 'Infracost'; unattended = $true
+      deploy = 'echo deploy'; test = 'echo test'; teardown = 'echo teardown'; evidence = 'Spend record'
+    } | ConvertTo-Json | Set-Content (Join-Path $itemsDir '01.json')
+    @{ pricingSource = 'infracost' } | ConvertTo-Json | Set-Content (Join-Path $pricingDir '01.json')
+    $null = Save-AvdSpendRun -RecordsPath $recordsDir -Run ([ordered]@{ schema = 'spend-run/v1'; runId = '20261021-0100-avd'; sandbox = 'lab'; startedAt = '2026-10-21T01:00:00Z'; status = 'open' })
+
+    $now = [datetime]::new(2026, 10, 21, 2, 0, 0, [DateTimeKind]::Utc)
+    $scriptPath = Join-Path $root 'scripts/ops/New-AvdSandboxBatch.ps1'
+
+    $rawFail = (& $scriptPath -ItemsPath $itemsDir -RecordsPath $recordsDir -Local -DryRun -Json -Now $now -BatchCap 10 -MonthlyCap 150 -RunCap 25) -join "`n"
+    $parsedFail = $rawFail | ConvertFrom-Json
+    $parsedFail.dryRun | Should -BeTrue
+    $parsedFail.capCheck.ok | Should -BeFalse
+    $parsedFail.monthToDateSource | Should -Be 'unavailable'
+    @($parsedFail.groups).Count | Should -Be 0
+    $parsedFail.total | Should -Be 0
+    @($parsedFail.openSpendRuns).Count | Should -Be 1
+    Test-Path (Join-Path $recordsDir 'queue') | Should -BeFalse
+
+    $rawOk = (& $scriptPath -ItemsPath $itemsDir -RecordsPath $recordsDir -Local -DryRun -Json -MonthToDate 10 -Now $now -BatchCap 10 -MonthlyCap 150 -RunCap 25) -join "`n"
+    $parsedOk = $rawOk | ConvertFrom-Json
+    $parsedOk.capCheck.ok | Should -BeTrue
+    $parsedOk.monthToDateSource | Should -Be 'caller'
+    @($parsedOk.groups).Count | Should -Be 1
+    $parsedOk.groups[0].pricingSource | Should -Be 'infracost'
+    $parsedOk.total | Should -Be 1.5
+    Test-Path (Join-Path $recordsDir 'queue') | Should -BeFalse
+  }
+}
+
+Describe 'Get-AvdSandboxBatchStatus.ps1 and alphanumeric batchId' {
+  It 'emits pure JSON via -Json and accepts alphanumeric batch suffixes across deadline helpers' {
+    $root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
+    $work = Join-Path $TestDrive 'batch-status-json'
+    $recordsDir = Join-Path $work 'records'
+    $batchId = 'b20261109-lw1'
+    $batchDir = Join-Path $recordsDir "queue/2026-11/$batchId"
+    New-Item -ItemType Directory -Force -Path $batchDir | Out-Null
+
+    $b = [ordered]@{
+      schema    = 'sandbox-batch/v1'
+      batchId   = $batchId
+      createdAt = '2026-11-09T17:50:00Z'
+      total     = 1.5
+      batchCap  = 10.0
+      groups    = @(
+        [ordered]@{
+          id = 'G1'; deploymentKey = 'lz-a'; sandbox = 'lab'; region = 'northcentralus'; regionReason = ''
+          kind = 'avd'; lead = 1; items = @(1); hours = 2; deadlineHours = 3; rate = 0.5; estimate = 1.5
+          estimateIfAlone = 1.5; pricingSource = 'infracost'; unattended = $true; record = $null
+          members = @([ordered]@{ number = 1; purpose = 'Test'; source = "contoso/lab-tests@$($('a' * 40))"; repo = 'contoso/lab-tests'; sha = ('a' * 40); role = 'lead'; deploy = 'echo d'; test = 'echo t'; teardown = 'echo td'; keep = @() })
+        }
+      )
+      hash      = $null
+    }
+    $b.hash = Get-AvdBatchHash -Batch $b
+    $b | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $batchDir 'batch.json') -Encoding utf8NoBOM
+
+    $statusPath = Join-Path $root 'scripts/ops/Get-AvdSandboxBatchStatus.ps1'
+    $raw = (& $statusPath -RecordsPath $recordsDir -BatchId $batchId -Local -Json) -join "`n"
+    $parsed = $raw | ConvertFrom-Json
+    @($parsed.batches).Count | Should -Be 1
+    $parsed.batches[0].batchId | Should -Be $batchId
+    $parsed.batches[0].approvalValid | Should -BeFalse
+
+    $d = Get-AvdBatchDeadline -Batch $b -Group $b.groups[0] -Now ([datetime]'2026-11-09T18:00:00Z') -SubscriptionId '00000000-0000-0000-0000-000000000000' -StorageAccount 'avdlzruns0a1b2c3d4e5f' -ResultsBlob "queue/2026-11/$batchId/results-G1.json" -NamePrefix 'lzalnm'
+    $d.scheduleName | Should -Be "deadline-$batchId-G1"
+
+    $deadlineScript = Get-Command (Join-Path $root 'scripts/automation/Invoke-AvdSandboxDeadline.ps1')
+    $deadlineScript.Parameters['BatchId'].Attributes.RegexPattern | Should -Not -BeNullOrEmpty
+    $batchId -match $deadlineScript.Parameters['BatchId'].Attributes.RegexPattern | Should -BeTrue
+    "queue/2026-11/$batchId/results-G1.json" -match $deadlineScript.Parameters['ResultsBlob'].Attributes.RegexPattern | Should -BeTrue
+    $d.resourceGroupPrefix -match $deadlineScript.Parameters['ResourceGroupPrefix'].Attributes.RegexPattern | Should -BeTrue
   }
 }
