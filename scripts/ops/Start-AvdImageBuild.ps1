@@ -64,22 +64,28 @@ $summaryFile = $SummaryPath
 
 Write-Host "Golden image build - $prefix (build network: $BuildEnvironment) in '$($ctx.Subscription.Name)'" -ForegroundColor White
 Clear-AvdCheckResult
-$summary = [ordered]@{ status = 'failed'; version = ''; sourceImageVersion = ''; commit = $Commit; emergency = [bool]$Emergency; runState = ''; message = ''; validation = @(); logPath = ''; removedOrphans = @() }
+$summary = [ordered]@{ status = 'failed'; version = ''; sourceImageVersion = ''; commit = $Commit; emergency = [bool]$Emergency; runState = ''; message = ''; validation = @(); logPath = ''; validationLogPath = ''; removedOrphans = @() }
 
 function Save-AvdImageBuildLog {
-  <# Copies AIB's customization log from the staging storage account. Returns the path, or $null with the reason printed. #>
+  <# Copies AIB's customization log (and validation log when present) from the staging storage account. Returns saved paths, or $null. #>
   param([Parameter(Mandatory)][string] $Name)
   try {
     $accounts = @((Invoke-AvdArm -Path "$sub/resourceGroups/$rgStaging/providers/Microsoft.Storage/storageAccounts?api-version=2023-05-01").value)
     foreach ($a in $accounts) {
       $storage = New-AzStorageContext -StorageAccountName $a.name -UseConnectedAccount
-      $blob = @(Get-AzStorageBlob -Container 'packerlogs' -Context $storage -ErrorAction Stop | Where-Object { $_.Name -like '*customization.log' } |
-          Sort-Object { $_.LastModified } -Descending) | Select-Object -First 1
-      if ($blob) {
-        $path = Join-Path $LogDirectory "$Name-customization.log"
-        Get-AzStorageBlobContent -Container 'packerlogs' -Blob $blob.Name -Destination $path -Context $storage -Force | Out-Null
-        return $path
+      $blobs = @(Get-AzStorageBlob -Container 'packerlogs' -Context $storage -ErrorAction Stop)
+      $cust = @($blobs | Where-Object { $_.Name -like '*customization.log' } | Sort-Object { $_.LastModified } -Descending) | Select-Object -First 1
+      $val = @($blobs | Where-Object { $_.Name -like '*validation.log' } | Sort-Object { $_.LastModified } -Descending) | Select-Object -First 1
+      $saved = [ordered]@{ customization = $null; validation = $null }
+      if ($cust) {
+        $saved.customization = Join-Path $LogDirectory "$Name-customization.log"
+        Get-AzStorageBlobContent -Container 'packerlogs' -Blob $cust.Name -Destination $saved.customization -Context $storage -Force | Out-Null
       }
+      if ($val) {
+        $saved.validation = Join-Path $LogDirectory "$Name-validation.log"
+        Get-AzStorageBlobContent -Container 'packerlogs' -Blob $val.Name -Destination $saved.validation -Context $storage -Force | Out-Null
+      }
+      if ($saved.customization -or $saved.validation) { return $saved }
     }
     Write-Host "  No customization log found in $rgStaging." -ForegroundColor Yellow
   }
@@ -107,7 +113,8 @@ foreach ($t in $existingTemplates | Where-Object { $_.name -like "it-$prefix-*" 
   if ($t.tags -and $t.tags.'avdlz-created') { $created = ([datetime]$t.tags.'avdlz-created').ToUniversalTime() }
   if ($created -gt $cutoff) { continue }
   if ($PSCmdlet.ShouldProcess($t.name, 'Delete leftover image template')) {
-    $log = Save-AvdImageBuildLog -Name $t.name
+    $logs = Save-AvdImageBuildLog -Name $t.name
+    $log = if ($logs -and $logs.customization) { $logs.customization } elseif ($logs) { $logs.validation } else { $null }
     if (-not $log -and -not $DiscardLastCopy) {
       Add-AvdCheckResult 'Image build' "Kept leftover template $($t.name)" 'Warn' -Detail 'Its customization log could not be saved, and the staging account holds the only copy.' -Remediation 'Fix access to the staging storage account and run again, or run again with -DiscardLastCopy to remove it without the log.'
       continue
@@ -241,12 +248,17 @@ for ($i = 0; $i -lt $maxPolls; $i++) {
 $summary.runState = if ($run) { $run.runState } else { 'Unknown' }
 $summary.message = if ($run -and $run.message) { $run.message } else { '' }
 
-$log = Save-AvdImageBuildLog -Name $templateName
-if ($log) {
-  $summary.logPath = $log
-  $summary.validation = @(Select-String -Path $log -Pattern 'RESULT (\S+) (Pass|Fail) ?(.*)$' | ForEach-Object {
+$logs = Save-AvdImageBuildLog -Name $templateName
+$log = if ($logs -and $logs.customization) { $logs.customization } elseif ($logs) { $logs.validation } else { $null }
+$valLog = if ($logs) { $logs.validation } else { $null }
+$scanPaths = @(@($log, $valLog) | Where-Object { $_ } | Select-Object -Unique)
+if ($log) { $summary.logPath = $log }
+if ($valLog) { $summary.validationLogPath = $valLog }
+if ($scanPaths.Count) {
+  $summary.validation = @(Select-String -Path $scanPaths -Pattern 'RESULT (\S+) (Pass|Fail) ?(.*)$' | ForEach-Object {
       [ordered]@{ check = $_.Matches[0].Groups[1].Value; status = $_.Matches[0].Groups[2].Value; detail = $_.Matches[0].Groups[3].Value.Trim() } })
-  $tail = (Get-Content -Path $log -Tail 40) -join "`n"
+  $tailSource = if ($valLog) { $valLog } else { $log }
+  $tail = (Get-Content -Path $tailSource -Tail 40) -join "`n"
 }
 foreach ($v in $summary.validation) {
   Add-AvdCheckResult 'Validation' $v.check $(if ($v.status -eq 'Pass') { 'Pass' } else { 'Fail' }) -Detail $v.detail
@@ -268,7 +280,8 @@ if ($summary.runState -eq 'Succeeded' -and $failedChecks.Count) {
 }
 if ($summary.runState -ne 'Succeeded') {
   $detail = "runState=$($summary.runState) subState=$(if ($run) { $run.runSubState }) message=$($summary.message)"
-  Add-AvdCheckResult 'Image build' "Run $templateName" 'Fail' -Detail $detail -Remediation $(if ($log) { "Customization log: $log. Last lines:`n$tail" } else { 'The customization log could not be read; see the run status message.' })
+  $remLog = if ($valLog) { "Validation log: $valLog" } elseif ($log) { "Customization log: $log" } else { '' }
+  Add-AvdCheckResult 'Image build' "Run $templateName" 'Fail' -Detail $detail -Remediation $(if ($remLog) { "$remLog. Last lines:`n$tail" } else { 'The customization log could not be read; see the run status message.' })
 }
 else {
   Add-AvdCheckResult 'Image build' "Run $templateName" 'Pass' -Detail "built and generalized; $(@($summary.validation).Count) validation check(s) read from the log"
