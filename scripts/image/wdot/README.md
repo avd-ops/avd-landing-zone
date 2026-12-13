@@ -4,7 +4,7 @@ The image build runs the [Windows Desktop Optimization Tool](https://github.com/
 
 WDOT is the family's one image optimization tool: avd-current-state reads the pin back from the image version's tags, and avd-assess judges images against this reviewed profile. Its repository's `LICENSE` is MIT, while its README and `EULA.txt` describe Microsoft's sample code terms (illustration only, as is, test before production). The build passes `-AcceptEULA`, so running the image pipeline accepts those terms; read them before your first build.
 
-- **`wdot.lock.json`** pins WDOT to a commit (release `v1.1`) and records the SHA-256 of every WDOT file the build runs. `Invoke-Wdot.ps1` downloads the commit's archive and refuses to run if any file's hash differs. A newer WDOT is a PR that updates the lock. The archive itself isn't pinned by hash, because GitHub doesn't promise stable archive bytes; the files are what run.
+- **`wdot.lock.json`** pins WDOT to commit `ff2574c0` (release `v1.1` plus upstream's `New-EventLog -Source` fix) and records the SHA-256 of every WDOT file the build runs. `Invoke-Wdot.ps1` downloads the commit's archive and refuses to run if any file's hash differs. A newer WDOT is a PR that updates the lock. The archive itself isn't pinned by hash, because GitHub doesn't promise stable archive bytes; the files are what run.
 - **`profile/`** holds the JSON files WDOT reads, generated from WDOT's `Configurations/Templates` at that commit (each item's `OptimizationState` set as below, written as indented JSON with ASCII escapes; lesson 0027 records how they were rebuilt). Every item's `OptimizationState` was reviewed. `profileSha256` in the lock covers them: a profile change without a lock update fails CI (`build/tests/ImageScripts.Tests.ps1`).
 
 ## What runs
@@ -27,7 +27,7 @@ None of the services the landing zone depends on (spec §5.5: `dmwappushservice`
 
 ## How a run is verified
 
-WDOT returns without an error when it skips work, so the build never takes its return as success ([lesson 0031](../../../build/lessons/0031-wdot-returns-without-error.md)). `Invoke-Wdot.ps1` creates WDOT's event log first (v1.1 can't on Windows PowerShell 5.1), runs WDOT, prints every warning and error, and then requires, from the `verify` block of the lock:
+WDOT returns without an error when it skips work, so the build never takes its return as success ([lesson 0031](../../../build/lessons/0031-wdot-returns-without-error.md)). `Invoke-Wdot.ps1` creates WDOT's event log first (with 4 MB retention, and as defense in depth after the `v1.1` double `-Source` bug recorded in [lesson 0047](../../../build/lessons/0047-wdot-eventlog-parameter-binding-terminates.md)), runs WDOT, prints every warning and error, and then requires, from the `verify` block of the lock:
 
 - a fresh `LastRunTime` and the lock's `toolVersion` under `HKLM:\SOFTWARE\WDOT`;
 - WDOT's start and end events, an Information event for each category it runs (`categoryEvents`), and no run-level error event (`fatalEventIds`);
