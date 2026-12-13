@@ -78,3 +78,11 @@ $im.deployFails = $false; $im.logUnreadable = $true
 Invoke-ScenarioStep 'discard-last-copy' { & ./scripts/ops/Start-AvdImageBuild.ps1 @p -Commit 'ddd4444' -DiscardLastCopy }
 Show-Build 'discard-last-copy'
 $im.logUnreadable = $false
+
+# Separate validation.log: AIB writes inVMValidations to *validation.log, not *customization.log.
+$im.runOutcome = 'Failed'
+$im.log = @('WDOT finished and verified, with 1 warning(s) and 0 item error(s).')
+$im.validationLog = @('[PowerShell] golden-image: RESULT wdot Pass result=Succeeded', '[PowerShell] golden-image: RESULT no-extra-local-accounts Fail extra=packer buildAccount=PKRVM$', 'Golden image validation: 1 failure(s).')
+Invoke-ScenarioStep 'separate-validation-log' { & ./scripts/ops/Start-AvdImageBuild.ps1 @p -Commit 'eee6666' }
+Show-Build 'separate-validation-log'
+$im.validationLog = $null

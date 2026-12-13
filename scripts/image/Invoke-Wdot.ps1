@@ -212,7 +212,7 @@ function Invoke-AvdWdot {
   $log = @(Get-WinEvent -FilterHashtable @{ LogName = 'WDOT'; StartTime = $started } -ErrorAction SilentlyContinue)
   $itemErrors = @($log | Where-Object { $_.Level -eq 2 -and $lock.verify.fatalEventIds -notcontains $_.Id })
   foreach ($e in $itemErrors) { Write-Output "WDOT logged error $($e.Id): $($e.Message)" }
-  $applied = @(Get-Content -LiteralPath (Join-Path $profileDir 'Services.json') -Raw | ConvertFrom-Json | Where-Object OptimizationState -eq 'Apply' | ForEach-Object Name)
+  $applied = @((Get-Content -LiteralPath (Join-Path $profileDir 'Services.json') -Raw | ConvertFrom-Json) | Where-Object OptimizationState -eq 'Apply' | ForEach-Object Name)
   $services = @(Get-Service | Where-Object { $applied -contains $_.Name } | ForEach-Object { [pscustomobject]@{ Name = $_.Name; StartType = "$($_.StartType)" } })
   $reported = [string[]]@(@($warnings) + @($errors | Where-Object { $_ } | ForEach-Object { $_.Exception.Message }) + @($itemErrors | ForEach-Object { $_.Message }) | ForEach-Object { "$_" })
   $problems = Get-AvdWdotRunProblem -Lock $lock -Stamp $stamp -LogEntry $log -Service $services -AppliedService $applied -Reported $reported

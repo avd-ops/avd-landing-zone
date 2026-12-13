@@ -36,6 +36,7 @@ function Test-AvdGoldenImage {
     [Parameter(Mandatory)][string] $WdotProfileSha256,
     [Parameter(Mandatory)][int] $DisconnectedHours,
     [Parameter(Mandatory)][string[]] $ProtectedService,
+    [string[]] $BuildAccount = @(),
     [switch] $AllowAgent
   )
   $script:AvdImageFailures = 0
@@ -87,7 +88,8 @@ function Test-AvdGoldenImage {
   catch { Write-AvdImageCheck 'no-failed-updates' $false "Windows Update history unreadable: $($_.Exception.Message)" }
 
   # Only built-in accounts and the build's own account (Azure Image Builder's) are enabled.
-  $builtIn = @('Administrator', 'DefaultAccount', 'Guest', 'WDAGUtilityAccount', $env:USERNAME)
+  # psStep runs as SYSTEM ($env:USERNAME is <computer>$), while Packer connects as its WinRM user (e.g. packer).
+  $builtIn = @('Administrator', 'DefaultAccount', 'Guest', 'WDAGUtilityAccount', $env:USERNAME) + @($BuildAccount | Where-Object { $_ })
   $extra = @(Get-LocalUser | Where-Object { $_.Enabled -and $builtIn -notcontains $_.Name } | ForEach-Object { $_.Name })
   Write-AvdImageCheck 'no-extra-local-accounts' ($extra.Count -eq 0) "extra=$($extra -join ',') buildAccount=$env:USERNAME"
 

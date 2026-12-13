@@ -758,6 +758,10 @@ Describe 'Golden image build' {
     Get-BuildLine 'deploy-fails' | Should -Match 'status=failed .* deploys=1 templatesLeft=0'
     $out | Should -Match 'InvalidTemplateDeployment'
   }
+  It 'reads RESULT lines from validation.log when AIB writes customization and validation logs separately' {
+    Get-StepExit $out 'separate-validation-log' | Should -Be 1
+    Get-BuildLine 'separate-validation-log' | Should -Match 'status=failed .* runState=Failed validation=2 failedChecks=1 .* templatesLeft=0 log=True'
+  }
 }
 
 Describe 'Verify access: the connection check fails closed (decision 0014)' {

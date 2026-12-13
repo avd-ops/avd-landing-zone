@@ -591,7 +591,8 @@ function Get-AzStorageBlob { param($Container,$Context,$ErrorAction)
   if ($Container -eq '$web') { return @($global:St.webBlobs.Keys | ForEach-Object { [pscustomobject]@{ Name=$_ } }) }
   if ($Container -eq 'records' -and $null -ne $global:St.records) { return @($global:St.records.Keys | ForEach-Object { [pscustomobject]@{ Name=$_; BlobProperties=[pscustomobject]@{ ETag=$global:St.records[$_].etag } } }) }
   if ($global:St.images.logUnreadable) { throw 'This request is not authorized to perform this operation using this permission. (403)' }
-  [pscustomobject]@{ Name='0b1c/customization.log'; LastModified=(Get-Date) } }
+  if ($global:St.images.validationLog) { [pscustomobject]@{ Name='0b1c/customization.log'; LastModified=(Get-Date) }, [pscustomobject]@{ Name='13aa/validation.log'; LastModified=(Get-Date) } }
+  else { [pscustomobject]@{ Name='0b1c/customization.log'; LastModified=(Get-Date) } } }
 # The portal's static website ($web container; Publish-AvdPortal.ps1 -Hosting Storage).
 function Enable-AzStorageStaticWebsite { param($Context,$IndexDocument,$ErrorDocument404Path) Log "static website on $($Context.StorageAccountName) index=$IndexDocument 404=$ErrorDocument404Path"; $global:St.staticWebsite = $true }
 function Remove-AzStorageBlob { param($Context,$Container,$Blob,[switch]$Force) Log "del blob $Blob"; $global:St.webBlobs.Remove($Blob) }
@@ -608,7 +609,7 @@ function npx {
   if ($global:St.swaFail) { 'Deploying project...'; 'Error: the content server rejected the upload.'; $global:LASTEXITCODE = 1 }
   else { 'Deploying project...'; 'Project deployed to https://example/'; $global:LASTEXITCODE = 0 }
 }
-function Get-AzStorageBlobContent { param($Container,$Blob,$Destination,$Context,[switch]$Force) Set-Content -Path $Destination -Value $global:St.images.log; [pscustomobject]@{ Name=$Blob } }
+function Get-AzStorageBlobContent { param($Container,$Blob,$Destination,$Context,[switch]$Force) $val = if ($Blob -like '*validation.log' -and $global:St.images.validationLog) { $global:St.images.validationLog } else { $global:St.images.log }; Set-Content -Path $Destination -Value $val; [pscustomobject]@{ Name=$Blob } }
 function Get-AzVM { param($ResourceGroupName,$Name,[switch]$Status,$ErrorAction)
   $n = if ($ResourceGroupName -like '*demo') {'avdlzddemo-001'} else {'avdlzdsh-001'}
   $vm=[pscustomobject]@{Name=$n;HardwareProfile=[pscustomobject]@{VmSize=$global:St.hostSize};Id="$S/resourceGroups/$ResourceGroupName/providers/Microsoft.Compute/virtualMachines/$n";Identity=[pscustomobject]@{PrincipalId="mi-$n"};PowerState='VM running';OSProfile=[pscustomobject]@{ComputerName=$n}}

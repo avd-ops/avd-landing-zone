@@ -5,6 +5,7 @@
 BeforeAll {
   $script:root = Resolve-Path (Join-Path $PSScriptRoot '../..')
   . (Join-Path $root 'scripts/image/Invoke-Wdot.ps1')
+  . (Join-Path $root 'scripts/image/Test-GoldenImage.ps1')
   Import-Module (Join-Path $root 'scripts/ops/AvdLandingZone.psm1') -Force
   $script:lock = Get-Content (Join-Path $root 'scripts/image/wdot/wdot.lock.json') -Raw | ConvertFrom-Json
   $script:profileDir = Join-Path $root 'scripts/image/wdot/profile'
@@ -127,6 +128,54 @@ Describe 'WDOT run verification' {
     $check | Should -BeGreaterThan 0
     $marker | Should -BeGreaterThan $check
     $text | Should -Match 'Initialize-AvdWdotEventLog -Source'
+    $text | Should -Match '\(Get-Content [^\r\n]+Services\.json[^\r\n]+\| ConvertFrom-Json\)'
+  }
+}
+
+Describe 'Golden image validation' {
+  It 'allows the AIB Packer WinRM build account when build.bicep runs validation as SYSTEM' {
+    $bicep = Get-Content (Join-Path $root 'bicep/images/build.bicep') -Raw
+    $bicep | Should -Match "-BuildAccount @\(\\'packer\\'\)"
+    (Get-Command Test-AvdGoldenImage).Parameters.ContainsKey('BuildAccount') | Should -BeTrue
+  }
+  It 'fails no-extra-local-accounts without -BuildAccount and passes with -BuildAccount @(''packer'')' {
+    function Get-LocalUser {
+      [pscustomobject]@{ Name = 'Administrator'; Enabled = $false }
+      [pscustomobject]@{ Name = 'packer'; Enabled = $true }
+    }
+    function Get-AvdRegistryValue {
+      param($Key, $Name)
+      @{
+        DisplayVersion = '24H2'; UBR = 10251; CurrentBuild = 26100
+        SharedComputerLicensing = '1'; AllowStorageSenseGlobal = 0
+        fEnableTimeZoneRedirection = 1; MaxDisconnectionTime = 28800000
+        NoAutoUpdate = 1; enableautomaticupdates = 0
+        WdotResult = 'Succeeded'; WdotCommit = $lock.commit; WdotProfileSha256 = $lock.profileSha256
+      }[$Name]
+    }
+    function Test-Path { param($Path) $Path -like '*frx.exe' }
+    function Get-Item { param($Path) [pscustomobject]@{ VersionInfo = [pscustomobject]@{ ProductVersion = '2.9.8884.27471' } } }
+    function Get-Service { param($Name, $ErrorAction) if ($Name -ne 'RDAgentBootLoader') { [pscustomobject]@{ Name = $Name; StartType = 'Automatic' } } }
+    function Get-MpComputerStatus { [pscustomobject]@{ AntivirusEnabled = $true; AntivirusSignatureAge = 0; AMProductVersion = '4.18.26100.4' } }
+    function New-Object { param($ComObject)
+      $s = [pscustomobject]@{}
+      $s | Add-Member ScriptMethod CreateUpdateSearcher {
+        $u = [pscustomobject]@{}
+        $u | Add-Member ScriptMethod GetTotalHistoryCount { 0 }
+        $u | Add-Member ScriptMethod QueryHistory { param($a, $b) @() }
+        $u
+      }
+      $s
+    }
+    $common = @{
+      ExpectedRelease = '24H2'; MinimumUbr = 9974; MinimumFslogixVersion = '2.9.0.0'
+      WdotCommit = $lock.commit; WdotProfileSha256 = $lock.profileSha256
+      DisconnectedHours = 8; ProtectedService = @('dmwappushservice')
+    }
+    $without = @(Test-AvdGoldenImage @common)
+    ($without | Where-Object { $_ -match '^RESULT no-extra-local-accounts ' }) | Should -Match '^RESULT no-extra-local-accounts Fail extra=packer '
+    $with = @(Test-AvdGoldenImage @common -BuildAccount 'packer')
+    ($with | Where-Object { $_ -match '^RESULT no-extra-local-accounts ' }) | Should -Match '^RESULT no-extra-local-accounts Pass '
   }
 }
 
