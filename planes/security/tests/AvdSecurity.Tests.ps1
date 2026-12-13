@@ -68,7 +68,9 @@ Describe 'avd-security Bicep control plane' {
             $compiled | Should -Match '"conditionVersion"\s*:\s*"2\.0"'
             $compiled | Should -Not -Match '"StorageWrite"'
             $compiled | Should -Match '"field"\s*:\s*"operationName"'
-            $compiled | Should -Match '"containsAny"'
+            $compiled | Should -Match '"field"\s*:\s*"operationName",\s*\r?\n\s*"equals"\s*:'
+            $compiled | Should -Match 'Microsoft\.Authorization/roleAssignments/write'
+            $compiled | Should -Not -Match '"containsAny"'
             $compiled | Should -Not -Match '"anyOf"'
 
             $out2 = az bicep build-params --file (Join-Path $repoRoot 'parameters/near-zero-siem-lab.bicepparam') --outfile $paramOut 2>&1

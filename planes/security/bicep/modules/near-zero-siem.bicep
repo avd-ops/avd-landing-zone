@@ -227,37 +227,41 @@ resource compactedWriteOnceAssignment 'Microsoft.Authorization/roleAssignments@2
   }
 }
 
-resource adminSecurityActivityAlert 'Microsoft.Insights/activityLogAlerts@2020-10-01' = if (enableActivityLogAlerts) {
-  name: '${namePrefix}-admin-security-change'
-  location: activityLogAlertLocation
-  properties: {
-    enabled: true
-    description: 'Detects administrative RBAC, policy, and diagnostic changes at $0 alert rule cost.'
-    scopes: [
-      subscription().id
-    ]
-    condition: {
-      allOf: [
-        {
-          field: 'category'
-          equals: 'Administrative'
-        }
-        {
-          field: 'operationName'
-          containsAny: [
-            'Microsoft.Authorization/roleAssignments/write'
-            'Microsoft.Authorization/policyAssignments/write'
-            'Microsoft.Insights/diagnosticSettings/write'
-            'Microsoft.Insights/diagnosticSettings/delete'
-          ]
-        }
+var adminAlertOps = [
+  'Microsoft.Authorization/roleAssignments/write'
+  'Microsoft.Authorization/policyAssignments/write'
+  'Microsoft.Insights/diagnosticSettings/write'
+  'Microsoft.Insights/diagnosticSettings/delete'
+]
+
+resource adminSecurityActivityAlerts 'Microsoft.Insights/activityLogAlerts@2020-10-01' = [
+  for (op, i) in (enableActivityLogAlerts ? adminAlertOps : []): {
+    name: '${namePrefix}-admin-security-change-${i}'
+    location: activityLogAlertLocation
+    properties: {
+      enabled: true
+      description: 'Detects ${op} administrative security changes at $0 alert rule cost.'
+      scopes: [
+        subscription().id
       ]
-    }
-    actions: {
-      actionGroups: actionGroupReceivers
+      condition: {
+        allOf: [
+          {
+            field: 'category'
+            equals: 'Administrative'
+          }
+          {
+            field: 'operationName'
+            equals: op
+          }
+        ]
+      }
+      actions: {
+        actionGroups: actionGroupReceivers
+      }
     }
   }
-}
+]
 
 output workspaceId string = logAnalyticsWorkspace.id
 output workspaceName string = logAnalyticsWorkspace.name
@@ -265,4 +269,5 @@ output storageAccountId string = enableColdLake ? coldLakeStorage.id : ''
 output storageAccountName string = enableColdLake ? coldLakeStorage.name : ''
 output rawLogsContainerName string = (enableColdLake && enableRawLogsContainer) ? rawLogsContainer.name : ''
 output compactedContainerName string = (enableColdLake && enableCompactedParquetContainer) ? compactedParquetContainer.name : ''
-output activityLogAlertId string = enableActivityLogAlerts ? adminSecurityActivityAlert.id : ''
+output activityLogAlertId string = enableActivityLogAlerts ? adminSecurityActivityAlerts[0].id : ''
+output activityLogAlertIds array = [for (op, i) in (enableActivityLogAlerts ? adminAlertOps : []): adminSecurityActivityAlerts[i].id]

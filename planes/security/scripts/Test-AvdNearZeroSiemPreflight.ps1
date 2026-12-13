@@ -22,7 +22,7 @@ param(
 
     [double]$EstimatedBurstGb = 0.25,
 
-    [int]$PlannedActivityLogAlerts = 1,
+    [int]$PlannedActivityLogAlerts = 4,
 
     [int]$ActivityLogAlertCeiling = 80,
 
