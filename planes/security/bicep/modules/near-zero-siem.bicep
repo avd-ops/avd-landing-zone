@@ -243,23 +243,12 @@ resource adminSecurityActivityAlert 'Microsoft.Insights/activityLogAlerts@2020-1
           equals: 'Administrative'
         }
         {
-          anyOf: [
-            {
-              field: 'operationName'
-              equals: 'Microsoft.Authorization/roleAssignments/write'
-            }
-            {
-              field: 'operationName'
-              equals: 'Microsoft.Authorization/policyAssignments/write'
-            }
-            {
-              field: 'operationName'
-              equals: 'Microsoft.Insights/diagnosticSettings/write'
-            }
-            {
-              field: 'operationName'
-              equals: 'Microsoft.Insights/diagnosticSettings/delete'
-            }
+          field: 'operationName'
+          containsAny: [
+            'Microsoft.Authorization/roleAssignments/write'
+            'Microsoft.Authorization/policyAssignments/write'
+            'Microsoft.Insights/diagnosticSettings/write'
+            'Microsoft.Insights/diagnosticSettings/delete'
           ]
         }
       ]
