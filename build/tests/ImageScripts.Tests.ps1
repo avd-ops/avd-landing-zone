@@ -172,10 +172,17 @@ Describe 'Golden image validation' {
       WdotCommit = $lock.commit; WdotProfileSha256 = $lock.profileSha256
       DisconnectedHours = 8; ProtectedService = @('dmwappushservice')
     }
-    $without = @(Test-AvdGoldenImage @common)
-    ($without | Where-Object { $_ -match '^RESULT no-extra-local-accounts ' }) | Should -Match '^RESULT no-extra-local-accounts Fail extra=packer '
-    $with = @(Test-AvdGoldenImage @common -BuildAccount 'packer')
-    ($with | Where-Object { $_ -match '^RESULT no-extra-local-accounts ' }) | Should -Match '^RESULT no-extra-local-accounts Pass '
+    $savedProgramFiles = $env:ProgramFiles
+    if (-not $env:ProgramFiles) { $env:ProgramFiles = '/ProgramFiles' }
+    try {
+      $without = @(Test-AvdGoldenImage @common)
+      ($without | Where-Object { $_ -match '^RESULT no-extra-local-accounts ' }) | Should -Match '^RESULT no-extra-local-accounts Fail extra=packer '
+      $with = @(Test-AvdGoldenImage @common -BuildAccount 'packer')
+      ($with | Where-Object { $_ -match '^RESULT no-extra-local-accounts ' }) | Should -Match '^RESULT no-extra-local-accounts Pass '
+    }
+    finally {
+      $env:ProgramFiles = $savedProgramFiles
+    }
   }
 }
 
