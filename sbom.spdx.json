@@ -5,10 +5,10 @@
   "name": "avd-ops/avd-landing-zone",
   "documentNamespace": "https://github.com/avd-ops/avd-landing-zone/sbom/spdx-2.3",
   "creationInfo": {
-    "created": "2026-11-09T00:00:00Z",
+    "created": "2026-12-13T18:11:11Z",
     "creators": [
       "Organization: avd-ops",
-      "Tool: avd-ops-sbom-generator-1.0.0"
+      "Tool: avd-ops-sbom-generator-1.1.0"
     ],
     "comment": "Software Bill of Materials (SPDX 2.3) for pinned GitHub Actions, runtime packages, and CI toolchain dependencies."
   },
@@ -31,9 +31,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-actions-checkout-v4.4.0--11d5960a3267",
+      "SPDXID": "SPDXRef-Package-actions-checkout-v7.0.1--3d3c42e5aac5",
       "name": "actions/checkout",
-      "versionInfo": "v4.4.0 (11d5960a3267)",
+      "versionInfo": "v7.0.1 (3d3c42e5aac5)",
       "downloadLocation": "https://github.com/actions/checkout",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -43,82 +43,14 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:github/actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
+          "referenceLocator": "pkg:github/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
         }
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-azure-login-v2.3.1--8216e11d8cd9",
-      "name": "azure/login",
-      "versionInfo": "v2.3.1 (8216e11d8cd9)",
-      "downloadLocation": "https://github.com/azure/login",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:github/azure/login@8216e11d8cd9b42fe925c852af8e76311ff067ac"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-Package-actions-upload-artifact-v4.6.2--ea165f8d65b6",
-      "name": "actions/upload-artifact",
-      "versionInfo": "v4.6.2 (ea165f8d65b6)",
-      "downloadLocation": "https://github.com/actions/upload-artifact",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:github/actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-Package-actions-github-script-v7.1.0--f28e40c7f34b",
-      "name": "actions/github-script",
-      "versionInfo": "v7.1.0 (f28e40c7f34b)",
-      "downloadLocation": "https://github.com/actions/github-script",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:github/actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-Package-actions-setup-python-v5.6.0--a26af69be951",
-      "name": "actions/setup-python",
-      "versionInfo": "v5.6.0 (a26af69be951)",
-      "downloadLocation": "https://github.com/actions/setup-python",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:github/actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-Package-actions-configure-pages-v5.0.0--983d7736d9b0",
+      "SPDXID": "SPDXRef-Package-actions-configure-pages-v6.0.0--45bfe0192ca1",
       "name": "actions/configure-pages",
-      "versionInfo": "v5.0.0 (983d7736d9b0)",
+      "versionInfo": "v6.0.0 (45bfe0192ca1)",
       "downloadLocation": "https://github.com/actions/configure-pages",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -128,31 +60,14 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:github/actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b"
+          "referenceLocator": "pkg:github/actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d"
         }
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-actions-upload-pages-artifact-v3.0.1--56afc609e742",
-      "name": "actions/upload-pages-artifact",
-      "versionInfo": "v3.0.1 (56afc609e742)",
-      "downloadLocation": "https://github.com/actions/upload-pages-artifact",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:github/actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-Package-actions-deploy-pages-v4.0.5--d6db90164ac5",
+      "SPDXID": "SPDXRef-Package-actions-deploy-pages-v5.0.1--368f82528645",
       "name": "actions/deploy-pages",
-      "versionInfo": "v4.0.5 (d6db90164ac5)",
+      "versionInfo": "v5.0.1 (368f82528645)",
       "downloadLocation": "https://github.com/actions/deploy-pages",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -162,31 +77,31 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:github/actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e"
+          "referenceLocator": "pkg:github/actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346"
         }
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-gitleaks-gitleaks-8.30.1",
-      "name": "gitleaks/gitleaks",
-      "versionInfo": "8.30.1",
-      "downloadLocation": "NOASSERTION",
+      "SPDXID": "SPDXRef-Package-actions-github-script-v9.0.0--3a2844b7e9c4",
+      "name": "actions/github-script",
+      "versionInfo": "v9.0.0 (3a2844b7e9c4)",
+      "downloadLocation": "https://github.com/actions/github-script",
       "filesAnalyzed": false,
-      "licenseConcluded": "MIT",
-      "licenseDeclared": "MIT",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
       "externalRefs": [
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:github/gitleaks/gitleaks@8.30.1"
+          "referenceLocator": "pkg:github/actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3"
         }
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-actions-setup-node-v4.4.0--49933ea5288c",
+      "SPDXID": "SPDXRef-Package-actions-setup-node-v7.2.0--8fccf151e3ba",
       "name": "actions/setup-node",
-      "versionInfo": "v4.4.0 (49933ea5288c)",
+      "versionInfo": "v7.2.0 (8fccf151e3ba)",
       "downloadLocation": "https://github.com/actions/setup-node",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -196,75 +111,160 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:github/actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"
+          "referenceLocator": "pkg:github/actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
         }
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-azure-bicep-v0.48.1",
-      "name": "azure/bicep",
-      "versionInfo": "v0.48.1",
-      "downloadLocation": "NOASSERTION",
+      "SPDXID": "SPDXRef-Package-actions-setup-python-v7.1.0--6d4fd22b2046",
+      "name": "actions/setup-python",
+      "versionInfo": "v7.1.0 (6d4fd22b2046)",
+      "downloadLocation": "https://github.com/actions/setup-python",
       "filesAnalyzed": false,
-      "licenseConcluded": "MIT",
-      "licenseDeclared": "MIT",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
       "externalRefs": [
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:github/azure/bicep@v0.48.1"
+          "referenceLocator": "pkg:github/actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
         }
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-Microsoft-PSRule-2.9.0",
-      "name": "Microsoft/PSRule",
-      "versionInfo": "2.9.0",
-      "downloadLocation": "NOASSERTION",
+      "SPDXID": "SPDXRef-Package-actions-upload-artifact-v7.0.2--cf430e030ddb",
+      "name": "actions/upload-artifact",
+      "versionInfo": "v7.0.2 (cf430e030ddb)",
+      "downloadLocation": "https://github.com/actions/upload-artifact",
       "filesAnalyzed": false,
-      "licenseConcluded": "MIT",
-      "licenseDeclared": "MIT",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
       "externalRefs": [
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:psgallery/PSRule@2.9.0"
+          "referenceLocator": "pkg:github/actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
         }
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-Azure-PSRule.Rules.Azure-1.47.0",
-      "name": "Azure/PSRule.Rules.Azure",
-      "versionInfo": "1.47.0",
-      "downloadLocation": "NOASSERTION",
+      "SPDXID": "SPDXRef-Package-actions-upload-pages-artifact-v5.0.0--fc324d354710",
+      "name": "actions/upload-pages-artifact",
+      "versionInfo": "v5.0.0 (fc324d354710)",
+      "downloadLocation": "https://github.com/actions/upload-pages-artifact",
       "filesAnalyzed": false,
-      "licenseConcluded": "MIT",
-      "licenseDeclared": "MIT",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
       "externalRefs": [
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:psgallery/PSRule.Rules.Azure@1.47.0"
+          "referenceLocator": "pkg:github/actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9"
         }
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-pester-Pester-6.2.0",
-      "name": "pester/Pester",
-      "versionInfo": "6.2.0",
-      "downloadLocation": "NOASSERTION",
+      "SPDXID": "SPDXRef-Package-avd-ops-avd-ops-main--5f4d8a80c040",
+      "name": "avd-ops/avd-ops",
+      "versionInfo": "main (5f4d8a80c040)",
+      "downloadLocation": "https://github.com/avd-ops/avd-ops",
       "filesAnalyzed": false,
-      "licenseConcluded": "MIT",
-      "licenseDeclared": "MIT",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
       "externalRefs": [
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:psgallery/Pester@6.2.0"
+          "referenceLocator": "pkg:github/avd-ops/avd-ops@5f4d8a80c0402a8e6917c3a4939ab8393309cae2"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-avd-ops-avd-ops-main--bd876608b4d7",
+      "name": "avd-ops/avd-ops",
+      "versionInfo": "main (bd876608b4d7)",
+      "downloadLocation": "https://github.com/avd-ops/avd-ops",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/avd-ops/avd-ops@bd876608b4d79072e5b1210adf2aee354b567d12"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-avd-ops-avd-second-brain-4ef89194e3db--4ef89194e3db",
+      "name": "avd-ops/avd-second-brain",
+      "versionInfo": "4ef89194e3db",
+      "downloadLocation": "https://github.com/avd-ops/avd-second-brain",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/avd-ops/avd-second-brain@4ef89194e3dbab87347251f2c18f26466e699a02"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-azure-login-v3.1.0--a641126d1b8a",
+      "name": "azure/login",
+      "versionInfo": "v3.1.0 (a641126d1b8a)",
+      "downloadLocation": "https://github.com/azure/login",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-dependabot-fetch-metadata-v3.1.0--25dd0e34f4fe",
+      "name": "dependabot/fetch-metadata",
+      "versionInfo": "v3.1.0 (25dd0e34f4fe)",
+      "downloadLocation": "https://github.com/dependabot/fetch-metadata",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-dorny-paths-filter-v4.0.3--ceb8a2b8f2d8",
+      "name": "dorny/paths-filter",
+      "versionInfo": "v4.0.3 (ceb8a2b8f2d8)",
+      "downloadLocation": "https://github.com/dorny/paths-filter",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d"
         }
       ]
     }
@@ -276,72 +276,72 @@
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
     {
-      "spdxElementId": "SPDXRef-Package-actions-checkout-v4.4.0--11d5960a3267",
+      "spdxElementId": "SPDXRef-Package-actions-checkout-v7.0.1--3d3c42e5aac5",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
     {
-      "spdxElementId": "SPDXRef-Package-azure-login-v2.3.1--8216e11d8cd9",
+      "spdxElementId": "SPDXRef-Package-actions-configure-pages-v6.0.0--45bfe0192ca1",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
     {
-      "spdxElementId": "SPDXRef-Package-actions-upload-artifact-v4.6.2--ea165f8d65b6",
+      "spdxElementId": "SPDXRef-Package-actions-deploy-pages-v5.0.1--368f82528645",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
     {
-      "spdxElementId": "SPDXRef-Package-actions-github-script-v7.1.0--f28e40c7f34b",
+      "spdxElementId": "SPDXRef-Package-actions-github-script-v9.0.0--3a2844b7e9c4",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
     {
-      "spdxElementId": "SPDXRef-Package-actions-setup-python-v5.6.0--a26af69be951",
+      "spdxElementId": "SPDXRef-Package-actions-setup-node-v7.2.0--8fccf151e3ba",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
     {
-      "spdxElementId": "SPDXRef-Package-actions-configure-pages-v5.0.0--983d7736d9b0",
+      "spdxElementId": "SPDXRef-Package-actions-setup-python-v7.1.0--6d4fd22b2046",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
     {
-      "spdxElementId": "SPDXRef-Package-actions-upload-pages-artifact-v3.0.1--56afc609e742",
+      "spdxElementId": "SPDXRef-Package-actions-upload-artifact-v7.0.2--cf430e030ddb",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
     {
-      "spdxElementId": "SPDXRef-Package-actions-deploy-pages-v4.0.5--d6db90164ac5",
+      "spdxElementId": "SPDXRef-Package-actions-upload-pages-artifact-v5.0.0--fc324d354710",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
     {
-      "spdxElementId": "SPDXRef-Package-gitleaks-gitleaks-8.30.1",
+      "spdxElementId": "SPDXRef-Package-avd-ops-avd-ops-main--5f4d8a80c040",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
     {
-      "spdxElementId": "SPDXRef-Package-actions-setup-node-v4.4.0--49933ea5288c",
+      "spdxElementId": "SPDXRef-Package-avd-ops-avd-ops-main--bd876608b4d7",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
     {
-      "spdxElementId": "SPDXRef-Package-azure-bicep-v0.48.1",
+      "spdxElementId": "SPDXRef-Package-avd-ops-avd-second-brain-4ef89194e3db--4ef89194e3db",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
     {
-      "spdxElementId": "SPDXRef-Package-Microsoft-PSRule-2.9.0",
+      "spdxElementId": "SPDXRef-Package-azure-login-v3.1.0--a641126d1b8a",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
     {
-      "spdxElementId": "SPDXRef-Package-Azure-PSRule.Rules.Azure-1.47.0",
+      "spdxElementId": "SPDXRef-Package-dependabot-fetch-metadata-v3.1.0--25dd0e34f4fe",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
     {
-      "spdxElementId": "SPDXRef-Package-pester-Pester-6.2.0",
+      "spdxElementId": "SPDXRef-Package-dorny-paths-filter-v4.0.3--ceb8a2b8f2d8",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     }
