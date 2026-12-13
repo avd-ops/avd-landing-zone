@@ -92,7 +92,7 @@ function Invoke-AzCliDelete {
                 az monitor diagnostic-settings delete --resource $parts[0] --name $parts[1] @subArgs | Out-Null
             }
             else {
-                az monitor diagnostic-settings subscription delete --name $Target @subArgs | Out-Null
+                az monitor diagnostic-settings subscription delete --name $Target --yes @subArgs | Out-Null
             }
         }
         'Step2-Alert' {
