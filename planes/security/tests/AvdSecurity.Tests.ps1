@@ -195,6 +195,7 @@ Describe 'Near-zero SIEM preflight, path validation, and teardown' {
         }
 
         { & $scriptPath -ResourceManifest $manifest -DiscardLastCopy -Confirm:$false -InvokeStep { } -CheckLeftovers { @('leftover-setting') } } | Should -Throw '*leftover*'
+        (Get-Content -Path $scriptPath -Raw) | Should -Match 'az monitor diagnostic-settings subscription delete[^\r\n]*--yes'
     }
 
     It 'protects pre-existing Standard Defender plans in Remove-AvdSecurityTier.ps1 and refuses empty snapshot' {
