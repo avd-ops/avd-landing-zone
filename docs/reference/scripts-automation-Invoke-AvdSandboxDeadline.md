@@ -13,6 +13,6 @@ The deadline teardown for a sandbox batch group (decision 0021): runs once, at t
 | `-ResultsBlob` | string | yes |  |  |
 | `-BatchId` | string | yes |  |  |
 | `-Group` | string | yes |  |  |
-| `-ResourceGroupPrefix` | string | yes |  | rg-<prefix>-<env>- : bicep/main.bicep's resource group names, nothing broader. |
+| `-ResourceGroupPrefix` | string | yes |  | rg-<prefix>-<env>[-bYYYYMMDD-HHMM\|-bYYYYMMDD-<alnum>]- : bicep/main.bicep's resource group names, nothing broader. |
 | `-Action` | string | yes |  |  |
 | `-WaitMinutes` | int | no | `120` | How long to wait for deletes to finish before writing what is left. |

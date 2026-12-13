@@ -449,15 +449,14 @@ function Write-AvdRecordStoreBlob {
   #>
   param([Parameter(Mandatory)] $Context, [Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)][string] $Path, [string] $ETag)
   $client = (Get-AzStorageContainer -Name $script:RecordsContainer -Context $Context -ErrorAction Stop).BlobContainerClient.GetBlobClient($Name)
-  $conditions = [Azure.Storage.Blobs.Models.BlobRequestConditions]::new()
-  # Az.Accounts isolates Azure.Core.dll in its own AssemblyLoadContext so 'Azure.ETag' -as [type] is null; derive it from IfMatch when missing.
-  $etagType = 'Azure.ETag' -as [type]
-  if (-not $etagType) {
-    $rawType = $conditions.GetType().GetProperty('IfMatch').PropertyType
-    $etagType = if ($rawType.IsGenericType) { $rawType.GetGenericArguments()[0] } else { $rawType }
-  }
+  # Az.Accounts / Az.Storage isolate Azure.Core.dll in separate AssemblyLoadContexts; resolve request types from the BlobClient assembly.
+  $blobsAsm = $client.GetType().Assembly
+  $condType = $blobsAsm.GetType('Azure.Storage.Blobs.Models.BlobRequestConditions')
+  $optType = $blobsAsm.GetType('Azure.Storage.Blobs.Models.BlobUploadOptions')
+  $etagType = $condType.GetProperty('IfNoneMatch').PropertyType.GenericTypeArguments[0]
+  $conditions = $condType::new()
   if ($ETag) { $conditions.IfMatch = $etagType::new($ETag) } else { $conditions.IfNoneMatch = $etagType::All }
-  $options = [Azure.Storage.Blobs.Models.BlobUploadOptions]::new()
+  $options = $optType::new()
   $options.Conditions = $conditions
   $stream = [IO.File]::OpenRead($Path)
   try { "$($client.Upload($stream, $options).Value.ETag)" }

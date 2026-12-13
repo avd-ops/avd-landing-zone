@@ -18,9 +18,13 @@ Builds a sandbox batch from the ready queue items: pins sources to commits, grou
 | `-RunCap` | double | no | `$(if ($env:SPEND_RUN_CAP) { [double]$env:SPEND_RUN_CAP } else { 0 })` |  |
 | `-MonthToDate` | double | no | `-1` | Month-to-date cost; read from Cost Management when not given. |
 | `-SubscriptionId` | string | no |  |  |
+| `-Sandbox` | string | no |  | Optional sandbox name to filter items, scope open-run warnings, and bind targetSandbox into batch.json. |
 | `-RecordsPath` | string | no |  |  |
 | `-Local` | switch | no |  |  |
 | `-Now` | datetime | no | `(Get-Date)` |  |
 | `-RecorderRepo` | string | no |  | Where the run recorder comes from; default: this checkout (its origin and HEAD). |
 | `-RecorderSha` | string | no |  |  |
 | `-PostIssue` | switch | no |  | Also open a batch issue in -Repo (the GitHub CLI, signed in). |
+| `-DryRun` | switch | no |  |  |
+| `-Json` | switch | no |  |  |
+| `-Fix` | switch | no |  | Install missing PowerShell modules (CurrentUser scope). |

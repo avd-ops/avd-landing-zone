@@ -17,3 +17,4 @@ Records a person's go on a sandbox batch: checks "go batch <id> $<total>" agains
 | `-RecordsPath` | string | no |  |  |
 | `-Local` | switch | no |  |  |
 | `-Now` | datetime | no | `(Get-Date)` |  |
+| `-Fix` | switch | no |  |  |

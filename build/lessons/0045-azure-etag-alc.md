@@ -10,10 +10,10 @@
 Newer `Az.Accounts` (`5.x`) loads `Azure.Core.dll` inside an isolated `AssemblyLoadContext` rather than the default PowerShell context, so `'Azure.ETag' -as [type]` and `[Azure.ETag]` resolve to `$null` at runtime even after `Az.Storage` loads `Azure.Storage.Blobs.Models.BlobRequestConditions`.
 
 ## Fix
-- `scripts/ops/AvdSpend.psm1` (`Write-AvdRecordStoreBlob`): resolve the exact loaded `Azure.ETag` `RuntimeType` from `$conditions.GetType().GetProperty('IfMatch').PropertyType.GetGenericArguments()[0]` and invoke `$etagType::new($ETag)` / `$etagType::All`.
+- `scripts/ops/AvdSpend.psm1` (`Write-AvdRecordStoreBlob`): resolve `BlobRequestConditions`, `BlobUploadOptions`, and the loaded `Azure.ETag` `RuntimeType` directly from `$client.GetType().Assembly` (`$condType.GetProperty('IfNoneMatch').PropertyType.GenericTypeArguments[0]`) and invoke `$etagType::new($ETag)` / `$etagType::All`.
 
 ## Guard
-- `build/tests/SandboxRuns.Tests.ps1`: AST guard failing if `scripts/ops/AvdSpend.psm1` references `[Azure.ETag]` directly.
+- `build/tests/SandboxRuns.Tests.ps1`: AST guard failing if `scripts/ops/AvdSpend.psm1` references `[Azure.ETag]`, `[Azure.Storage.Blobs.Models.BlobRequestConditions]`, or `[Azure.Storage.Blobs.Models.BlobUploadOptions]` directly.
 
 ## Rule
-Never hardcode `[Azure.ETag]` (or other `Azure.Core` type literals) in ops modules; derive the runtime type from the `Az.Storage` request/options property that holds it.
+Never hardcode `[Azure.ETag]` or `Azure.Storage.Blobs.Models.*` type literals in ops modules; derive the runtime types from `$client.GetType().Assembly`.
