@@ -199,6 +199,7 @@ Describe 'Near-zero SIEM preflight, path validation, and teardown' {
         { & $scriptPath -ResourceManifest $manifest -DiscardLastCopy -Confirm:$false -InvokeStep { } -CheckLeftovers { @('leftover-setting') } } | Should -Throw '*leftover*'
         (Get-Content -Path $scriptPath -Raw) | Should -Match 'az monitor diagnostic-settings subscription delete[^\r\n]*--yes'
         (Get-Content -Path $scriptPath -Raw) | Should -Not -Match 'az policy assignment delete[^\r\n]*--ids'
+        (Get-Content -Path $scriptPath -Raw) | Should -Match 'for \(\$poll = 1; \$poll -le 6; \$poll\+\+\)'
 
         $azLog = Join-Path ([System.IO.Path]::GetTempPath()) "avd-az-$([guid]::NewGuid()).log"
         $env:AVD_TEST_AZ_LOG = $azLog
