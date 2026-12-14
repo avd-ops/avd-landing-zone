@@ -12,3 +12,5 @@ Where your sandbox batches stand: approved or not, each group's outcome, open sp
 | `-SubscriptionId` | string | no |  |  |
 | `-RecordsPath` | string | no |  |  |
 | `-Local` | switch | no |  |  |
+| `-Json` | switch | no |  |  |
+| `-Fix` | switch | no |  |  |

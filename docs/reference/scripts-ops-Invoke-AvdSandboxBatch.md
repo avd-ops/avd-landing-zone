@@ -15,6 +15,7 @@ Runs one group of an approved sandbox batch: opens the spend run, deploys at the
 | `-MonthlyCap` | double | no | `$(if ($env:SPEND_MONTHLY_CAP) { [double]$env:SPEND_MONTHLY_CAP } else { 0 })` |  |
 | `-RunCap` | double | no | `$(if ($env:SPEND_RUN_CAP) { [double]$env:SPEND_RUN_CAP } else { 0 })` |  |
 | `-SubscriptionId` | string | no |  |  |
+| `-TargetSandbox` | string | no |  | Optional expected target sandbox name; refuses to run if batch.json or the group targets a different sandbox. |
 | `-RecordsPath` | string | no |  |  |
 | `-Local` | switch | no |  |  |
 | `-WorkRoot` | string | no |  | Where sources are checked out. Default: ~/avd-batch-src. |
@@ -27,3 +28,4 @@ Runs one group of an approved sandbox batch: opens the spend run, deploys at the
 | `-NoDeadlineTeardown` | switch | no |  | Run without the deadline teardown (decision 0021): a group whose shell dies keeps billing until someone tears it down. Needed with -Local, or a run store set up with -NoDeadlineTeardown. |
 | `-PrivateRepo` | string | no | `$env:AVD_PRIVATE_REPO` | Recorded groups: the private companion repo the run recorder copies the run to after the close. Empty: the run stays in the run store only, and can be copied later. |
 | `-PublishResult` | switch | no |  | Also publish the finished group's results to the private queue and initiating repo issues (Publish-AvdSandboxResult.ps1). |
+| `-Fix` | switch | no |  | Install missing PowerShell modules (CurrentUser scope). |

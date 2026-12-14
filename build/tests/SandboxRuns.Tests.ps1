@@ -204,10 +204,11 @@ Describe 'Records store sync' {
     { Save-AvdRunRecordStore -Store ([pscustomobject]@{ path = $A; context = $null; local = $true }) } | Should -Not -Throw
     $script:Blobs.Count | Should -Be 0
   }
-  It 'avoids direct [Azure.ETag] type literals so isolated Az.Accounts AssemblyLoadContexts work' {
+  It 'avoids direct Azure SDK type literals so isolated Az.Accounts AssemblyLoadContexts work' {
     $ast = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot/../../scripts/ops/AvdSpend.psm1", [ref]$null, [ref]$null)
-    $etagTypes = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.TypeExpressionAst] -and $n.TypeName.FullName -eq 'Azure.ETag' }, $true))
-    $etagTypes.Count | Should -Be 0
+    $banned = @('Azure.ETag', 'Azure.Storage.Blobs.Models.BlobRequestConditions', 'Azure.Storage.Blobs.Models.BlobUploadOptions')
+    $typeLiterals = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.TypeExpressionAst] -and $n.TypeName.FullName -in $banned }, $true))
+    $typeLiterals.Count | Should -Be 0
   }
 }
 
@@ -931,5 +932,18 @@ Describe 'Get-AvdSandboxBatchStatus.ps1 and alphanumeric batchId' {
     $batchId -match $deadlineScript.Parameters['BatchId'].Attributes.RegexPattern | Should -BeTrue
     "queue/2026-11/$batchId/results-G1.json" -match $deadlineScript.Parameters['ResultsBlob'].Attributes.RegexPattern | Should -BeTrue
     $d.resourceGroupPrefix -match $deadlineScript.Parameters['ResourceGroupPrefix'].Attributes.RegexPattern | Should -BeTrue
+  }
+
+  It 'masks GUIDs in results files, resets pre-spend stop-batch records, and bundles run.json.gz in Stop-AvdRunRecorder' {
+    $root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
+    $invokeTxt = Get-Content (Join-Path $root 'scripts/ops/Invoke-AvdSandboxBatch.ps1') -Raw
+    $invokeTxt | Should -Match 'Hide-AvdSpendId\s*\(\$results\s*\|\s*ConvertTo-Json'
+    $invokeTxt | Should -Match '\$prior\[''outcome''\]\s*-eq\s*''stop-batch''\s*-and\s*-not\s*\$prior\[''spendRunId''\]'
+
+    $stopTxt = Get-Content (Join-Path $root 'scripts/ops/Stop-AvdRunRecorder.ps1') -Raw
+    $runGzIdx = $stopTxt.IndexOf("'run.json.gz'")
+    $routesIdx = $stopTxt.IndexOf('Get-AvdRunFileRoute -File $files')
+    $runGzIdx | Should -BeGreaterThan 0
+    $routesIdx | Should -BeGreaterThan $runGzIdx
   }
 }

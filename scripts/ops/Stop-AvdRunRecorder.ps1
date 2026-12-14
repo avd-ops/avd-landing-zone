@@ -176,6 +176,28 @@ if ($CopyTo -eq 'github') {
       $f | Add-Member -NotePropertyName gzBytes -NotePropertyValue (Get-Item -LiteralPath $gz).Length -Force
       $f | Add-Member -NotePropertyName gzSha256 -NotePropertyValue (Get-FileHash -LiteralPath $gz -Algorithm SHA256).Hash.ToLowerInvariant() -Force
     }
+    $run.files = @($files | ForEach-Object {
+        $e = [ordered]@{}; foreach ($p in 'path', 'kind', 'level', 'bytes', 'sha256', 'gzBytes', 'gzSha256') { if ($null -ne $_.$p) { $e[$p] = $_.$p } }; $e
+      })
+    $run | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $runPath -Encoding utf8
+    $runRawText = Get-Content -LiteralPath $runPath -Raw -Encoding utf8
+    $runRedactedText = [regex]::Replace($runRawText, '(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b', {
+      param($m)
+      if ($m.Value -eq '00000000-0000-0000-0000-000000000000') { return $m.Value }
+      return '<redacted-guid>'
+    })
+    $runGz = Join-Path $tmp 'run.json.gz'
+    $runBytes = [System.Text.Encoding]::UTF8.GetBytes($runRedactedText)
+    $outR = [IO.File]::Create($runGz)
+    try { $zR = [IO.Compression.GZipStream]::new($outR, [IO.Compression.CompressionLevel]::Optimal); $zR.Write($runBytes, 0, $runBytes.Length); $zR.Dispose() } finally { $outR.Dispose() }
+    $files += [pscustomobject]@{
+      path     = 'run.json'
+      bytes    = (Get-Item -LiteralPath $runPath).Length
+      sha256   = (Get-FileHash -LiteralPath $runPath -Algorithm SHA256).Hash.ToLowerInvariant()
+      gzPath   = $runGz
+      gzBytes  = (Get-Item -LiteralPath $runGz).Length
+      gzSha256 = (Get-FileHash -LiteralPath $runGz -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
     $routes = @(Get-AvdRunFileRoute -File $files)
     $readBack = @{}
 
@@ -251,6 +273,7 @@ if ($CopyTo -eq 'github') {
     $copied = @($files | Where-Object { @($_.copies | Where-Object { $_ }).Count }).Count
     Add-AvdCheckResult 'Run' "Verified copies in $PrivateRepo for $copied of $($files.Count) file(s)" $(if ($copied -eq $files.Count) { 'Pass' } else { 'Warn' }) -Id 'run-copy'
     Remove-Item -Recurse -Force -LiteralPath $tmp
+    $files = @($files | Where-Object { $_.path -ne 'run.json' })
   }
 }
 

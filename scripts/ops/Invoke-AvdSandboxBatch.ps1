@@ -126,10 +126,18 @@ $outDir = Split-Path $BatchPath
 $resultsPath = Join-Path $outDir "results-$Group.json"
 $resultsName = [IO.Path]::GetRelativePath($RecordsPath, $resultsPath) -replace '\\', '/'
 $prior = if (Test-Path -LiteralPath $resultsPath) { Get-Content -LiteralPath $resultsPath -Raw | ConvertFrom-Json -Depth 10 -AsHashtable } else { $null }
+if ($prior -and $prior['outcome'] -eq 'stop-batch' -and -not $prior['spendRunId']) { $prior = $null }
 $mode = if ($Resume) { 'resume' } elseif ($TeardownOnly) { 'teardown-only' } else { 'start' }
 if ($mode -eq 'start') {
   # Health before spending: groups run in order, and a stop means stop.
-  $readResults = { param($id) $f = Join-Path $outDir "results-$id.json"; if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f -Raw | ConvertFrom-Json -Depth 10 -AsHashtable } }
+  $readResults = {
+    param($id)
+    $f = Join-Path $outDir "results-$id.json"
+    if (Test-Path -LiteralPath $f) {
+      $r = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json -Depth 10 -AsHashtable
+      if (-not ($r['outcome'] -eq 'stop-batch' -and -not $r['spendRunId'])) { $r }
+    }
+  }
   $earlier = @($batch.groups | Where-Object { $_.id -ne $Group } | Select-Object -First ([array]::IndexOf(@($batch.groups.id), $Group)))
   # First the meter: an earlier group that may still be billing is finished or torn down before anything else is decided.
   foreach ($e in $earlier) {
@@ -228,7 +236,7 @@ $results = if ($prior -and $mode -ne 'start') { $prior } else {
 $started = ([datetime]$results.startedAt).ToUniversalTime()
 $replay = $mode -ne 'start'
 $save = {
-  $results | ConvertTo-Json -Depth 10 | Set-Content -Path $resultsPath -Encoding utf8NoBOM
+  Hide-AvdSpendId ($results | ConvertTo-Json -Depth 10) | Set-Content -Path $resultsPath -Encoding utf8NoBOM
   Save-AvdRunRecordStore -Store $store -Only $resultsName
 }
 # Claim the group before anything is spent: the first write of the results is conditional on the
