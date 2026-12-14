@@ -41,10 +41,23 @@ param(
   # Month-to-date cost; read from Cost Management when not given.
   [double] $MonthToDate = -1,
   [string] $SubscriptionId,
+  # Central run store subscription ID when separated from target sandbox subscription.
+  [string] $RunStoreSubscriptionId = $env:AVD_RUNSTORE_SUBSCRIPTION_ID,
+  # Plumbing/guard subscription ID when building detached sandbox-batch/v2 batches.
+  [string] $GuardSubscriptionId = $env:AVD_GUARD_SUBSCRIPTION_ID,
   # Optional sandbox name to filter items, scope open-run warnings, and bind targetSandbox into batch.json.
   [string] $Sandbox,
   [string] $RecordsPath,
   [switch] $Local,
+  # Mark unattended groups as detached ACI runs (writes sandbox-batch/v2).
+  [switch] $Detached,
+  # Optional subset of group IDs (e.g. G1) to mark detached; implies sandbox-batch/v2.
+  [string[]] $DetachedGroup = @(),
+  # Pinned runner commit SHA and container image digest for sandbox-batch/v2 detached runs.
+  [string] $RunnerCommit = $env:AVD_RUNNER_COMMIT,
+  [string] $ContainerImageDigest = $env:AVD_RUNNER_IMAGE_DIGEST,
+  # Optional Azure Container Instances pricing override @{ vcpuPerHour = ...; gbPerHour = ... } for dry runs/tests.
+  [hashtable] $RunnerRates,
   [datetime] $Now = (Get-Date),
   # Where the run recorder comes from; default: this checkout (its origin and HEAD).
   [string] $RecorderRepo,
@@ -166,7 +179,8 @@ if ($DryRun) {
       try {
         $subId = (& { (Initialize-AvdAzContext -SubscriptionId $SubscriptionId -Fix:$Fix).Subscription.Id } 6>$null)
         if (-not $Json) { Write-Host 'Reading month-to-date cost from Cost Management ...' -ForegroundColor DarkGray }
-        $effectiveMtd = (& { Get-AvdSpendMonthToDate -SubscriptionId $subId -Now $Now } 6>$null)
+        $extraMtd = @($RunStoreSubscriptionId | Where-Object { $_ -and $_ -ne $subId })
+        $effectiveMtd = (& { Get-AvdSpendMonthToDate -SubscriptionId $subId -AdditionalSubscriptionId $extraMtd -Now $Now } 6>$null)
         $monthToDateSource = 'cost-management'
       }
       catch {
@@ -180,18 +194,44 @@ else {
     if ($Json) { $subId = (& { (Initialize-AvdAzContext -SubscriptionId $SubscriptionId -Fix:$Fix).Subscription.Id } 6>$null) }
     else { $subId = (Initialize-AvdAzContext -SubscriptionId $SubscriptionId -Fix:$Fix).Subscription.Id }
   }
-  if ($Json) { $store = (& { Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -Local:$Local } 6>$null) }
-  else { $store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -Local:$Local }
+  if ($Json) { $store = (& { Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $RunStoreSubscriptionId -Local:$Local } 6>$null) }
+  else { $store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $RunStoreSubscriptionId -Local:$Local }
   $openSpendRuns = @(Get-AvdSpendRun -RecordsPath $RecordsPath -Sandbox $Sandbox | Where-Object { $_.status -in 'open', 'leftovers' })
   if ($MonthToDate -lt 0) {
     if (-not $Json) { Write-Host 'Reading month-to-date cost from Cost Management ...' -ForegroundColor DarkGray }
-    if ($Json) { $effectiveMtd = (& { Get-AvdSpendMonthToDate -SubscriptionId $subId -Now $Now } 6>$null) }
-    else { $effectiveMtd = Get-AvdSpendMonthToDate -SubscriptionId $subId -Now $Now }
+    $extraMtd = @($RunStoreSubscriptionId | Where-Object { $_ -and $_ -ne $subId })
+    if ($Json) { $effectiveMtd = (& { Get-AvdSpendMonthToDate -SubscriptionId $subId -AdditionalSubscriptionId $extraMtd -Now $Now } 6>$null) }
+    else { $effectiveMtd = Get-AvdSpendMonthToDate -SubscriptionId $subId -AdditionalSubscriptionId $extraMtd -Now $Now }
   }
 }
 
 # ---- Plan ----
-$plan = Get-AvdBatchPlan -Groups @(Get-AvdBatchGroup -Items $usable) -BatchCap $BatchCap -RunCap $RunCap -MonthlyCap $MonthlyCap -MonthToDate $effectiveMtd
+$candidateGroups = @(Get-AvdBatchGroup -Items $usable)
+$detachedIds = @()
+$detachedPricing = @{}
+if ($Detached -or $DetachedGroup.Count) {
+  if (-not $RunnerCommit -and $recorder -and $recorder.sha) { $RunnerCommit = "$($recorder.sha)" }
+  if (-not $RunnerCommit) {
+    $repoRoot = Split-Path (Split-Path $PSScriptRoot)
+    $headSha = "$(git -C $repoRoot rev-parse HEAD 2>$null)".Trim()
+    if ($headSha -match '^[0-9a-f]{40}$') { $RunnerCommit = $headSha }
+  }
+  if (-not $RunStoreSubscriptionId -and $subId) { $RunStoreSubscriptionId = $subId }
+  $explicitDetached = [System.Collections.Generic.HashSet[string]]::new([string[]]@($DetachedGroup | Where-Object { $_ }), [System.StringComparer]::OrdinalIgnoreCase)
+  foreach ($cg in $candidateGroups) {
+    $wantDetached = ($explicitDetached.Count -gt 0 -and $explicitDetached.Contains("$($cg.id)")) -or ($Detached -and $explicitDetached.Count -eq 0 -and $cg.unattended)
+    if ($wantDetached) {
+      if (-not $cg.unattended) { throw "Group $($cg.id) has attended steps and cannot run detached." }
+      $timing = Get-AvdDetachedTiming -Group $cg -Now $Now
+      $dp = Get-AvdDetachedPricing -Region $cg.region -HMaxBilled $timing.hMaxBilled -RunnerRates $RunnerRates
+      $cg.estimate = [math]::Round([double]$cg.estimate + [double]$dp.runnerMax, 2)
+      $cg.estimateIfAlone = [math]::Round([double]$cg.estimateIfAlone + [double]$dp.runnerMax, 2)
+      $detachedPricing["$($cg.id)"] = $dp
+      $detachedIds += "$($cg.id)"
+    }
+  }
+}
+$plan = Get-AvdBatchPlan -Groups $candidateGroups -BatchCap $BatchCap -RunCap $RunCap -MonthlyCap $MonthlyCap -MonthToDate $effectiveMtd
 $capCheck = [ordered]@{
   ok                = $true
   monthToDateSource = $monthToDateSource
@@ -210,6 +250,14 @@ if ($DryRun -and $monthToDateSource -eq 'unavailable' -and $MonthlyCap -gt 0) {
 $batchArgs = @{ Plan = $plan; Items = $usable; Pins = $pins; Now = $Now; Recorder = $recorder }
 if ($recorder) { $batchArgs.RecorderRepo = $recorder.repo }
 if ($Sandbox) { $batchArgs.TargetSandbox = $Sandbox }
+if ($detachedIds.Count) {
+  $batchArgs.DetachedGroups = @($detachedIds)
+  $batchArgs.RunnerCommit = $RunnerCommit
+  $batchArgs.ContainerImageDigest = $ContainerImageDigest
+  $batchArgs.RunStoreSubscriptionId = $RunStoreSubscriptionId
+  $batchArgs.GuardSubscriptionId = $GuardSubscriptionId
+  $batchArgs.DetachedPricing = $detachedPricing
+}
 $batch = Get-AvdBatch @batchArgs
 
 $md = @("## Sandbox batch $($batch.batchId)", '')
@@ -221,7 +269,14 @@ else {
   foreach ($g in $batch.groups) {
     $names = ($g.members | ForEach-Object { "#$($_.number) $($_.purpose)" }) -join '<br>'
     $region = if ($g.regionReason) { "$($g.region) ($($g.regionReason))" } else { $g.region }
-    $md += "| $($g.id) | $names | $region | $($g.hours) ($($g.deadlineHours)) | $(Format-AvdBatchMoney $g.estimate) ($($g.pricingSource)) | $(Format-AvdBatchMoney $g.estimateIfAlone) | $(if ($g.unattended) { 'unattended' } else { 'Cloud Shell' }) |"
+    $isDet = [bool]($g.Contains('detached') -and $g.detached)
+    $estLabel = if ($isDet -and $g.Contains('detachedRunnerCost')) {
+      "$(Format-AvdBatchMoney $g.estimate) ($($g.pricingSource); runner=aci:1x2:$(Format-AvdBatchMoney $g.detachedRunnerCost))"
+    } else {
+      "$(Format-AvdBatchMoney $g.estimate) ($($g.pricingSource))"
+    }
+    $runMode = if ($isDet) { 'detached (ACI)' } elseif ($g.unattended) { 'unattended' } else { 'Cloud Shell' }
+    $md += "| $($g.id) | $names | $region | $($g.hours) ($($g.deadlineHours)) | $estLabel | $(Format-AvdBatchMoney $g.estimateIfAlone) | $runMode |"
   }
   $md += '', 'Pinned commits:', ''
   foreach ($m in @($batch.groups | ForEach-Object { $_.members })) { $md += "- #$($m.number): $($m.repo)@$($m.sha.Substring(0, 12)) ($($m.role))" }
@@ -248,10 +303,19 @@ $md += 'A person approves this batch at this total by running this in Cloud Shel
   $md += '### Run (after the go), one Cloud Shell block per group', ''
   $caps = "-MonthlyCap $MonthlyCap -RunCap $RunCap"
   foreach ($g in $batch.groups) {
+    $isDet = [bool]($g.Contains('detached') -and $g.detached)
     $md += "**$($g.id)**", '', '```shell'
-    # -Local records can't arm the deadline teardown (it reads results from the run store): say so in the block.
-    $md += & $block "./scripts/ops/Invoke-AvdSandboxBatch.ps1 -BatchId $($batch.batchId) -Group $($g.id) $caps$(if ($Local) { ' -Local -NoDeadlineTeardown' })"
+    if ($isDet) {
+      $md += & $block "./scripts/ops/Start-AvdDetachedRun.ps1 -BatchId $($batch.batchId) -Group $($g.id) $caps"
+    }
+    else {
+      # -Local records can't arm the deadline teardown (it reads results from the run store): say so in the block.
+      $md += & $block "./scripts/ops/Invoke-AvdSandboxBatch.ps1 -BatchId $($batch.batchId) -Group $($g.id) $caps$(if ($Local) { ' -Local -NoDeadlineTeardown' })"
+    }
     $md += '```', ''
+  }
+  if ($batch.schema -eq 'sandbox-batch/v2') {
+    $md += 'Detached ACI runs write an unapproved failed-start cost of `$0.00 (no ACU billed before S_ok)` if preflight or container startup fails, and never automatically retry: fix the root cause and run `./scripts/ops/Clear-AvdDetachedHold.ps1 -Item <N> -Reason ...` before rebuilding.', ''
   }
   if ($Local) { $md += 'These records are on this disk only (`-Local`), so no deadline teardown can be armed: if Cloud Shell dies during a group, it keeps billing until the next block (or `-TeardownOnly`) tears it down.', '' }
   else { $md += 'Teardown is part of each block. A group arms its deadline teardown before it starts: if Cloud Shell dies, the run store''s Automation account tears the group down at its deadline, and the next block closes it (decision 0021).', '' }

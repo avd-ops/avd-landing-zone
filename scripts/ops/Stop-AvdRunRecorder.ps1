@@ -44,7 +44,8 @@ param(
   [string] $PrivateRepo = $env:AVD_PRIVATE_REPO,
   [switch] $Local,
   [string] $LocalRoot = $(if ($HOME) { $HOME } else { [Environment]::GetFolderPath('UserProfile') }),
-  [string] $SubscriptionId
+  [string] $SubscriptionId,
+  [string] $RunStoreSubscriptionId = $env:AVD_RUNSTORE_SUBSCRIPTION_ID
 )
 
 $ErrorActionPreference = 'Stop'
@@ -58,7 +59,8 @@ $folder = (Get-AvdJournalSetting -Record on -RunId $RunId -HomePath $LocalRoot -
 $runPath = Join-Path $folder 'run.json'
 if (-not (Test-Path -LiteralPath $runPath)) { throw "No run.json in $folder. Open the run with Start-AvdRunRecorder.ps1 first." }
 $run = Get-Content -LiteralPath $runPath -Raw | ConvertFrom-Json -AsHashtable
-$storeName = Get-AvdRunStoreName -SubscriptionId $ctx.Subscription.Id
+$storeSubId = if ($RunStoreSubscriptionId) { $RunStoreSubscriptionId } else { $ctx.Subscription.Id }
+$storeName = Get-AvdRunStoreName -SubscriptionId $storeSubId
 $lz = if ($NamePrefix) { Get-AvdLandingZone -NamePrefix $NamePrefix -Environment $Environment } else { $null }
 Write-Host "Run recorder - $RunId in '$($ctx.Subscription.Name)'" -ForegroundColor White
 $utc = { param($d) ([datetime]$d).ToUniversalTime() }
@@ -101,7 +103,7 @@ if (($UpdateCost -or (-not $BeforeCleanup -and -not $CopyTo)) -and -not $Local) 
   Write-AvdSection 'Actual cost'
   $costPath = Join-Path $folder 'cost.json'
   $cost = Get-Content -LiteralPath $costPath -Raw | ConvertFrom-Json -AsHashtable
-  $rgs = @('avdlz-runs-rg') + $(if ($lz) { @($lz.ResourceGroups.Values) } else { @() })
+  $rgs = $(if ($storeSubId -eq $ctx.Subscription.Id) { @('avdlz-runs-rg') } else { @() }) + $(if ($lz) { @($lz.ResourceGroups.Values) } else { @() })
   $body = Get-AvdCostQueryBody -From (& $utc $run.started) -To $now -ResourceGroup $rgs
   Write-Host '  Reading actual cost from Cost Management...' -ForegroundColor DarkGray
   $resp = Invoke-AzRestMethod -Path "/subscriptions/$($ctx.Subscription.Id)/providers/Microsoft.CostManagement/query?api-version=2023-11-01" -Method POST -Payload ($body | ConvertTo-Json -Depth 10 -Compress)

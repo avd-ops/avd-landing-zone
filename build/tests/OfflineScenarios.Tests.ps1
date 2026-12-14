@@ -1125,3 +1125,32 @@ Describe 'Offline: teardown that does not depend on the shell (decision 0021)' {
     $out | Should -Match 'RESULT g3-continue outcome=passed armed=False disarmed=True schedules= jobSchedules=0'
   }
 }
+
+Describe 'Offline: detached ACI sandbox runs, free gate, holds, and Layer 4 stop' {
+  BeforeAll { $script:out = Invoke-OfflineScenario 'DetachedRuns' }
+
+  It 'builds a sandbox-batch/v2 batch with regional ACI runner pricing' {
+    $out | Should -Match 'RESULT build schema=sandbox-batch/v2 total=2\.25 runnerCost=0\.24 hasNote=True'
+    $out | Should -Match 'RESULT approve inApprovals=True'
+  }
+  It 'blocks shared-key or blob-delete misconfigurations at the gate and passes when clean' {
+    Get-StepExit $out 'gate-bad' | Should -Be 1
+    Get-StepExit $out 'gate-good' | Should -Be 0
+    $out | Should -Match 'RESULT gate-good EXIT=0 stored=True'
+  }
+  It 'cleans up failed-start before claim at $0.00, sets an item hold, and blocks until Clear-AvdDetachedHold' {
+    Get-StepExit $out 'failed-start' | Should -Be 2
+    $out | Should -Match 'RESULT failed-start EXIT=2 exists=True cost=0(\.0+)? hold=True rgs=0 sched=0'
+    Get-StepExit $out 'gate-held' | Should -Be 1
+    $out | Should -Match 'RESULT hold-cleared present=False'
+    Get-StepExit $out 'gate-after-clear' | Should -Be 0
+  }
+  It 'starts detached ACI without secrets in env, tracks Still billing, refuses collect while Running, then cleans up verified finish' {
+    Get-StepExit $out 'start' | Should -Be 0
+    $out | Should -Match 'RESULT start EXIT=0 guardSched=1 hasSecret=False'
+    $out | Should -Match 'RESULT status rgs=1 scheds=1'
+    Get-StepExit $out 'collect-running' | Should -Be 1
+    Get-StepExit $out 'collect-clean' | Should -Be 0
+    $out | Should -Match 'RESULT collect-clean EXIT=0 rgs=0 scheds=0 holds=False'
+  }
+}

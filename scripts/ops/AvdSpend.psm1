@@ -121,10 +121,19 @@ function Get-AvdSpendCost {
 }
 
 function Get-AvdSpendMonthToDate {
-  <# This calendar month's actual cost for the subscription, from Cost Management. #>
-  param([Parameter(Mandatory)][string] $SubscriptionId, [datetime] $Now = (Get-Date))
+  <# This calendar month's actual cost for one or more subscriptions, from Cost Management. #>
+  param(
+    [Parameter(Mandatory)][string] $SubscriptionId,
+    [string[]] $AdditionalSubscriptionId = @(),
+    [datetime] $Now = (Get-Date)
+  )
   $utc = $Now.ToUniversalTime()
-  [double](@(Get-AvdSpendCost -SubscriptionId $SubscriptionId -From ([datetime]::new($utc.Year, $utc.Month, 1)) -To $utc -GroupBy None | ForEach-Object { $_.cost }) | Measure-Object -Sum).Sum
+  $subs = @(@($SubscriptionId) + @($AdditionalSubscriptionId) | Where-Object { $_ } | Select-Object -Unique)
+  $total = 0.0
+  foreach ($s in $subs) {
+    $total += [double](@(Get-AvdSpendCost -SubscriptionId $s -From ([datetime]::new($utc.Year, $utc.Month, 1)) -To $utc -GroupBy None | ForEach-Object { $_.cost }) | Measure-Object -Sum).Sum
+  }
+  [double]$total
 }
 
 function Get-AvdSpendBudget {
@@ -275,22 +284,34 @@ function Get-AvdSpendBaseline {
     What existed before the run. Resource IDs are stored as hashes (they contain the
     subscription ID); resource group names are kept so cost can be attributed by group.
   #>
-  param([object[]] $Inventory = @(), [datetime] $Now = (Get-Date))
-  $resources = @($Inventory | Where-Object { $_ -and $_.type -ne 'microsoft.resources/subscriptions/resourcegroups' })
+  param(
+    [object[]] $Inventory = @(),
+    [string[]] $ExcludeResourceGroup = @(),
+    [datetime] $Now = (Get-Date)
+  )
+  $excluded = [System.Collections.Generic.HashSet[string]]::new([string[]]@($ExcludeResourceGroup | Where-Object { $_ }), [System.StringComparer]::OrdinalIgnoreCase)
+  $filtered = @($Inventory | Where-Object { $_ -and -not ($_.resourceGroup -and $excluded.Contains($_.resourceGroup)) })
+  $resources = @($filtered | Where-Object { $_.type -ne 'microsoft.resources/subscriptions/resourcegroups' })
   [ordered]@{
     takenAt        = $Now.ToUniversalTime().ToString('o')
     resourceCount  = $resources.Count
-    resourceGroups = @($Inventory | Where-Object { $_ -and $_.type -eq 'microsoft.resources/subscriptions/resourcegroups' } | ForEach-Object { $_.resourceGroup } | Sort-Object -Unique)
+    resourceGroups = @($filtered | Where-Object { $_.type -eq 'microsoft.resources/subscriptions/resourcegroups' } | ForEach-Object { $_.resourceGroup } | Sort-Object -Unique)
     resourceHashes = @($resources | ForEach-Object { Get-AvdSpendHash $_.id } | Sort-Object -Unique)
   }
 }
 
 function Get-AvdSpendLeftover {
   <# Resources and groups present now that weren't in the baseline. #>
-  param([Parameter(Mandatory)] $Baseline, [object[]] $Inventory = @())
+  param(
+    [Parameter(Mandatory)] $Baseline,
+    [object[]] $Inventory = @(),
+    [string[]] $ExcludeResourceGroup = @()
+  )
+  $excluded = [System.Collections.Generic.HashSet[string]]::new([string[]]@($ExcludeResourceGroup | Where-Object { $_ }), [System.StringComparer]::OrdinalIgnoreCase)
   $known = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Baseline.resourceHashes | Where-Object { $_ }))
   $groups = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Baseline.resourceGroups | Where-Object { $_ }), [System.StringComparer]::OrdinalIgnoreCase)
   foreach ($r in @($Inventory | Where-Object { $_ })) {
+    if ($r.resourceGroup -and $excluded.Contains($r.resourceGroup)) { continue }
     if ($r.type -eq 'microsoft.resources/subscriptions/resourcegroups') {
       if (-not $groups.Contains($r.resourceGroup)) { [ordered]@{ type = $r.type; resourceGroup = $r.resourceGroup; name = $r.name } }
     }
@@ -544,16 +565,18 @@ function Open-AvdRunRecordStore {
   param(
     [Parameter(Mandatory)][string] $RecordsPath,
     [string] $SubscriptionId,
+    [string] $RunStoreSubscriptionId = $env:AVD_RUNSTORE_SUBSCRIPTION_ID,
     [switch] $Local
   )
   if ($Local) {
     Write-Host "Records stay on this disk only ($RecordsPath). Cloud Shell's disk is not a durable copy, and an ephemeral session loses it." -ForegroundColor Yellow
     return [pscustomobject]@{ path = $RecordsPath; context = $null; local = $true }
   }
-  if (-not $SubscriptionId) { throw 'No subscription for the run store. Sign in (Cloud Shell does it), or pass -Local to keep records on this disk only.' }
-  $name = Get-AvdRunStoreName -SubscriptionId $SubscriptionId
-  $store = Invoke-AvdSpendArm -Path "/subscriptions/$SubscriptionId/resourceGroups/avdlz-runs-rg/providers/Microsoft.Storage/storageAccounts/$($name)?api-version=2023-05-01" -AllowNotFound
-  if (-not $store) { throw "No run store ($name in avdlz-runs-rg) in this subscription. Set it up once with Initialize-AvdRunStore.ps1, or pass -Local to keep records on this disk only." }
+  $storeSubId = if ($RunStoreSubscriptionId) { $RunStoreSubscriptionId } else { $SubscriptionId }
+  if (-not $storeSubId) { throw 'No subscription for the run store. Sign in (Cloud Shell does it), or pass -Local to keep records on this disk only.' }
+  $name = Get-AvdRunStoreName -SubscriptionId $storeSubId
+  $store = Invoke-AvdSpendArm -Path "/subscriptions/$storeSubId/resourceGroups/avdlz-runs-rg/providers/Microsoft.Storage/storageAccounts/$($name)?api-version=2023-05-01" -AllowNotFound
+  if (-not $store) { throw "No run store ($name in avdlz-runs-rg) in subscription $storeSubId. Set it up once with Initialize-AvdRunStore.ps1, or pass -Local to keep records on this disk only." }
   Write-Host "Reading records from the run store ($name) ..." -ForegroundColor DarkGray
   $ctx = New-AzStorageContext -StorageAccountName $name -UseConnectedAccount
   $pulled = @(Sync-AvdRunRecordStore -Direction Pull -RecordsPath $RecordsPath -Context $ctx)

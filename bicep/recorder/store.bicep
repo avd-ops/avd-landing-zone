@@ -63,6 +63,15 @@ resource records 'Microsoft.Storage/storageAccounts/blobServices/containers@2023
   }
 }
 
+// Detached runner append-only intermediate log chunks (no 14-day overwrite snapshot bloat).
+resource detachedLogs 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+  parent: blob
+  name: 'detached-logs'
+  properties: {
+    publicAccess: 'None'
+  }
+}
+
 // Tiers down, never deletes (spec R9): cool after 30 days, cold after 90.
 resource lifecycle 'Microsoft.Storage/storageAccounts/managementPolicies@2023-05-01' = {
   parent: sa

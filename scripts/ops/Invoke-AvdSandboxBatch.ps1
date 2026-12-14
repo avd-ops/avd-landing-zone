@@ -52,6 +52,12 @@ param(
   [double] $MonthlyCap = $(if ($env:SPEND_MONTHLY_CAP) { [double]$env:SPEND_MONTHLY_CAP } else { 0 }),
   [double] $RunCap = $(if ($env:SPEND_RUN_CAP) { [double]$env:SPEND_RUN_CAP } else { 0 }),
   [string] $SubscriptionId,
+  # Central run store subscription ID when separated from the target sandbox subscription.
+  [string] $RunStoreSubscriptionId = $env:AVD_RUNSTORE_SUBSCRIPTION_ID,
+  # Optional ephemeral runner resource group name excluded from baseline/leftovers inside Start/Stop-AvdSpendRun.
+  [string] $RunnerResourceGroup,
+  # Stop running further test items in a multi-item group on the first test failure.
+  [switch] $StopOnFirstFailure,
   # Optional expected target sandbox name; refuses to run if batch.json or the group targets a different sandbox.
   [string] $TargetSandbox,
   [string] $RecordsPath,
@@ -88,7 +94,8 @@ if ($Resume -and $TeardownOnly) { throw 'Use -Resume or -TeardownOnly, not both.
 
 $ctx = Initialize-AvdAzContext -SubscriptionId $SubscriptionId -Fix:$Fix
 $subId = $ctx.Subscription.Id
-$store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -Local:$Local
+$storeSubId = if ($RunStoreSubscriptionId) { $RunStoreSubscriptionId } else { $subId }
+$store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $storeSubId -Local:$Local
 if ($PSCmdlet.ParameterSetName -eq 'Id') {
   $BatchPath = Get-ChildItem -Path (Join-Path $RecordsPath 'queue') -Recurse -Filter 'batch.json' -ErrorAction SilentlyContinue |
     Where-Object { $_.Directory.Name -eq $BatchId } | Select-Object -First 1 -ExpandProperty FullName
@@ -116,7 +123,7 @@ $groupEnv = if ($g.record -and $g.record.environment) { $g.record.environment } 
 Write-Host "Group $Group landing zone prefix: $groupNamePrefix ($groupEnv, batch $($batch.batchId))" -ForegroundColor DarkGray
 if ($RequireUnattended -and -not $g.unattended) { Write-Host "Not starting: group $Group has steps that need a person. Run it from Cloud Shell." -ForegroundColor Red; exit 2 }
 $keepers = @($g.members | Where-Object { @($_.keep | Where-Object { $_ }).Count })
-$runStore = Get-AvdRunStoreName -SubscriptionId $subId
+$runStore = Get-AvdRunStoreName -SubscriptionId $storeSubId
 if ($keepers.Count -and $store.local) {
   Write-Host "Not starting: $(($keepers | ForEach-Object { "#$($_.number)" }) -join ', ') keep private output, which goes to the run store, and this run is -Local. Set up the run store with Initialize-AvdRunStore.ps1." -ForegroundColor Red
   exit 2
@@ -172,7 +179,7 @@ if ($mode -eq 'start' -and -not $SkipHealth) {
   # Read-only, before the claim: a failure here claims, deploys and spends nothing, so the same block runs again once it's fixed.
   $lzName = @{ NamePrefix = $groupNamePrefix; Environment = $groupEnv; BatchId = $batch.batchId }
   $global:LASTEXITCODE = 0
-  & (Join-Path $PSScriptRoot 'Test-AvdSandboxHealth.ps1') @lzName -MonthlyCap $MonthlyCap -RunCap $RunCap -Estimate ([double]$g.estimate) -NeedsRunStore:(-not $store.local) -SubscriptionId $subId | Out-Host
+  & (Join-Path $PSScriptRoot 'Test-AvdSandboxHealth.ps1') @lzName -MonthlyCap $MonthlyCap -RunCap $RunCap -Estimate ([double]$g.estimate) -NeedsRunStore:(-not $store.local) -SubscriptionId $subId -RunStoreSubscriptionId $storeSubId | Out-Host
   if ($LASTEXITCODE) { Write-Host "Not starting: the sandbox isn't healthy (above). Fix what failed and run the same block again; nothing was claimed, deployed or spent." -ForegroundColor Red; exit 2 }
 }
 # The deadline teardown's record, written by the runbook when it fired (pulled with the records).
@@ -183,7 +190,7 @@ if ($Resume -and $fired -and $fired.outcome -ne 'not-needed') {
   Write-Host "The deadline teardown already ran for $Group at $(Format-AvdBatchTime $fired.firedAt) ($($fired.outcome)): finishing with teardown and close instead of resuming." -ForegroundColor Yellow
   $Resume = $false; $TeardownOnly = $true; $mode = 'teardown-only'
 }
-$aa = "/subscriptions/$subId/resourceGroups/avdlz-runs-rg/providers/Microsoft.Automation/automationAccounts/aa-avdlz-runs"
+$aa = "/subscriptions/$storeSubId/resourceGroups/avdlz-runs-rg/providers/Microsoft.Automation/automationAccounts/aa-avdlz-runs"
 $apiAa = '2023-11-01'
 $deadline = [ordered]@{ armed = $false }
 if ($mode -eq 'start') {
@@ -344,7 +351,8 @@ function Invoke-Recorder([string] $Step, [string] $Status = 'torn-down') {
   # The run recorder at the pinned commit, as its own process, so its modules never replace these.
   $call = Get-AvdBatchRecorderCall -Group $g -RunId $script:results.runId -Step $Step -Status $Status -SubscriptionId $subId -NamePrefix $groupNamePrefix
   $dir = Get-Checkout $g.record
-  $saved = @{}; foreach ($k in $call.env.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $call.env[$k]) }
+  $saved = @{ AVD_RUNSTORE_SUBSCRIPTION_ID = $env:AVD_RUNSTORE_SUBSCRIPTION_ID }; foreach ($k in $call.env.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $call.env[$k]) }
+  [Environment]::SetEnvironmentVariable('AVD_RUNSTORE_SUBSCRIPTION_ID', $storeSubId)
   try { & pwsh -NoProfile -File (Join-Path $dir $call.script) @($call.args) | Out-Host; $LASTEXITCODE }
   finally { foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
 }
@@ -357,7 +365,8 @@ function Close-Record([int] $CloseCode) {
   if ($privateRepo) { $env:AVD_PRIVATE_REPO = $privateRepo; $null = Invoke-Step 'record-copy' 0 { Invoke-Recorder copy } }
   else { Write-Host "    Run $($script:results.runId) stays in the run store; no private repo set (AVD_PRIVATE_REPO), so nothing was copied." -ForegroundColor DarkGray }
 }
-$spendArgs = @{ Sandbox = $g.sandbox; RecordsPath = $RecordsPath; SubscriptionId = $subId; Local = [bool]$store.local }
+$spendArgs = @{ Sandbox = $g.sandbox; RecordsPath = $RecordsPath; SubscriptionId = $subId; RunStoreSubscriptionId = $storeSubId; Local = [bool]$store.local }
+if ($RunnerResourceGroup) { $spendArgs.ExcludeResourceGroup = @($RunnerResourceGroup) }
 function Invoke-Spend([string] $Script, [hashtable] $More = @{}) {
   # In this process: the spend scripts share this sign-in and records folder.
   $a = $spendArgs + $More
@@ -435,7 +444,14 @@ try {
       for ($k = 0; $k -lt $members.Count; $k++) {
         $m = $members[$k]
         $code = Invoke-Step 'test' $m.number { Invoke-Bash (Get-Checkout $m) $m.test (& $left) }
-        if ($code) { $testsFailed = $true }
+        if ($code) {
+          $testsFailed = $true
+          if ($StopOnFirstFailure) {
+            $stopAfter = $true
+            $next = [ordered]@{ action = 'stop-batch'; reason = "Item #$($m.number) exited $code (-StopOnFirstFailure)."; stopBatchAfter = $true }
+            break
+          }
+        }
         $next = Get-AvdBatchNextStep -Step test -ExitCode $code -ElapsedHours (& $elapsed) -DeadlineHours $g.deadlineHours -MoreTests ($k -lt $members.Count - 1)
         if ($next.stopBatchAfter) { $stopAfter = $true }
         if ($next.action -ne 'next-test') { break }
@@ -493,7 +509,7 @@ $results.finishedAt = (Get-Date).ToUniversalTime().ToString('o')
 & $save
 if ($PublishResult -and $results.outcome -in @('passed', 'tests-failed')) {
   try {
-    & (Join-Path $PSScriptRoot 'Publish-AvdSandboxResult.ps1') -BatchId $batch.batchId -Group $Group -RecordsPath $RecordsPath -SubscriptionId $subId -PrivateRepo $privateRepo -Local:$store.local | Out-Host
+    & (Join-Path $PSScriptRoot 'Publish-AvdSandboxResult.ps1') -BatchId $batch.batchId -Group $Group -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $storeSubId -PrivateRepo $privateRepo -Local:$store.local | Out-Host
   }
   catch {
     Write-Host "    Publishing results failed ($($_.Exception.Message)); run Publish-AvdSandboxResult.ps1 -BatchId $($batch.batchId) -Group $Group later." -ForegroundColor Yellow

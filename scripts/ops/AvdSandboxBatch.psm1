@@ -335,10 +335,74 @@ function Get-AvdBatchHash {
   ([System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($json)))).ToLower()
 }
 
+function Get-AvdDetachedTiming {
+  <# Computes internal timeout, Layer 3 deadline fire time (D_fire), and Layer 4 hard stop (D_hard / H_max_billed). #>
+  param(
+    [Parameter(Mandatory)] $Group,
+    [datetime] $Now = (Get-Date),
+    [int] $Layer3GraceMinutes = 30,
+    [int] $Layer4BufferMinutes = 15
+  )
+  $teardownMinutes = [int][math]::Ceiling((Get-AvdBatchTeardownBudget -Group $Group))
+  $deadlineMinutes = [int][math]::Ceiling([double]$Group.deadlineHours * 60)
+  $layer3Minutes = $deadlineMinutes + $teardownMinutes + $Layer3GraceMinutes
+  $layer4Minutes = $layer3Minutes + $Layer4BufferMinutes
+  $utcNow = $Now.ToUniversalTime()
+  [ordered]@{
+    deadlineMinutes = $deadlineMinutes
+    teardownMinutes = $teardownMinutes
+    layer3Minutes   = $layer3Minutes
+    layer4Minutes   = $layer4Minutes
+    hMaxBilled      = [math]::Round(($layer4Minutes / 60.0), 2)
+    layer3FireAt    = $utcNow.AddMinutes($layer3Minutes).ToString('yyyy-MM-ddTHH:mm:00Z')
+    layer4FireAt    = $utcNow.AddMinutes($layer4Minutes).ToString('yyyy-MM-ddTHH:mm:00Z')
+  }
+}
+
+function Get-AvdDetachedPricing {
+  <# Computes regional ACI 1x2 hourly rate and ceiling-cent max runner cost from Azure Retail Prices (or explicit RunnerRates). #>
+  param(
+    [Parameter(Mandatory)][string] $Region,
+    [Parameter(Mandatory)][double] $HMaxBilled,
+    [double] $Vcpu = 1.0,
+    [double] $MemoryGb = 2.0,
+    [hashtable] $RunnerRates
+  )
+  $vcpuPerHour = $null
+  $gbPerHour = $null
+  if ($RunnerRates -and $RunnerRates.ContainsKey('vcpuPerHour') -and $RunnerRates.ContainsKey('gbPerHour')) {
+    $vcpuPerHour = [double]$RunnerRates['vcpuPerHour']
+    $gbPerHour = [double]$RunnerRates['gbPerHour']
+  }
+  else {
+    $filter = "serviceName eq 'Container Instances' and armRegionName eq '$Region' and priceType eq 'Consumption'"
+    $items = @(Get-AvdRetailPrice -Filter $filter -Currency 'USD' | Where-Object { $_ })
+    $vcpuRow = @($items | Where-Object { $_.meterName -match 'vCPU Duration' -and $_.unitOfMeasure -eq '1 Hour' } | Select-Object -First 1)[0]
+    $memRow = @($items | Where-Object { $_.meterName -match 'Memory Duration' -and $_.unitOfMeasure -eq '1 GB Hour' } | Select-Object -First 1)[0]
+    if (-not $vcpuRow -or -not $memRow) {
+      throw "Could not price Azure Container Instances in region '$Region' (missing vCPU Duration or Memory Duration meter)."
+    }
+    $vcpuPerHour = [double]$vcpuRow.retailPrice
+    $gbPerHour = [double]$memRow.retailPrice
+  }
+  $rate = [math]::Round(($vcpuPerHour * $Vcpu) + ($gbPerHour * $MemoryGb), 4)
+  $runnerMax = [math]::Ceiling(($rate * $HMaxBilled) * 100.0) / 100.0
+  [ordered]@{
+    region      = $Region
+    vcpu        = $Vcpu
+    memoryGb    = $MemoryGb
+    vcpuPerHour = $vcpuPerHour
+    gbPerHour   = $gbPerHour
+    runnerRate  = $rate
+    hMaxBilled  = $HMaxBilled
+    runnerMax   = $runnerMax
+  }
+}
+
 function Get-AvdBatch {
   <#
-    The batch record (sandbox-batch/v1) from a plan, the items in it and the pinned commits.
-    Pins maps an item's source to { repo, sha }.
+    The batch record (sandbox-batch/v1, or sandbox-batch/v2 when detached runner metadata is set)
+    from a plan, the items in it and the pinned commits. Pins maps an item's source to { repo, sha }.
   #>
   param(
     [Parameter(Mandatory)] $Plan,
@@ -351,8 +415,21 @@ function Get-AvdBatch {
     # The landing zone's owner/repo, so a lead item from it records with its own commit.
     [string] $RecorderRepo = 'avd-ops/avd-landing-zone',
     # Optional target sandbox name; when set, bound into the batch hash for multi-subscription isolation.
-    [string] $TargetSandbox
+    [string] $TargetSandbox,
+    [string[]] $DetachedGroups = @(),
+    [string] $RunnerCommit,
+    [string] $ContainerImageDigest,
+    [string] $RunStoreSubscriptionId,
+    [string] $GuardSubscriptionId,
+    [System.Collections.IDictionary] $DetachedPricing = @{}
   )
+  $detachedSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@($DetachedGroups | Where-Object { $_ }), [System.StringComparer]::OrdinalIgnoreCase)
+  $isV2 = ($detachedSet.Count -gt 0) -or [bool]$RunnerCommit -or [bool]$ContainerImageDigest -or [bool]$RunStoreSubscriptionId -or [bool]$GuardSubscriptionId
+  if ($detachedSet.Count -gt 0) {
+    if ("$RunnerCommit" -notmatch '^[0-9a-f]{40}$') { throw 'Detached batch requires -RunnerCommit as a 40-char git SHA.' }
+    if ("$ContainerImageDigest" -notmatch '(?:^|@)sha256:[0-9a-f]{64}$') { throw 'Detached batch requires -ContainerImageDigest pinned by @sha256:<64 hex>.' }
+    if (-not $RunStoreSubscriptionId -or -not $GuardSubscriptionId) { throw 'Detached batch requires -RunStoreSubscriptionId and -GuardSubscriptionId.' }
+  }
   $byNumber = @{}; foreach ($i in $Items) { $byNumber[[int]$i.number] = $i }
   $groups = foreach ($g in $Plan.groups) {
     $members = foreach ($n in $g.items) {
@@ -375,16 +452,37 @@ function Get-AvdBatch {
       $o.record = [ordered]@{ repo = $from.repo; sha = $from.sha }
       foreach ($k in $lead.record.Keys) { $o.record[$k] = $lead.record[$k] }
     }
+    if ($detachedSet.Contains("$($g.id)")) {
+      $o.detached = $true
+      $dp = if ($DetachedPricing -and $DetachedPricing.Contains("$($g.id)")) { $DetachedPricing["$($g.id)"] } else { $null }
+      if ($dp) {
+        $o.runnerRate = [double]$dp.runnerRate
+        $o.hMaxBilled = [double]$dp.hMaxBilled
+        $o.detachedRunnerCost = [double]$dp.runnerMax
+      }
+    }
     $o
   }
   $batch = [ordered]@{
-    schema    = 'sandbox-batch/v1'
+    schema    = $(if ($isV2) { 'sandbox-batch/v2' } else { 'sandbox-batch/v1' })
     batchId   = 'b{0}' -f $Now.ToUniversalTime().ToString('yyyyMMdd-HHmm')
     createdAt = $Now.ToUniversalTime().ToString('o')
     total     = $Plan.total
     batchCap  = $Plan.batchCap
     groups    = @($groups)
     hash      = $null
+  }
+  if ($isV2) {
+    if ($RunnerCommit) { $batch.runnerCommit = $RunnerCommit }
+    if ($ContainerImageDigest) { $batch.containerImageDigest = $ContainerImageDigest }
+    if ($RunStoreSubscriptionId) {
+      $batch.runStoreSubscriptionHash = Get-AvdSpendHash $RunStoreSubscriptionId
+      $batch.runStoreAccount = Get-AvdRunStoreName -SubscriptionId $RunStoreSubscriptionId
+    }
+    if ($GuardSubscriptionId) {
+      $batch.guardSubscriptionHash = Get-AvdSpendHash $GuardSubscriptionId
+      $batch.guardAccount = Get-AvdGuardStoreName -SubscriptionId $GuardSubscriptionId
+    }
   }
   if ($TargetSandbox) { $batch.targetSandbox = $TargetSandbox }
   $batch.hash = Get-AvdBatchHash -Batch $batch
@@ -425,9 +523,10 @@ function Get-AvdBatchApproval {
 }
 
 function Test-AvdBatchApproval {
-  <# Whether an approval still covers this batch: same id, same total, and the batch unchanged since. #>
+  <# Whether an approval still covers this batch: same id, same total, supported schema, and unchanged since. #>
   param([Parameter(Mandatory)] $Batch, $Approval)
   $reasons = @()
+  if ($Batch.schema -notin @('sandbox-batch/v1', 'sandbox-batch/v2')) { $reasons += "Unsupported batch schema '$($Batch.schema)'." }
   if (-not $Approval) { $reasons += 'No approval recorded for this batch.' }
   else {
     if ($Approval.batchId -ne $Batch.batchId) { $reasons += "The approval is for batch $($Approval.batchId)." }
@@ -1000,7 +1099,35 @@ function Get-AvdBatchResultReport {
   }
 }
 
+function Test-AvdDetachedBatchResult {
+  <# Strictly validates results-<group>.json produced by an untrusted detached runner before collection or queue updates. #>
+  param([Parameter(Mandatory)] $Batch, [Parameter(Mandatory)][string] $Group, $Results)
+  $errors = [System.Collections.Generic.List[string]]::new()
+  if (-not $Results) { return [ordered]@{ valid = $false; errors = @('Missing results object.') } }
+  $getVal = { param($obj, [string] $k) if ($obj -is [System.Collections.IDictionary]) { $(if ($obj.Contains($k)) { $obj[$k] } else { $null }) } elseif ($obj.PSObject.Properties[$k]) { $obj.$k } else { $null } }
+  if ("$(& $getVal $Results 'schema')" -ne 'sandbox-batch-results/v1') { $errors.Add('Invalid results schema.') }
+  if ("$(& $getVal $Results 'batchId')" -ne "$($Batch.batchId)") { $errors.Add('Results batchId does not match batch.') }
+  if ("$(& $getVal $Results 'group')" -ne $Group) { $errors.Add('Results group does not match group.') }
+  $outcome = "$(& $getVal $Results 'outcome')"
+  if ($outcome -notin @('passed', 'tests-failed', 'deploy-failed', 'stop-batch')) { $errors.Add("Unsupported terminal outcome '$outcome'.") }
+  if (-not "$(& $getVal $Results 'startedAt')") { $errors.Add('Missing startedAt timestamp.') }
+  if (-not "$(& $getVal $Results 'finishedAt')") { $errors.Add('Missing finishedAt timestamp.') }
+  $steps = @(& $getVal $Results 'steps' | Where-Object { $_ })
+  if (-not $steps.Count) { $errors.Add('Results contain no steps.') }
+  foreach ($st in $steps) {
+    if (-not "$(& $getVal $st 'step')" -or $null -eq (& $getVal $st 'item') -or $null -eq (& $getVal $st 'exitCode')) {
+      $errors.Add('A step entry is missing step, item, or exitCode.')
+      break
+    }
+  }
+  $jsonText = $Results | ConvertTo-Json -Depth 15 -Compress
+  $leaks = @(Test-AvdSpendPrivateValue -Text $jsonText)
+  if ($leaks.Count) { $errors.Add("Results contain unredacted private value(s): $($leaks -join ', ').") }
+  [ordered]@{ valid = ($errors.Count -eq 0); errors = @($errors) }
+}
+
 Export-ModuleMember -Function ConvertFrom-AvdBatchItemFile, Get-AvdBatchStepState, Test-AvdBatchGroupStart, ConvertFrom-AvdBatchIssueBody, ConvertFrom-AvdBatchRecordField, Get-AvdBatchItem, Get-AvdBatchGroup, Get-AvdBatchPlan, Get-AvdBatchHash, Get-AvdBatch, Get-AvdBatchApproval, Test-AvdBatchApproval, Get-AvdBatchNextStep, Get-AvdBatchRunId, Get-AvdBatchRecorderCall, Format-AvdBatchMoney, Format-AvdBatchTime,
   Get-AvdHostDevicePrefix, Get-AvdStaleHostDevice, Test-AvdArmAction, Get-AvdSandboxHealthResult,
   Get-AvdBatchTeardownBudget, Get-AvdBatchNamePrefix, Get-AvdBatchLandingZoneName, Get-AvdBatchDeadline, Test-AvdBatchGroupMayBeRunning,
-  Get-AvdBatchInitiatingIssue, ConvertFrom-AvdBatchInitiatingIssue, Get-AvdBatchQueueIssue, Get-AvdBatchResultReport, Get-AvdBatchPricingSource
+  Get-AvdBatchInitiatingIssue, ConvertFrom-AvdBatchInitiatingIssue, Get-AvdBatchQueueIssue, Get-AvdBatchResultReport, Get-AvdBatchPricingSource,
+  Get-AvdDetachedTiming, Get-AvdDetachedPricing, Test-AvdDetachedBatchResult

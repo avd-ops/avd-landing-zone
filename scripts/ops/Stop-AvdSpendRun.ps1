@@ -21,6 +21,8 @@ param(
   # Resource groups (regex) left in place on purpose.
   [string] $Keep,
   [string] $SubscriptionId,
+  [string] $RunStoreSubscriptionId = $env:AVD_RUNSTORE_SUBSCRIPTION_ID,
+  [string[]] $ExcludeResourceGroup = @(),
   [string] $RecordsPath,
   [switch] $Local
 )
@@ -32,14 +34,15 @@ if (-not $RecordsPath) { $RecordsPath = Get-AvdRecordsDefaultPath }
 
 $ctx = Initialize-AvdAzContext -SubscriptionId $SubscriptionId
 $subId = $ctx.Subscription.Id
-$store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -Local:$Local
+$store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $RunStoreSubscriptionId -Local:$Local
 $runs = @(Get-AvdSpendRun -RecordsPath $RecordsPath -Sandbox $Sandbox)
 $run = if ($RunId) { $runs | Where-Object { $_.runId -eq $RunId } | Select-Object -First 1 } else { $runs | Where-Object { $_.status -in 'open', 'leftovers' } | Select-Object -Last 1 }
 if (-not $run) { throw "No $(if ($RunId) { "run $RunId" } else { 'open run' }) for sandbox $Sandbox in $RecordsPath." }
 
 Write-Host "Reading the inventory of the subscription from Resource Graph for run $($run.runId) ..." -ForegroundColor DarkGray
 $inventory = @(Get-AvdSpendInventory -SubscriptionId $subId)
-$found = @(Get-AvdSpendLeftover -Baseline $run.baseline -Inventory $inventory)
+$excludedGroups = @(@($ExcludeResourceGroup) + @(if ($run.PSObject.Properties['excludedResourceGroups']) { $run.excludedResourceGroups }) | Where-Object { $_ } | Select-Object -Unique)
+$found = @(Get-AvdSpendLeftover -Baseline $run.baseline -Inventory $inventory -ExcludeResourceGroup $excludedGroups)
 $kept = @($found | Where-Object { $Keep -and $_.resourceGroup -match $Keep })
 $leftovers = @($found | Where-Object { -not ($Keep -and $_.resourceGroup -match $Keep) })
 $now = (Get-Date).ToUniversalTime()

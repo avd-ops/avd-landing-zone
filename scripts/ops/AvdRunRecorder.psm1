@@ -33,6 +33,15 @@ function Get-AvdRunStoreName {
   'avdlzruns' + (-join ($hash[0..5] | ForEach-Object { $_.ToString('x2') }))
 }
 
+function Get-AvdGuardStoreName {
+  # The guard approvals storage account name: one per guard subscription (22 characters).
+  [CmdletBinding()]
+  [OutputType([string])]
+  param([Parameter(Mandatory)][string] $SubscriptionId)
+  $hash = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($SubscriptionId.ToLowerInvariant()))
+  'avdlzguard' + (-join ($hash[0..5] | ForEach-Object { $_.ToString('x2') }))
+}
+
 function Get-AvdRunRecord {
   # run.json (avd-run-record/v1) when a run starts: no files yet, teardown not started.
   [CmdletBinding()]
@@ -427,7 +436,7 @@ function Test-AvdStandingBlobBundle {
   }
 }
 
-Export-ModuleMember -Function Get-AvdRunId, Get-AvdRunStoreName, Get-AvdRunRecord, Get-AvdRunCostExpected, Add-AvdRunCostReading,
+Export-ModuleMember -Function Get-AvdRunId, Get-AvdRunStoreName, Get-AvdGuardStoreName, Get-AvdRunRecord, Get-AvdRunCostExpected, Add-AvdRunCostReading,
 Get-AvdRunFileRoute, Test-AvdCopyReceipt, Get-AvdTeardownLogPlan, Test-AvdPrivateRepoName, Get-AvdCostQueryBody, Get-AvdCostQueryReading,
 Get-AvdRunLogQuery, Get-AvdGitBlobSha, Get-AvdRunManifest, Get-AvdPinnedRunbookUri, Test-AvdPinnedRunbookUri,
 Get-AvdStandingRegionMovePlan, Test-AvdStandingBlobBundle

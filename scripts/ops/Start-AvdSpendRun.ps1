@@ -47,10 +47,13 @@ param(
   # A label for who pays, such as personal or team. Never a card or account number.
   [string] $Funding = $env:SPEND_FUNDING,
   [string] $SubscriptionId,
+  [string] $RunStoreSubscriptionId = $env:AVD_RUNSTORE_SUBSCRIPTION_ID,
   [string] $RecordsPath,
   [switch] $Local,
   # Resource groups the run reuses (regex), counted as the run's even though they existed before.
   [string] $ResourceGroupPattern,
+  # Ephemeral runner resource groups excluded from the baseline snapshot.
+  [string[]] $ExcludeResourceGroup = @(),
   [switch] $AllowUnpriced,
   [switch] $EstimateOnly,
   [switch] $ReconcileEmptyLeftovers
@@ -97,7 +100,7 @@ if ($EstimateOnly) { Write-AvdSpendSummary $md; return }
 # ---- Records and gate ----
 $ctx = Initialize-AvdAzContext -SubscriptionId $SubscriptionId
 $subId = $ctx.Subscription.Id
-$store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -Local:$Local
+$store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $RunStoreSubscriptionId -Local:$Local
 $runs = @(Get-AvdSpendRun -RecordsPath $RecordsPath -Sandbox $Sandbox)
 $open = @($runs | Where-Object { $_.status -in 'open', 'leftovers' })
 if ($open.Count -and $ReconcileEmptyLeftovers -and (@($open | Where-Object { $_.status -ne 'leftovers' }).Count -eq 0)) {
@@ -124,7 +127,8 @@ if ($open.Count) {
 }
 $now = (Get-Date).ToUniversalTime()
 Write-Host 'Reading month-to-date cost from Cost Management ...' -ForegroundColor DarkGray
-$mtd = Get-AvdSpendMonthToDate -SubscriptionId $subId -Now $now
+$additionalSubs = @($RunStoreSubscriptionId | Where-Object { $_ -and $_ -ne $subId })
+$mtd = Get-AvdSpendMonthToDate -SubscriptionId $subId -AdditionalSubscriptionId $additionalSubs -Now $now
 $calibration = Get-AvdSpendCalibration -Runs $runs -Kind $Kind
 $gate = Get-AvdSpendGateDecision -Estimate $estimate -MonthlyCap $MonthlyCap -RunCap $RunCap -MonthToDate $mtd -Calibration $calibration -AllowUnpriced:$AllowUnpriced
 
@@ -139,7 +143,7 @@ if ($gate.decision -ne 'allowed') {
 
 # ---- Baseline and record ----
 Write-Host 'Snapshotting the subscription inventory from Resource Graph ...' -ForegroundColor DarkGray
-$baseline = Get-AvdSpendBaseline -Inventory @(Get-AvdSpendInventory -SubscriptionId $subId) -Now $now
+$baseline = Get-AvdSpendBaseline -Inventory @(Get-AvdSpendInventory -SubscriptionId $subId) -ExcludeResourceGroup $ExcludeResourceGroup -Now $now
 $runId = Get-AvdSpendRunId -Now $now -Kind $Kind -Existing @($runs | ForEach-Object { $_.runId })
 $run = [ordered]@{
   schema               = 'spend-run/v1'
@@ -154,6 +158,7 @@ $run = [ordered]@{
   dueBy                = $now.AddHours($Hours).ToString('o')
   startedBy            = $(if ($env:GITHUB_ACTOR) { 'github-actions' } else { 'cloud-shell' })
   resourceGroupPattern = $ResourceGroupPattern
+  excludedResourceGroups = @($ExcludeResourceGroup | Where-Object { $_ })
   estimate             = $estimate
   gate                 = $gate
   calibration          = $calibration

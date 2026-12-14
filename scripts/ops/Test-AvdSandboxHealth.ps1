@@ -36,6 +36,7 @@ param(
   [Nullable[double]] $Estimate,
   [switch] $NeedsRunStore,
   [string] $SubscriptionId,
+  [string] $RunStoreSubscriptionId = $env:AVD_RUNSTORE_SUBSCRIPTION_ID,
   [string] $JsonPath,
   [switch] $Fix
 )
@@ -113,8 +114,9 @@ if ($facts.signedIn) {
   }
 
   if ($NeedsRunStore) {
-    $name = Get-AvdRunStoreName -SubscriptionId $sub
-    try { $facts.runStore = if (Invoke-AvdSpendArm -Path "/subscriptions/$sub/resourceGroups/avdlz-runs-rg/providers/Microsoft.Storage/storageAccounts/$name`?api-version=2023-05-01" -AllowNotFound) { $name } else { '' } }
+    $storeSub = if ($RunStoreSubscriptionId) { $RunStoreSubscriptionId } else { $sub }
+    $name = Get-AvdRunStoreName -SubscriptionId $storeSub
+    try { $facts.runStore = if (Invoke-AvdSpendArm -Path "/subscriptions/$storeSub/resourceGroups/avdlz-runs-rg/providers/Microsoft.Storage/storageAccounts/$name`?api-version=2023-05-01" -AllowNotFound) { $name } else { '' } }
     catch {
       $facts.runStore = ''
       # No resource group yet is the ordinary "not set up"; anything else is reported as it came.

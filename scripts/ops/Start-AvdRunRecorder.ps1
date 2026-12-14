@@ -38,7 +38,8 @@ param(
   [switch] $Local,
   # Where the local copy of the run folder goes (default: your home, clouddrive when it is mounted).
   [string] $LocalRoot = $(if ($HOME) { $HOME } else { [Environment]::GetFolderPath('UserProfile') }),
-  [string] $SubscriptionId
+  [string] $SubscriptionId,
+  [string] $RunStoreSubscriptionId = $env:AVD_RUNSTORE_SUBSCRIPTION_ID
 )
 
 $ErrorActionPreference = 'Stop'
@@ -50,11 +51,12 @@ Clear-AvdCheckResult
 if (-not $RunId) { $RunId = Get-AvdRunId }
 Write-Host "Run recorder - $RunId in '$($ctx.Subscription.Name)'" -ForegroundColor White
 
-$storeName = Get-AvdRunStoreName -SubscriptionId $ctx.Subscription.Id
+$storeSubId = if ($RunStoreSubscriptionId) { $RunStoreSubscriptionId } else { $ctx.Subscription.Id }
+$storeName = Get-AvdRunStoreName -SubscriptionId $storeSubId
 if (-not $Local) {
-  $store = Invoke-AvdArm -Path "/subscriptions/$($ctx.Subscription.Id)/resourceGroups/avdlz-runs-rg/providers/Microsoft.Storage/storageAccounts/$($storeName)?api-version=2023-05-01" -AllowNotFound
+  $store = Invoke-AvdArm -Path "/subscriptions/$storeSubId/resourceGroups/avdlz-runs-rg/providers/Microsoft.Storage/storageAccounts/$($storeName)?api-version=2023-05-01" -AllowNotFound
   if (-not $store) {
-    Add-AvdCheckResult 'Run' 'Run store' 'Fail' -Id 'runstore-missing' -Detail "No run store ($storeName in avdlz-runs-rg) in this subscription." `
+    Add-AvdCheckResult 'Run' 'Run store' 'Fail' -Id 'runstore-missing' -Detail "No run store ($storeName in avdlz-runs-rg) in subscription $storeSubId." `
       -Remediation 'Run ./scripts/ops/Initialize-AvdRunStore.ps1 once, or record locally with -Local.'
     $null = Write-AvdSummary
     exit 1

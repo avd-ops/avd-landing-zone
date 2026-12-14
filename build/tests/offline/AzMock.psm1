@@ -78,11 +78,26 @@ function Invoke-AzRestMethod { param($Path,$Method,$Payload,$ErrorAction,$Uri)
     }
     $rows = { @(if ($sp.inventoryFile -and (Test-Path $sp.inventoryFile)) { Get-Content $sp.inventoryFile -Raw | ConvertFrom-Json | ForEach-Object { $_ } }) }
     if ($Method -eq 'GET' -and $Path -match '^/subscriptions/[^/]+/resourcegroups\?') {
-      return & $ok @{ value=@(& $rows | Where-Object { $_.type -eq 'microsoft.resources/subscriptions/resourcegroups' } | ForEach-Object { @{ name = $_.name; id = "$S/resourceGroups/$($_.name)" } }) } }
+      $baseRgs = @(& $rows | Where-Object { $_.type -eq 'microsoft.resources/subscriptions/resourcegroups' } | ForEach-Object { @{ name = $_.name; id = "$S/resourceGroups/$($_.name)" } })
+      $dtRgs = @(if ($global:St.detached -and $global:St.detached.runnerRgs) { $global:St.detached.runnerRgs.Keys | ForEach-Object { @{ name = $_; id = "$S/resourceGroups/$_" } } })
+      return & $ok @{ value=@($baseRgs + $dtRgs) } }
     if ($Method -eq 'DELETE' -and $Path -match '^/subscriptions/[^/]+/resourceGroups/([^/?]+)\?') {
       $rg = $Matches[1]; $left = @(& $rows | Where-Object { $_.resourceGroup -ne $rg -and $_.name -ne $rg })
       ConvertTo-Json @($left) | Set-Content $sp.inventoryFile
+      if ($global:St.detached -and $rg -like 'rg-avdlz-runner-*') { $global:St.detached.runnerRgs.Remove($rg) }
       return [pscustomobject]@{ StatusCode=202; Content='' } }
+    if ($Method -eq 'GET' -and $Path -match '^/subscriptions/[^/]+/resourceGroups/([^/?]+)\?') {
+      $rg = $Matches[1]
+      if ($global:St.detached -and $global:St.detached.runnerRgs.ContainsKey($rg)) { return & $ok @{ name = $rg; location = $global:St.detached.runnerRgs[$rg].location } }
+      $foundRg = @(& $rows | Where-Object { $_.type -eq 'microsoft.resources/subscriptions/resourcegroups' -and $_.name -eq $rg } | Select-Object -First 1)
+      if ($foundRg.Count) { return & $ok @{ name = $rg } }
+      return [pscustomobject]@{ StatusCode=404; Content='{"error":{"code":"ResourceGroupNotFound"}}' }
+    }
+    if ($Method -eq 'PUT' -and $Path -match '^/subscriptions/[^/]+/resourceGroups/(rg-avdlz-runner-[^/?]+)\?') {
+      $rg = $Matches[1]
+      if ($global:St.detached) { $global:St.detached.runnerRgs[$rg] = ($Payload | ConvertFrom-Json -AsHashtable) }
+      return & $ok @{ name = $rg; properties = @{ provisioningState = 'Succeeded' } }
+    }
     if ($Method -eq 'GET' -and $Path -match '^/subscriptions/[^/]+/resourceGroups/([^/]+)/providers/Microsoft.Compute/virtualMachines\?') {
       $rg = $Matches[1]; return & $ok @{ value=@(& $rows | Where-Object { $_.type -eq 'microsoft.compute/virtualmachines' -and $_.resourceGroup -eq $rg } | ForEach-Object { @{ name = $_.name; id = "$S/resourceGroups/$rg/providers/Microsoft.Compute/virtualMachines/$($_.name)" } }) } }
     if ($Method -eq 'POST' -and $Path -match '/providers/Microsoft.Compute/virtualMachines/([^/]+)/deallocate\?') { return [pscustomobject]@{ StatusCode=202; Content='' } }
@@ -230,11 +245,122 @@ function Invoke-AzRestMethod { param($Path,$Method,$Payload,$ErrorAction,$Uri)
     if ($Path -match '/applicationGroups/[^/]+/applications\?') { return & $ok @{ value=@() } }
     if ($Path -match 'scalingPlans/[^/]+/pooledSchedules\?') { return & $ok @{ value=@(@{ name='weekdays'; properties=@{ daysOfWeek=@('Monday','Tuesday'); rampUpStartTime=@{ hour=7; minute=0 } } }) } }
     if ($Path -match 'scalingPlans\?') { return & $ok @{ value=@(@{ name='vdscaling-avdlz-dev'; id="$S/resourceGroups/rg-avdlz-dev-avd/providers/Microsoft.DesktopVirtualization/scalingPlans/vdscaling-avdlz-dev"; properties=@{ hostPoolReferences=@(@{ hostPoolArmPath=$hpId; scalingPlanEnabled=$true }) } }) } }
-    if ($Path -match '^(.+)/providers/Microsoft\.Authorization/roleAssignments\?') {
+  }
+  # ---- Detached ACI runner & guard plumbing ($global:St.detached) ----
+  $dt = $global:St.detached
+  if ($dt) {
+    if ($Path -match '/resourceGroups/rg-avdlz-guard/providers/Microsoft\.Storage/storageAccounts/(avdlzguard[0-9a-f]+)\?') {
+      if ($dt.guardDeployed -eq $false) { return [pscustomobject]@{ StatusCode=404; Content='{"error":{"code":"ResourceNotFound"}}' } }
+      return & $ok @{ name=$Matches[1]; properties=@{ allowSharedKeyAccess=$(if ($dt.ContainsKey('allowSharedKey')) { [bool]$dt.allowSharedKey } else { $false }); minimumTlsVersion='TLS1_2' } }
+    }
+    if ($Path -match '/resourceGroups/rg-avdlz-guard/providers/Microsoft\.ManagedIdentity/userAssignedIdentities/id-avdlz-runner\?') {
+      return & $ok @{ id="/subscriptions/$($dt.guardSub)/resourceGroups/rg-avdlz-guard/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-avdlz-runner"; name='id-avdlz-runner'; properties=@{ principalId=$dt.runnerPrincipalId; clientId=$dt.runnerClientId } }
+    }
+    if ($Path -match '/resourceGroups/rg-avdlz-guard/providers/Microsoft\.Automation/automationAccounts/aa-avdlz-guard\?') {
+      return & $ok @{ name='aa-avdlz-guard'; identity=@{ principalId=$dt.guardPrincipalId } }
+    }
+    if ($Path -match '/resourceGroups/rg-avdlz-guard/providers/Microsoft\.Automation/automationAccounts/aa-avdlz-guard/(runbooks|schedules|jobSchedules)/([^/?]+)\?') {
+      $kind = $Matches[1]; $name = $Matches[2]
+      if ($kind -eq 'runbooks') {
+        if ($dt.guardRunbook) { return & $ok @{ name=$name; properties=@{ state=$dt.guardRunbook } } }
+        return [pscustomobject]@{ StatusCode=404; Content='{"error":{"code":"NotFound"}}' }
+      }
+      $bag = $dt[$kind]
+      if ($Method -eq 'DELETE') { $bag.Remove($name); return & $ok @{} }
+      if ($Method -eq 'PUT') {
+        $obj = ($Payload | ConvertFrom-Json -AsHashtable)
+        if ($kind -eq 'schedules' -and $obj.properties) {
+          $obj.properties.isEnabled = $true
+          if (-not $obj.properties.ContainsKey('nextRun')) { $obj.properties.nextRun = $obj.properties.startTime }
+        }
+        $bag[$name] = $obj; return [pscustomobject]@{ StatusCode=201; Content=($obj | ConvertTo-Json -Depth 10) }
+      }
+      if ($Method -eq 'GET') { if ($bag.ContainsKey($name)) { return & $ok $bag[$name] } else { return [pscustomobject]@{ StatusCode=404; Content='{"error":{"code":"NotFound"}}' } } }
+    }
+    if ($Path -match '/resourceGroups/(rg-avdlz-guard|avdlz-runs-rg)/providers/Microsoft\.Automation/automationAccounts/(aa-avdlz-guard|aa-avdlz-runs)/(schedules|jobSchedules)\?') {
+      $aaName = $Matches[2]; $kind = $Matches[3]
+      $bag = if ($aaName -eq 'aa-avdlz-guard') { $dt[$kind] } elseif ($sp -and $sp.automation) { $sp.automation[$kind] } else { @{} }
+      return & $ok @{ value=@($bag.Keys | ForEach-Object { $v = $bag[$_]; if ($v.name) { $v } else { @{ name=$_; properties=$v.properties } } }) }
+    }
+    if ($Path -match '^/subscriptions/([^/]+)/providers/Microsoft\.Authorization/roleAssignments\?(.*)$') {
+      $qSub = $Matches[1]; $qs = $Matches[2]
+      if ($qs -match "principalId eq '([^']+)'") {
+        $pidFilter = $Matches[1]
+        if ($pidFilter -eq $dt.runnerPrincipalId -and ($qSub -eq $dt.guardSub -or $qSub -eq $dt.storeSub)) {
+          $list = @()
+          if ($qSub -eq $dt.guardSub) {
+            $roles = if ($dt.ContainsKey('guardRoleOverride')) { $dt.guardRoleOverride } else { @(@{ properties=@{ scope="/subscriptions/$qSub/resourceGroups/rg-avdlz-guard/providers/Microsoft.Storage/storageAccounts/$($dt.guardStore ?? 'avdlzguard')/blobServices/default/containers/approvals"; roleDefinitionId="/subscriptions/$qSub/providers/Microsoft.Authorization/roleDefinitions/2a2b9908-6ea1-4ae2-8e65-a410df84e7d1" } }) }
+            $list += $roles
+          }
+          if ($qSub -eq $dt.storeSub) {
+            $cond = "((!(ActionMatches{'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write'}) AND !(ActionMatches{'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action'})) OR (@Resource[Microsoft.Storage/storageAccounts/blobServices/containers:name] StringEquals 'runs' OR @Resource[Microsoft.Storage/storageAccounts/blobServices/containers:name] StringEquals 'detached-logs' OR (@Resource[Microsoft.Storage/storageAccounts/blobServices/containers:name] StringEquals 'records' AND @Resource[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:path] StringNotLike 'probe/*' AND @Resource[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:path] StringNotLike '*/approval.json')))"
+            $list += @(@{ properties=@{ scope="/subscriptions/$qSub"; roleDefinitionId="/subscriptions/$qSub/providers/Microsoft.Authorization/roleDefinitions/runner-blob-role"; condition=$cond } })
+          }
+          return & $ok @{ value=$list }
+        }
+        if ($pidFilter -eq $dt.runnerPrincipalId) {
+          $assignable = '082f0a83-3be5-4ba1-904c-961cca79b387, 40c5ff49-9181-41f8-ae61-143b0e78555e, 1d18fff3-a72a-46b5-b4a9-0b38a3cd7e63, 4a9ae827-6dc8-4573-8ac7-8239d42aa03f, acdd72a7-3385-48ef-bd42-f606fba81ae7, 9980e02c-c2be-4d73-94e8-173b1dc7cf3c, fb879df8-f326-4884-b1cf-06f3ad86be52, 1c0163c0-47e6-4577-8991-ea5c82e286e4, 4633458b-17de-408a-b874-0445c86b69e6, 0c867c2a-1d8c-454a-a3db-ab2ea1bdc8bb, a7264617-510b-434b-a828-9731dc254ea7'
+          $tCond = "((!(ActionMatches{'Microsoft.Authorization/roleAssignments/write'})) OR (@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {$assignable} AND @Request[Microsoft.Authorization/roleAssignments:PrincipalId] ForAnyOfAllValues:GuidNotEquals {$($dt.runnerPrincipalId)}))"
+          return & $ok @{ value=@(
+            @{ properties=@{ roleDefinitionId="/subscriptions/$qSub/providers/Microsoft.Authorization/roleDefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c" } },
+            @{ properties=@{ roleDefinitionId="/subscriptions/$qSub/providers/Microsoft.Authorization/roleDefinitions/f58310d9-a9f6-439a-9e8d-f62e7b41a168"; condition=$tCond } }
+          ) }
+        }
+        if ($pidFilter -eq $dt.guardPrincipalId) {
+          return & $ok @{ value=@(@{ properties=@{ roleDefinitionId="/subscriptions/$qSub/providers/Microsoft.Authorization/roleDefinitions/guard-stop-role" } }) }
+        }
+      }
+    }
+    if ($Path -match '/providers/Microsoft\.Authorization/roleDefinitions/runner-blob-role\?') {
+      $acts = if ($dt.ContainsKey('runnerBlobDataActions')) { $dt.runnerBlobDataActions } else { @('Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read','Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write','Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action') }
+      return & $ok @{ properties=@{ permissions=@(@{ actions=@(); dataActions=$acts }) } }
+    }
+    if ($Path -match '/providers/Microsoft\.ContainerInstance/locations/[^/]+/usages\?') {
+      return & $ok @{ value=@(@{ name=@{ value='ContainerGroups' }; limit=$(if ($dt.ContainsKey('aciLimit')) { $dt.aciLimit } else { 100 }); currentValue=0 }) }
+    }
+    if ($Path -match '/resourceGroups/([^/]+)/providers/Microsoft\.ContainerInstance/containerGroups/([^/?]+)/containers/runner/logs\?') {
+      $key = "$($Matches[1])/$($Matches[2])"
+      $txt = if ($dt.containerLogs.ContainsKey($key)) { $dt.containerLogs[$key] } else { "[mock-aci] logs for $key`n" }
+      return & $ok @{ content = $txt }
+    }
+    if ($Method -eq 'POST' -and $Path -match '/resourceGroups/([^/]+)/providers/Microsoft\.ContainerInstance/containerGroups/([^/?]+)/stop\?') {
+      $key = "$($Matches[1])/$($Matches[2])"
+      if ($dt.stopConflictOnce) {
+        $dt.stopConflictOnce = $false
+        return [pscustomobject]@{ StatusCode=409; Content='{"error":{"code":"ContainerGroupTransitioning","message":"Transitioning"}}' }
+      }
+      if ($dt.containerGroups.ContainsKey($key)) {
+        $dt.containerGroups[$key].properties.instanceView.state = 'Stopped'
+        return [pscustomobject]@{ StatusCode=204; Content='' }
+      }
+      return [pscustomobject]@{ StatusCode=404; Content='{"error":{"code":"ResourceNotFound"}}' }
+    }
+    if ($Path -match '/resourceGroups/([^/]+)/providers/Microsoft\.ContainerInstance/containerGroups/([^/?]+)\?') {
+      $key = "$($Matches[1])/$($Matches[2])"
+      if ($Method -eq 'PUT') {
+        if ($dt.failAciPut) { return [pscustomobject]@{ StatusCode=400; Content='{"error":{"code":"BadRequest","message":"Mock ACI failure"}}' } }
+        $cgObj = ($Payload | ConvertFrom-Json -AsHashtable)
+        $cgObj.name = $Matches[2]
+        if (-not $cgObj.properties.ContainsKey('instanceView')) { $cgObj.properties.instanceView = @{ state = $(if ($dt.initialContainerState) { $dt.initialContainerState } else { 'Running' }) } }
+        $cgObj.properties.provisioningState = 'Succeeded'
+        $dt.containerGroups[$key] = $cgObj
+        return & $ok $cgObj
+      }
+      if ($Method -eq 'GET') {
+        if ($dt.containerGroups.ContainsKey($key)) { return & $ok $dt.containerGroups[$key] }
+        return [pscustomobject]@{ StatusCode=404; Content='{"error":{"code":"ResourceNotFound"}}' }
+      }
+    }
+    if ($Method -eq 'GET' -and $Path -match '/resourceGroups/([^/]+)/providers/Microsoft\.ContainerInstance/containerGroups\?') {
+      $rgMatch = $Matches[1]
+      $list = @($dt.containerGroups.Keys | Where-Object { $_ -like "$rgMatch/*" } | ForEach-Object { $dt.containerGroups[$_] })
+      return & $ok @{ value = $list }
+    }
+  }
+  if ($Path -match '^(.+)/providers/Microsoft\.Authorization/roleAssignments\?') {
       $scope = $Matches[1]
       return & $ok @{ value=@(Get-AzRoleAssignment | Where-Object { $_.Scope -eq $scope } | ForEach-Object { @{ id="$scope/providers/Microsoft.Authorization/roleAssignments/$($_.ObjectId)-$($_.RoleDefinitionName -replace ' ')"; properties=@{ scope=$scope; roleDefinitionId="/providers/Microsoft.Authorization/roleDefinitions/$($_.RoleDefinitionName -replace ' ')"; principalId=$_.ObjectId; principalType=$_.ObjectType } } }) }
     }
-  }
   # ---- Run store (Initialize-AvdRunStore.ps1, Start-AvdRunRecorder.ps1). $global:St.runStore: defender
   # ('Standard'/'Free'), deployed (bool). The single-plan pricing read returns 404 when it was never set.
   $rs = $global:St.runStore
@@ -587,15 +713,30 @@ function Get-AzStorageContainer { param($Name,$Context,$ErrorAction)
   [pscustomobject]@{ Name = 'records'; BlobContainerClient = $container }
 }
 function New-AzStorageContext { param($StorageAccountName,[switch]$UseConnectedAccount) [pscustomobject]@{ StorageAccountName=$StorageAccountName } }
-function Get-AzStorageBlob { param($Container,$Context,$ErrorAction)
+function Get-AzStorageBlob { param($Container,$Blob,$Context,$ErrorAction)
   if ($Container -eq '$web') { return @($global:St.webBlobs.Keys | ForEach-Object { [pscustomobject]@{ Name=$_ } }) }
-  if ($Container -eq 'records' -and $null -ne $global:St.records) { return @($global:St.records.Keys | ForEach-Object { [pscustomobject]@{ Name=$_; BlobProperties=[pscustomobject]@{ ETag=$global:St.records[$_].etag } } }) }
+  if ($Container -eq 'records' -and $null -ne $global:St.records) {
+    $keys = @($global:St.records.Keys | Where-Object { -not $Blob -or $_ -eq $Blob })
+    return @($keys | ForEach-Object { [pscustomobject]@{ Name=$_; BlobProperties=[pscustomobject]@{ ETag=$global:St.records[$_].etag } } })
+  }
+  if ($Container -in @('approvals', 'detached-logs')) {
+    if ($null -eq $global:St.blobs) { return @() }
+    $prefix = "$Container/"
+    $items = @($global:St.blobs.Keys | Where-Object { $_.StartsWith($prefix) -and (-not $Blob -or $_.Substring($prefix.Length) -eq $Blob) } | ForEach-Object {
+      [pscustomobject]@{ Name = $_.Substring($prefix.Length); LastModified = (Get-Date) }
+    })
+    return $items
+  }
   if ($global:St.images.logUnreadable) { throw 'This request is not authorized to perform this operation using this permission. (403)' }
   if ($global:St.images.validationLog) { [pscustomobject]@{ Name='0b1c/customization.log'; LastModified=(Get-Date) }, [pscustomobject]@{ Name='13aa/validation.log'; LastModified=(Get-Date) } }
   else { [pscustomobject]@{ Name='0b1c/customization.log'; LastModified=(Get-Date) } } }
 # The portal's static website ($web container; Publish-AvdPortal.ps1 -Hosting Storage).
 function Enable-AzStorageStaticWebsite { param($Context,$IndexDocument,$ErrorDocument404Path) Log "static website on $($Context.StorageAccountName) index=$IndexDocument 404=$ErrorDocument404Path"; $global:St.staticWebsite = $true }
-function Remove-AzStorageBlob { param($Context,$Container,$Blob,[switch]$Force) Log "del blob $Blob"; $global:St.webBlobs.Remove($Blob) }
+function Remove-AzStorageBlob { param($Context,$Container,$Blob,[switch]$Force,$ErrorAction)
+  Log "del blob $Container/$Blob"
+  if ($Container -in @('approvals', 'detached-logs') -and $null -ne $global:St.blobs) { $null = $global:St.blobs.Remove("$Container/$Blob") }
+  else { $global:St.webBlobs.Remove($Blob) }
+}
 # The Static Web Apps CLI (npx @azure/static-web-apps-cli deploy <dir> ...): records what it was given. $global:St.swaFail: the upload fails.
 function npx {
   $dir = $args[3]
@@ -609,7 +750,14 @@ function npx {
   if ($global:St.swaFail) { 'Deploying project...'; 'Error: the content server rejected the upload.'; $global:LASTEXITCODE = 1 }
   else { 'Deploying project...'; 'Project deployed to https://example/'; $global:LASTEXITCODE = 0 }
 }
-function Get-AzStorageBlobContent { param($Container,$Blob,$Destination,$Context,[switch]$Force) $val = if ($Blob -like '*validation.log' -and $global:St.images.validationLog) { $global:St.images.validationLog } else { $global:St.images.log }; Set-Content -Path $Destination -Value $val; [pscustomobject]@{ Name=$Blob } }
+function Get-AzStorageBlobContent { param($Container,$Blob,$Destination,$Context,[switch]$Force,$ErrorAction)
+  if ($Container -in @('approvals', 'detached-logs')) {
+    $k = "$Container/$Blob"
+    if ($null -eq $global:St.blobs -or -not $global:St.blobs.ContainsKey($k)) { throw "BlobNotFound: $k" }
+    [IO.File]::WriteAllText($Destination, "$($global:St.blobs[$k])")
+    return [pscustomobject]@{ Name = $Blob }
+  }
+  $val = if ($Blob -like '*validation.log' -and $global:St.images.validationLog) { $global:St.images.validationLog } else { $global:St.images.log }; Set-Content -Path $Destination -Value $val; [pscustomobject]@{ Name=$Blob } }
 function Get-AzVM { param($ResourceGroupName,$Name,[switch]$Status,$ErrorAction)
   $n = if ($ResourceGroupName -like '*demo') {'avdlzddemo-001'} else {'avdlzdsh-001'}
   $vm=[pscustomobject]@{Name=$n;HardwareProfile=[pscustomobject]@{VmSize=$global:St.hostSize};Id="$S/resourceGroups/$ResourceGroupName/providers/Microsoft.Compute/virtualMachines/$n";Identity=[pscustomobject]@{PrincipalId="mi-$n"};PowerState='VM running';OSProfile=[pscustomobject]@{ComputerName=$n}}
@@ -773,6 +921,7 @@ function Invoke-RestMethod { param($Uri,$Method,$Headers,$Body,$ContentType,$Err
     "productName eq 'NAT Gateway' and armRegionName eq 'Global'" { @((& $it 'NAT Gateway' 'Standard' 'Standard Gateway' '1 Hour' 0.05), (& $it 'NAT Gateway' 'Standard' 'Standard Data Processed' '1 GB' 0.05), (& $it 'NAT Gateway' 'StandardV2' 'StandardV2 Log Enabled' '1/Month' 4)) }
     # As if the API named the meter differently: the estimate must say so, not guess.
     "productName eq 'IP Addresses'" { if ($global:St.ipMeterRenamed) { @((& $it 'IP Addresses' 'Standard' 'Standard IPv4 Public Address' '1 Hour' 0.005)) } else { @((& $it 'IP Addresses' 'Standard' 'Standard IPv4 Static Public IP' '1 Hour' 0.005)) } }
+    "serviceName eq 'Container Instances'" { @((& $it 'Container Instances' 'Standard' 'Standard vCPU Duration' '1 Hour' 0.04), (& $it 'Container Instances' 'Standard' 'Standard Memory Duration' '1 GB Hour' 0.0044)) }
     default { @() }
   }
   [pscustomobject]@{ Items=@($items); NextPageLink=$null }

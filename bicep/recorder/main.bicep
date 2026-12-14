@@ -55,6 +55,9 @@ param exportActivityLog bool = true
 @description('Deadline teardown for sandbox batches (decision 0021): the runbook\'s raw URL at a commit SHA or a v* tag. Empty = no deadline teardown.')
 param deadlineRunbookUri string = ''
 
+@description('Optional principal ID of the detached runner identity (id-avdlz-runner) granted least-privilege non-deleting blob access on active run/batch prefixes.')
+param runnerPrincipalId string = ''
+
 @description('Extra tags merged onto the resource group and the storage account.')
 param tags object = {}
 
@@ -145,8 +148,48 @@ resource activityLog 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' 
   }
 }
 
+var hasRunner = !empty(runnerPrincipalId)
+
+// Least-privilege blob role for the detached runner on the central run store: read/write/add only,
+// zero blob-delete permission and zero storage-account control-plane permissions.
+resource runnerBlobRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (hasRunner) {
+  name: guid(subscription().id, 'avdlz-runner-runstore-blob')
+  properties: {
+    roleName: 'AVD detached runner run-store access (${take(uniqueString(subscription().id), 8)})'
+    description: 'Reads, writes, and appends blobs in the central run store without delete or control-plane access.'
+    type: 'CustomRole'
+    permissions: [
+      {
+        actions: []
+        notActions: []
+        dataActions: [
+          'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read'
+          'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write'
+          'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action'
+        ]
+        notDataActions: []
+      }
+    ]
+    assignableScopes: [
+      subscription().id
+    ]
+  }
+}
+
+resource runnerBlobAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (hasRunner) {
+  name: guid(subscription().id, 'avdlz-runner-runstore-blob', runnerPrincipalId)
+  properties: {
+    roleDefinitionId: runnerBlobRole.id
+    principalId: runnerPrincipalId
+    principalType: 'ServicePrincipal'
+    conditionVersion: '2.0'
+    condition: '((!(ActionMatches{\'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write\'}) AND !(ActionMatches{\'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action\'})) OR (@Resource[Microsoft.Storage/storageAccounts/blobServices/containers:name] StringEquals \'runs\' OR @Resource[Microsoft.Storage/storageAccounts/blobServices/containers:name] StringEquals \'detached-logs\' OR (@Resource[Microsoft.Storage/storageAccounts/blobServices/containers:name] StringEquals \'records\' AND @Resource[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:path] StringNotLike \'probe/*\' AND @Resource[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:path] StringNotLike \'*/approval.json\' AND @Resource[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:path] StringNotEquals \'approval.json\')))'
+  }
+}
+
 output resourceGroupName string = rg.name
 output storageAccountName string = store.outputs.storageAccountName
 output storageAccountId string = store.outputs.storageAccountId
 output blobEndpoint string = store.outputs.blobEndpoint
 output deadlineAutomationAccount string = hasDeadline ? deadline!.outputs.automationAccountName : ''
+output deadlinePrincipalId string = hasDeadline ? deadline!.outputs.principalId : ''

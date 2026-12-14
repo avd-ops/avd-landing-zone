@@ -34,6 +34,8 @@ param(
   [string] $RecordsPath,
   # Sandbox subscription ID for the run store.
   [string] $SubscriptionId,
+  # Central run store subscription ID when separated from the target sandbox subscription.
+  [string] $RunStoreSubscriptionId = $env:AVD_RUNSTORE_SUBSCRIPTION_ID,
   # Private companion repository (owner/repo) holding the sandbox-run queue issues.
   [string] $PrivateRepo = $env:AVD_PRIVATE_REPO,
   # Read and write records on this disk only without syncing the Azure run store.
@@ -56,7 +58,7 @@ Import-Module (Join-Path $PSScriptRoot 'AvdSandboxBatch.psm1') -Force
 if (-not $RecordsPath) { $RecordsPath = Get-AvdRecordsDefaultPath }
 $subId = $SubscriptionId
 if (-not $Local -and -not $subId) { $subId = (Initialize-AvdAzContext -SubscriptionId $SubscriptionId).Subscription.Id }
-$store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -Local:$Local
+$store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $RunStoreSubscriptionId -Local:$Local
 
 $qDir = Join-Path $RecordsPath 'queue'
 $batchFile = if (Test-Path -LiteralPath $qDir) {
