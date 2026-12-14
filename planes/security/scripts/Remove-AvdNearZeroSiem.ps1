@@ -332,15 +332,20 @@ if (-not $SkipLeftoverCheck -and -not $WhatIfPreference) {
     }
     elseif ($null -eq $InvokeStep) {
         $subArgs = if (-not [string]::IsNullOrWhiteSpace($SubscriptionId)) { @('--subscription', $SubscriptionId) } else { @() }
-        if (-not [string]::IsNullOrWhiteSpace($NamePrefix)) {
-            $remDiag = (az monitor diagnostic-settings subscription list @subArgs --query "value[?name=='$NamePrefix-sub-activity'].name" -o tsv 2>$null)
-            if (-not [string]::IsNullOrWhiteSpace($remDiag)) { $leftovers += @($remDiag -split "`n") }
-            $remPol = (az policy assignment list @subArgs --query "[?starts_with(name, '$NamePrefix-')].name" -o tsv 2>$null)
-            if (-not [string]::IsNullOrWhiteSpace($remPol)) { $leftovers += @($remPol -split "`n") }
-        }
-        if (-not [string]::IsNullOrWhiteSpace($BatchId)) {
-            $remTag = (az resource list @subArgs --tag "batch-id=$BatchId" --query '[].id' -o tsv 2>$null)
-            if (-not [string]::IsNullOrWhiteSpace($remTag)) { $leftovers += @($remTag -split "`n") }
+        for ($poll = 1; $poll -le 6; $poll++) {
+            $leftovers = @()
+            if (-not [string]::IsNullOrWhiteSpace($NamePrefix)) {
+                $remDiag = (az monitor diagnostic-settings subscription list @subArgs --query "value[?name=='$NamePrefix-sub-activity'].name" -o tsv 2>$null)
+                if (-not [string]::IsNullOrWhiteSpace($remDiag)) { $leftovers += @($remDiag -split "`n") }
+                $remPol = (az policy assignment list @subArgs --query "[?starts_with(name, '$NamePrefix-')].name" -o tsv 2>$null)
+                if (-not [string]::IsNullOrWhiteSpace($remPol)) { $leftovers += @($remPol -split "`n") }
+            }
+            if (-not [string]::IsNullOrWhiteSpace($BatchId)) {
+                $remTag = (az resource list @subArgs --tag "batch-id=$BatchId" --query '[].id' -o tsv 2>$null)
+                if (-not [string]::IsNullOrWhiteSpace($remTag)) { $leftovers += @($remTag -split "`n") }
+            }
+            if ($leftovers.Count -eq 0 -or $poll -eq 6) { break }
+            Start-Sleep -Seconds 5
         }
     }
 }
