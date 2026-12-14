@@ -198,6 +198,32 @@ Describe 'Near-zero SIEM preflight, path validation, and teardown' {
 
         { & $scriptPath -ResourceManifest $manifest -DiscardLastCopy -Confirm:$false -InvokeStep { } -CheckLeftovers { @('leftover-setting') } } | Should -Throw '*leftover*'
         (Get-Content -Path $scriptPath -Raw) | Should -Match 'az monitor diagnostic-settings subscription delete[^\r\n]*--yes'
+        (Get-Content -Path $scriptPath -Raw) | Should -Not -Match 'az policy assignment delete[^\r\n]*--ids'
+
+        $azLog = Join-Path ([System.IO.Path]::GetTempPath()) "avd-az-$([guid]::NewGuid()).log"
+        $env:AVD_TEST_AZ_LOG = $azLog
+        function az {
+            Add-Content -Path $env:AVD_TEST_AZ_LOG -Value ($args -join ' ')
+            $global:LASTEXITCODE = 0
+        }
+        try {
+            $polId = '/subscriptions/11111111-2222-3333-4444-555555555555/providers/Microsoft.Authorization/policyAssignments/avd-sec-pol1'
+            $polOnly = @{
+                policyAssignments      = @($polId)
+                hasLockedImmutability  = $false
+                hasLegalHolds          = $false
+                sentinelOffboardLocked = $false
+                operatorRbacVerified   = $true
+            }
+            $polRes = & $scriptPath -ResourceManifest $polOnly -DiscardLastCopy -Confirm:$false -CheckLeftovers { @() }
+            $polRes.status | Should -Be 'completed'
+            (Get-Content -Path $azLog) | Should -Contain 'policy assignment delete --name avd-sec-pol1 --scope subscriptions/11111111-2222-3333-4444-555555555555'
+        }
+        finally {
+            Remove-Item Function:\az -ErrorAction SilentlyContinue
+            Remove-Item Env:AVD_TEST_AZ_LOG -ErrorAction SilentlyContinue
+            if (Test-Path $azLog) { Remove-Item $azLog -Force }
+        }
     }
 
     It 'protects pre-existing Standard Defender plans in Remove-AvdSecurityTier.ps1 and refuses empty snapshot' {

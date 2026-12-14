@@ -127,8 +127,11 @@ function Invoke-AzCliDelete {
             }
         }
         'Step3-Identity' {
-            if ($Target -like '*policyAssignments*') {
-                az policy assignment delete --ids $Target | Out-Null
+            if ($Target -match '^/?(?<scope>.+?)/providers/Microsoft\.Authorization/policyAssignments/(?<name>[^/]+)$') {
+                az policy assignment delete --name $Matches['name'] --scope $Matches['scope'] | Out-Null
+            }
+            elseif ($Target -like '*policyAssignments*') {
+                az policy assignment delete --name (($Target -split '/')[-1]) @subArgs | Out-Null
             }
             elseif ($Target -like 'policy:*') {
                 az policy assignment delete --name $Target.Substring(7) @subArgs | Out-Null

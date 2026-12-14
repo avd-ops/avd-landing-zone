@@ -57,6 +57,7 @@ Add a lesson whenever a real run fails for a reason the tests didn't catch. The 
 | 0049 | [Subscription-scope `Administrative` Activity Log Alerts require a top-level leaf filter (`containsAny`), not nested `anyOf`](0049-activity-log-alert-subscription-condition.md) | planes/security, Bicep | — | Pester (`planes/security/tests/AvdSecurity.Tests.ps1`: `containsAny` on `operationName`, no `anyOf`) |
 | 0050 | [`az monitor diagnostic-settings subscription delete` prompts `y/n` on stdin without `--yes`](0050-subscription-diag-delete-yes.md) | planes/security, Cleanup | #220 | Pester (`planes/security/tests/AvdSecurity.Tests.ps1`: `subscription delete` requires `--yes`) |
 | 0051 | [Subscription Activity Log Alerts reject `containsAny` on `operationName` with `ConditionFieldIsNull`](0051-activity-log-alert-operationname-equals.md) | planes/security, Bicep | — | Pester (`planes/security/tests/AvdSecurity.Tests.ps1`: per-operation `equals`, no `containsAny` or `anyOf`) |
+| 0052 | [`az policy assignment delete` rejects `--ids` and requires `--name` plus `--scope`](0052-policy-assignment-delete-scope.md) | planes/security, Cleanup | — | Pester (`planes/security/tests/AvdSecurity.Tests.ps1`: no `--ids`, mocked `az` args check) |
 
 ## Template
 
