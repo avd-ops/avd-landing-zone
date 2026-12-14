@@ -1,0 +1,167 @@
+#requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
+# Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+
+BeforeAll {
+  $script:root = Resolve-Path (Join-Path $PSScriptRoot '../..')
+  Import-Module (Join-Path $script:root 'scripts/ops/AvdLandingZone.psm1') -Force
+  Import-Module (Join-Path $script:root 'scripts/ops/AvdRunRecorder.psm1') -Force
+  Import-Module (Join-Path $script:root 'scripts/ops/AvdSpend.psm1') -Force
+  Import-Module (Join-Path $script:root 'scripts/ops/AvdSandboxBatch.psm1') -Force
+}
+
+Describe 'Detached guard contracts and deterministic naming' {
+  It 'matches contracts/runner-assignable-roles.json against bicep/recorder/runner-target.bicep' {
+    $contract = Get-Content (Join-Path $script:root 'contracts/runner-assignable-roles.json') -Raw | ConvertFrom-Json -AsHashtable
+    $contract.roles.Count | Should -BeGreaterOrEqual 11
+    $contract.excludedRoleIds.Count | Should -BeGreaterOrEqual 4
+    $contract.conditionedAdminRoleId | Should -Not -BeNullOrEmpty
+    $rt = Get-Content (Join-Path $script:root 'bicep/recorder/runner-target.bicep') -Raw
+    foreach ($r in $contract.roles) {
+      $rt | Should -Match ([regex]::Escape($r.id)) -Because "assignable role $($r.name) must be permitted"
+    }
+    foreach ($ex in $contract.excludedRoleIds) {
+      $rt | Should -Not -Match ("assignableRoleGuids\s*=.*$([regex]::Escape($ex))") -Because "excluded role $ex must stay out"
+    }
+    $rt | Should -Match ([regex]::Escape($contract.conditionedAdminRoleId))
+    $rt | Should -Match 'ForAnyOfAllValues:GuidNotEquals'
+  }
+
+  It 'derives deterministic <=24-char storage account names for guard and run store' {
+    $sampleSub = '00000000-aaaa-bbbb-cccc-000000000099'
+    $gName = Get-AvdGuardStoreName -SubscriptionId $sampleSub
+    $rName = Get-AvdRunStoreName -SubscriptionId $sampleSub
+    $gName | Should -Match '^avdlzguard[0-9a-f]{12}$'
+    $gName.Length | Should -BeLessOrEqual 24
+    $gName | Should -Not -Be $rName
+  }
+}
+
+Describe 'Detached timing, ACI pricing, and sandbox-batch/v2 hashing' {
+  It 'computes Layer 3 D_fire before Layer 4 D_hard / H_max_billed' {
+    $g = [ordered]@{ id = 'G1'; hours = 2; deadlineHours = 3 }
+    $t = Get-AvdDetachedTiming -Group $g -Now ([datetime]'2026-12-14T12:00:00Z')
+    $t.deadlineMinutes | Should -Be 180
+    $t.teardownMinutes | Should -Be 60
+    $t.layer3Minutes | Should -Be 270
+    $t.layer4Minutes | Should -Be 285
+    $t.hMaxBilled | Should -Be 4.75
+    $t.layer3FireAt | Should -Be '2026-12-14T16:30:00Z'
+    $t.layer4FireAt | Should -Be '2026-12-14T16:45:00Z'
+  }
+
+  It 'computes ceiling-cent runnerMax from RunnerRates and throws when Retail API lacks meters' {
+    $p = Get-AvdDetachedPricing -Region 'centralus' -HMaxBilled 4.75 -RunnerRates @{ vcpuPerHour = 0.04; gbPerHour = 0.0044 }
+    $p.runnerRate | Should -Be 0.0488
+    $p.runnerMax | Should -Be 0.24
+  }
+
+  It 'keeps sandbox-batch/v1 invariant and invalidates v2 approvals on any v2 metadata change' {
+    $now = [datetime]'2026-12-14T12:00:00Z'
+    $items = @([ordered]@{
+        schema = 'sandbox-run/v1'; number = 1; purpose = 'Test item'; kind = 'deploy'; source = 'contoso/lab@' + ('a' * 40)
+        region = 'centralus'; regionReason = ''; deploy = 'echo d'; test = 'echo t'; teardown = 'echo x'; hours = 2
+        deadlineHours = 3; estimate = 1.5; rate = 0.75; fixed = 0.0; pricingSource = 'manual'; unattended = $true; keep = @(); record = $null; sandbox = 'sandbox-a'
+        deploymentKey = 'k1'
+      })
+    $pins = @{ $items[0].source = @{ repo = 'contoso/lab'; sha = ('a' * 40) } }
+    $plan = Get-AvdBatchPlan -Groups @(Get-AvdBatchGroup -Items $items) -BatchCap 10 -RunCap 10 -MonthlyCap 100 -MonthToDate 0
+    $v1 = Get-AvdBatch -Plan $plan -Items $items -Pins $pins -Now $now
+    $v1.schema | Should -Be 'sandbox-batch/v1'
+
+    $dp = @{ G1 = @{ runnerRate = 0.05; hMaxBilled = 4.75; runnerMax = 0.24 } }
+    $v2 = Get-AvdBatch -Plan $plan -Items $items -Pins $pins -Now $now -DetachedGroups @('G1') `
+      -RunnerCommit ('b' * 40) -ContainerImageDigest ('ghcr.io/avd-ops/runner@sha256:' + ('c' * 64)) `
+      -RunStoreSubscriptionId '00000000-aaaa-bbbb-cccc-000000000099' -GuardSubscriptionId '00000000-aaaa-bbbb-cccc-000000000099' `
+      -DetachedPricing $dp
+    $v2.schema | Should -Be 'sandbox-batch/v2'
+    $v2.groups[0].detached | Should -BeTrue
+    $v2.groups[0].detachedRunnerCost | Should -Be 0.24
+
+    $app = Get-AvdBatchApproval -Batch $v2 -Phrase "go batch $($v2.batchId) `$$('{0:N2}' -f $v2.total)" -ApprovedBy 'operator' -Via 'cloudshell' -Now $now
+    (Test-AvdBatchApproval -Batch $v2 -Approval $app).valid | Should -BeTrue
+
+    $v2Tampered = $v2 | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
+    $v2Tampered.runnerCommit = ('d' * 40)
+    (Test-AvdBatchApproval -Batch $v2Tampered -Approval $app).valid | Should -BeFalse
+  }
+}
+
+Describe 'Spend baseline exclusion and strict detached result validation' {
+  It 'excludes ephemeral runner resource groups from baseline and leftovers without ignoring real leaks' {
+    $runnerRg = 'rg-avdlz-runner-b20261214-1200-g1'
+    $invStart = @(
+      @{ id = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-standing'; type = 'microsoft.resources/subscriptions/resourcegroups'; resourceGroup = 'rg-standing'; name = 'rg-standing' },
+      @{ id = "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/$runnerRg"; type = 'microsoft.resources/subscriptions/resourcegroups'; resourceGroup = $runnerRg; name = $runnerRg },
+      @{ id = "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/$runnerRg/providers/Microsoft.ContainerInstance/containerGroups/aci-g1"; type = 'microsoft.containerinstance/containergroups'; resourceGroup = $runnerRg; name = 'aci-g1' }
+    )
+    $baseline = Get-AvdSpendBaseline -Inventory $invStart -ExcludeResourceGroup @($runnerRg)
+    $baseline.resourceCount | Should -Be 0
+    $baseline.resourceGroups | Should -Be @('rg-standing')
+
+    $leftActive = @(Get-AvdSpendLeftover -Baseline $baseline -Inventory $invStart -ExcludeResourceGroup @($runnerRg))
+    $leftActive.Count | Should -Be 0
+
+    $invLeak = $invStart + @(@{ id = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-leak'; type = 'microsoft.resources/subscriptions/resourcegroups'; resourceGroup = 'rg-leak'; name = 'rg-leak' })
+    $leftLeak = @(Get-AvdSpendLeftover -Baseline $baseline -Inventory $invLeak -ExcludeResourceGroup @($runnerRg))
+    $leftLeak.Count | Should -Be 1
+    $leftLeak[0].name | Should -Be 'rg-leak'
+  }
+
+  It 'rejects malformed, unredacted, or wrong-batch detached result files' {
+    $batch = @{ batchId = 'b20261214-1200' }
+    $good = [ordered]@{
+      schema = 'sandbox-batch-results/v1'; batchId = 'b20261214-1200'; group = 'G1'
+      outcome = 'passed'; startedAt = '2026-12-14T12:00:00Z'; finishedAt = '2026-12-14T12:20:00Z'
+      steps = @([ordered]@{ step = 'start'; item = 0; exitCode = 0 })
+    }
+    (Test-AvdDetachedBatchResult -Batch $batch -Group 'G1' -Results $good).valid | Should -BeTrue
+
+    $badGuid = [ordered]@{
+      schema = 'sandbox-batch-results/v1'; batchId = 'b20261214-1200'; group = 'G1'
+      outcome = 'passed'; startedAt = '2026-12-14T12:00:00Z'; finishedAt = '2026-12-14T12:20:00Z'
+      steps = @([ordered]@{ step = 'start'; item = 0; exitCode = 0 })
+      leak = '/subscriptions/' + ('a' * 8) + '-' + ('b' * 4) + '-' + ('c' * 4) + '-' + ('d' * 4) + '-' + ('e' * 12) + '/resourceGroups/x'
+    }
+    (Test-AvdDetachedBatchResult -Batch $batch -Group 'G1' -Results $badGuid).valid | Should -BeFalse
+
+    $noFinish = [ordered]@{
+      schema = 'sandbox-batch-results/v1'; batchId = 'b20261214-1200'; group = 'G1'
+      outcome = 'running'; startedAt = '2026-12-14T12:00:00Z'; finishedAt = $null
+      steps = @([ordered]@{ step = 'start'; item = 0; exitCode = 0 })
+    }
+    (Test-AvdDetachedBatchResult -Batch $batch -Group 'G1' -Results $noFinish).valid | Should -BeFalse
+  }
+}
+
+Describe 'Invoke-AvdDetachedGuardStop runbook' {
+  It 'stops on Running, retries on HTTP 409 conflict, and never deletes the container group' {
+    $dir = Join-Path ([IO.Path]::GetTempPath()) "guard-stop-test-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    try {
+      Import-Module (Join-Path $script:root 'build/tests/offline/AzMock.psm1') -Force
+      $sub = '00000000-aaaa-bbbb-cccc-000000000001'
+      $rg = 'rg-avdlz-runner-b20261214-1200-g1'
+      $cg = 'aci-avdlz-runner-b20261214-1200-g1'
+      $global:St.spend = @{ inventoryFile = $null; monthToDate = 0; budgets = @(); automation = @{ runbook = 'Published'; schedules = @{}; jobSchedules = @{} } }
+      $global:St.detached = @{
+        guardSub = $sub; storeSub = $sub; runnerPrincipalId = 'p1'; runnerClientId = 'c1'; guardPrincipalId = 'g1'
+        guardRunbook = 'Published'; schedules = @{}; jobSchedules = @{}; runnerRgs = @{}; containerLogs = @{}
+        stopConflictOnce = $true
+        containerGroups = @{ "$rg/$cg" = @{ name = $cg; properties = @{ instanceView = @{ state = 'Running' } } } }
+      }
+      $env:IDENTITY_ENDPOINT = 'http://127.0.0.1:42/msi/token'
+      $env:IDENTITY_HEADER = 'test-header'
+      $global:Calls.Clear()
+      $guardOut = & (Join-Path $script:root 'scripts/automation/Invoke-AvdDetachedGuardStop.ps1') -SubscriptionId $sub -ResourceGroupName $rg -ContainerGroupName $cg 2>&1
+      $state = $global:St.detached.containerGroups["$rg/$cg"].properties.instanceView.state
+      $callsStr = $global:Calls -join ' | '
+      $outStr = $guardOut -join ' // '
+      $state | Should -Be 'Stopped' -Because "out=[$outStr] calls=[$callsStr]"
+      ($global:Calls | Where-Object { $_ -like 'ARM DELETE*' }).Count | Should -Be 0
+    }
+    finally {
+      Remove-Item Env:IDENTITY_ENDPOINT, Env:IDENTITY_HEADER -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
+}

@@ -633,7 +633,7 @@ Describe 'Deadline teardown for sandbox batches (decision 0021)' {
     $raw = & $script:bicep build bicep/recorder/main.bicep --stdout 2>&1
     if ($LASTEXITCODE -ne 0) { throw "bicep build failed: $raw" }
     $script:t = ($raw -join "`n") | ConvertFrom-Json -Depth 100 -AsHashtable
-    $script:role = @($t.resources.Values + @($t.resources) | Where-Object { $_ -is [System.Collections.IDictionary] -and $_['type'] -eq 'Microsoft.Authorization/roleDefinitions' })[0]
+    $script:role = @($t.resources.Values + @($t.resources) | Where-Object { $_ -is [System.Collections.IDictionary] -and $_['type'] -eq 'Microsoft.Authorization/roleDefinitions' -and $_['properties']['roleName'] -like '*AVD sandbox deadline teardown*' })[0]
   }
   It 'is on unless the operator leaves it out, and needs a pinned runbook' {
     $t.parameters.deadlineRunbookUri.defaultValue | Should -Be ''
@@ -823,5 +823,62 @@ Describe 'Security review baseline guards (avd-assess security-review.yaml)' {
   It 'sets the host pool registration token validity to 4 hours (lz-registration-token)' {
     $hp = @(Get-Resource $script:cp | Where-Object { $_['name'] -eq 'host-pool' })[0]
     $hp['properties']['parameters']['tokenValidityLength']['value'] | Should -Be 'PT4H'
+  }
+}
+
+Describe 'Detached sandbox runner guard, central run store, and target RBAC' {
+  It 'defines runnerBlobRole in recorder/main.bicep with read/write/add only and no blobs/delete' {
+    $raw = (& $script:bicep build bicep/recorder/main.bicep --stdout) -join "`n"
+    $m = $raw | ConvertFrom-Json -Depth 50 -AsHashtable
+    $runnerRole = @($m.resources.Values + @($m.resources) | Where-Object {
+      $_ -is [System.Collections.IDictionary] -and $_['type'] -eq 'Microsoft.Authorization/roleDefinitions' -and $_['properties']['roleName'] -like '*AVD detached runner run-store access*'
+    })[0]
+    $runnerRole | Should -Not -BeNullOrEmpty
+    $p = $runnerRole['properties']['permissions'][0]
+    @($p['actions']) | Where-Object { $_ } | Should -BeNullOrEmpty
+    @($p['dataActions'] | Sort-Object) | Should -Be @(
+      'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action',
+      'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read',
+      'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write'
+    )
+    ($p['dataActions'] -join ',') | Should -Not -Match 'delete'
+    $src = Get-Content bicep/recorder/main.bicep -Raw
+    $src | Should -Match "probe/\*"
+    $src | Should -Match "approval\.json"
+    (Get-Content bicep/recorder/store.bicep -Raw) | Should -Match "detached-logs"
+  }
+
+  It 'keeps runner read-only on approvals container in guard.bicep with shared-key disabled' {
+    $guardRaw = (& $script:bicep build bicep/recorder/guard.bicep --stdout) -join "`n"
+    $guardRaw | Should -Match 'id-avdlz-runner'
+    $guardRaw | Should -Match 'aa-avdlz-guard'
+    $resSrc = Get-Content bicep/recorder/guard-resources.bicep -Raw
+    $resSrc | Should -Match "allowSharedKeyAccess:\s*false"
+    $resSrc | Should -Match "name:\s*'approvals'"
+    $resSrc | Should -Match 'blobDataReader'
+    $resSrc | Should -Match 'runnerApprovalsReader'
+  }
+
+  It 'restricts target RBAC assignments and guard stop role in runner-target.bicep' {
+    $rtRaw = (& $script:bicep build bicep/recorder/runner-target.bicep --stdout) -join "`n"
+    $m = $rtRaw | ConvertFrom-Json -Depth 50 -AsHashtable
+    $stopRole = @($m.resources.Values + @($m.resources) | Where-Object {
+      $_ -is [System.Collections.IDictionary] -and $_['type'] -eq 'Microsoft.Authorization/roleDefinitions' -and $_['properties']['roleName'] -like '*AVD detached runner guard stop*'
+    })[0]
+    $stopRole | Should -Not -BeNullOrEmpty
+    @($stopRole['properties']['permissions'][0]['actions'] | Sort-Object) | Should -Be @(
+      'Microsoft.ContainerInstance/containerGroups/read',
+      'Microsoft.ContainerInstance/containerGroups/stop/action'
+    )
+    $contract = (Get-Content contracts/runner-assignable-roles.json -Raw | ConvertFrom-Json -AsHashtable)
+    $contract.roles.Count | Should -BeGreaterOrEqual 11
+    $contract.excludedRoleIds.Count | Should -BeGreaterOrEqual 4
+    $rtSrc = Get-Content bicep/recorder/runner-target.bicep -Raw
+    foreach ($r in $contract.roles) {
+      $rtSrc | Should -Match $r.id
+    }
+    foreach ($ex in $contract.excludedRoleIds) {
+      $rtSrc | Should -Not -Match ("assignableRoleGuids\s*=.*$ex")
+    }
   }
 }

@@ -19,6 +19,8 @@
 param(
   [ValidatePattern('^b\d{8}-(?:\d{4}|[a-z0-9]{2,8})$')][string] $BatchId,
   [string] $SubscriptionId,
+  [string] $RunStoreSubscriptionId = $env:AVD_RUNSTORE_SUBSCRIPTION_ID,
+  [string] $GuardSubscriptionId = $env:AVD_GUARD_SUBSCRIPTION_ID,
   [string] $RecordsPath,
   [switch] $Local,
   [switch] $Json,
@@ -31,14 +33,17 @@ Import-Module (Join-Path $PSScriptRoot 'AvdSpend.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'AvdSandboxBatch.psm1') -Force
 if (-not $RecordsPath) { $RecordsPath = Get-AvdRecordsDefaultPath }
 
+$storeSubId = $null
 if (-not $Local) {
   if ($Json) {
     $subId = (& { (Initialize-AvdAzContext -SubscriptionId $SubscriptionId -Fix:$Fix).Subscription.Id } 6>$null)
-    $null = (& { Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId } 6>$null)
+    $storeSubId = if ($RunStoreSubscriptionId) { $RunStoreSubscriptionId } else { $subId }
+    $null = (& { Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $storeSubId } 6>$null)
   }
   else {
     $subId = (Initialize-AvdAzContext -SubscriptionId $SubscriptionId -Fix:$Fix).Subscription.Id
-    $null = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId
+    $storeSubId = if ($RunStoreSubscriptionId) { $RunStoreSubscriptionId } else { $subId }
+    $null = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $storeSubId
   }
 }
 $batches = @(Get-ChildItem -Path (Join-Path $RecordsPath 'queue') -Recurse -Filter 'batch.json' -ErrorAction SilentlyContinue |
@@ -129,6 +134,76 @@ if ($open.Count -and -not $Json) {
   Write-Host 'Spend runs not closed clean (these may still be billing):' -ForegroundColor Yellow
   foreach ($s in $open) { Write-Host "  $($s.sandbox) / $($s.runId): $($s.status), started $(Format-AvdBatchTime $s.startedAt), $($s.purpose)" }
 }
+$stillBilling = [ordered]@{
+  runnerGroups       = @()
+  activeSchedules    = @()
+  uncollectedStopped = @()
+  postFireResiduals  = @()
+}
+if (-not $Local -and $subId) {
+  $nowUtc = (Get-Date).ToUniversalTime()
+  $rgs = @(Invoke-AvdSpendArm -Path "/subscriptions/$subId/resourceGroups?api-version=2024-03-01" -AllowNotFound | ForEach-Object { $_.value } | Where-Object { $_ })
+  foreach ($rg in @($rgs | Where-Object { $_.name -like 'rg-avdlz-runner-*' })) {
+    $cgs = @(Invoke-AvdSpendArm -Path "/subscriptions/$subId/resourceGroups/$($rg.name)/providers/Microsoft.ContainerInstance/containerGroups?api-version=2023-05-01" -AllowNotFound | ForEach-Object { $_.value } | Where-Object { $_ })
+    $state = if ($cgs.Count -and $cgs[0].properties.instanceView) { "$($cgs[0].properties.instanceView.state)" } elseif ($cgs.Count) { "$($cgs[0].properties.provisioningState)" } else { 'no-container' }
+    $hbPath = Join-Path (Join-Path $RecordsPath 'queue') '*/*/results-*.json'
+    $latestHb = $null
+    $matchingRes = @(Get-ChildItem -Path $hbPath -ErrorAction SilentlyContinue | ForEach-Object { & $read $_.FullName } | Where-Object { $_ -and $_.Contains('runnerResourceGroup') -and $_.runnerResourceGroup -eq $rg.name })
+    if ($matchingRes.Count -and $matchingRes[0].Contains('heartbeatAt') -and $matchingRes[0].heartbeatAt) { $latestHb = ([datetime]$matchingRes[0].heartbeatAt).ToUniversalTime() }
+    $stale = ($state -eq 'Running') -and (-not $latestHb -or ($nowUtc - $latestHb).TotalMinutes -gt 20)
+    $stillBilling.runnerGroups += [ordered]@{
+      resourceGroup = $rg.name
+      state         = $state
+      stuck         = [bool]$stale
+      heartbeatAt   = if ($latestHb) { $latestHb.ToString('o') } else { $null }
+    }
+    if ($state -ne 'Running' -and $matchingRes.Count -and -not $matchingRes[0].finishedAt) {
+      $stillBilling.uncollectedStopped += $rg.name
+    }
+  }
+  foreach ($aaPair in @(
+      @{ sub = $storeSubId; rg = 'avdlz-runs-rg'; aa = 'aa-avdlz-runs' },
+      @{ sub = $GuardSubscriptionId; rg = 'rg-avdlz-guard'; aa = 'aa-avdlz-guard' }
+    )) {
+    if (-not $aaPair.sub) { continue }
+    $scheds = @(Invoke-AvdSpendArm -Path "/subscriptions/$($aaPair.sub)/resourceGroups/$($aaPair.rg)/providers/Microsoft.Automation/automationAccounts/$($aaPair.aa)/schedules?api-version=2023-11-01" -AllowNotFound | ForEach-Object { $_.value } | Where-Object { $_ })
+    foreach ($sc in $scheds) {
+      if ($sc.properties.isEnabled -and $sc.properties.nextRun -and ([datetime]$sc.properties.nextRun).ToUniversalTime() -gt $nowUtc) {
+        $stillBilling.activeSchedules += [ordered]@{ account = $aaPair.aa; name = $sc.name; nextRun = $sc.properties.nextRun }
+      }
+    }
+  }
+  $inv = $null
+  foreach ($f in $batches) {
+    $b = & $read $f.FullName
+    foreach ($g in @($b.groups)) {
+      $fired = & $read (Join-Path $f.DirectoryName "deadline-$($g.id).json")
+      if ($fired -and $fired.outcome -eq 'deallocated' -and $fired.resourceGroupPrefix) {
+        if ($null -eq $inv) { $inv = @(Get-AvdSpendInventory -SubscriptionId $subId) }
+        $nonVm = @($inv | Where-Object { $_.resourceGroup -like "$($fired.resourceGroupPrefix)*" -and $_.type -notin @('microsoft.resources/subscriptions/resourcegroups', 'microsoft.compute/virtualmachines') })
+        if ($nonVm.Count) {
+          $stillBilling.postFireResiduals += [ordered]@{ batchId = $b.batchId; group = $g.id; prefix = $fired.resourceGroupPrefix; resourceCount = $nonVm.Count }
+        }
+      }
+    }
+  }
+  if (-not $Json -and ($stillBilling.runnerGroups.Count -or $stillBilling.activeSchedules.Count -or $stillBilling.uncollectedStopped.Count -or $stillBilling.postFireResiduals.Count)) {
+    Write-Host ''
+    Write-Host 'Still billing:' -ForegroundColor Yellow
+    foreach ($rgRow in $stillBilling.runnerGroups) {
+      Write-Host "  runner RG $($rgRow.resourceGroup): state=$($rgRow.state)$(if ($rgRow.stuck) { ' [stuck >20m without heartbeat]' })"
+    }
+    foreach ($sc in $stillBilling.activeSchedules) {
+      Write-Host "  schedule $($sc.account)/$($sc.name): nextRun=$($sc.nextRun)"
+    }
+    foreach ($u in $stillBilling.uncollectedStopped) {
+      Write-Host "  uncollected stopped runner RG: $u (run Complete-AvdDetachedRun.ps1)"
+    }
+    foreach ($pr in $stillBilling.postFireResiduals) {
+      Write-Host "  post-D_fire non-VM residuals for $($pr.batchId)/$($pr.group) ($($pr.prefix)*): $($pr.resourceCount) resource(s)"
+    }
+  }
+}
 $nextCmds = @($todo | ForEach-Object { $c, $note = $_ -split '   # '; "pwsh -NoLogo -Command 'Set-Location ~/avd-landing-zone; $c'$(if ($note) { "   # $note" })" })
 if ($todo.Count -and -not $Json) {
   Write-Host ''
@@ -151,6 +226,7 @@ if ($Json) {
     local         = [bool]$Local
     batches       = @($batchRows)
     openSpendRuns = @($openRows)
+    stillBilling  = $stillBilling
     nextCommands  = @($nextCmds)
   } | ConvertTo-Json -Depth 20
 }

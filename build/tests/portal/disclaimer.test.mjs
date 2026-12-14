@@ -44,7 +44,11 @@ test('entry-point code carries the notice', () => {
     'scripts/ops/AvdSpend.psm1', 'scripts/ops/AvdSandboxBatch.psm1', 'scripts/ops/Start-AvdSpendRun.ps1', 'scripts/ops/Stop-AvdSpendRun.ps1', 'scripts/ops/Set-AvdSpendBudget.ps1',
     'scripts/ops/New-AvdSandboxBatch.ps1', 'scripts/ops/Approve-AvdSandboxBatch.ps1', 'scripts/ops/Invoke-AvdSandboxBatch.ps1', 'scripts/ops/Get-AvdSandboxBatchStatus.ps1',
     'scripts/ops/Sync-AvdSandboxQueue.ps1', 'scripts/ops/Publish-AvdSandboxResult.ps1',
-    'scripts/ops/Test-AvdSandboxHealth.ps1', 'scripts/ops/Move-AvdStandingRegion.ps1', 'scripts/ops/image-build-issue.cjs'];
+    'scripts/ops/Test-AvdSandboxHealth.ps1', 'scripts/ops/Move-AvdStandingRegion.ps1', 'scripts/ops/image-build-issue.cjs',
+    'bicep/recorder/guard.bicep', 'bicep/recorder/guard-resources.bicep', 'bicep/recorder/runner-target.bicep',
+    'scripts/automation/Invoke-AvdDetachedGuardStop.ps1', 'scripts/detached/entrypoint.sh',
+    'scripts/ops/Test-AvdDetachedGate.ps1', 'scripts/ops/Start-AvdDetachedRun.ps1',
+    'scripts/ops/Complete-AvdDetachedRun.ps1', 'scripts/ops/Clear-AvdDetachedHold.ps1'];
   for (const f of files) {
     const head = read(f).split('\n').slice(0, 5).join('\n');
     assert.match(head, /Personal project, not for production use\. Provided as is, without warranty of any kind \(MIT License, see LICENSE\)\. Not affiliated with the author's employer or with Microsoft\./, f);

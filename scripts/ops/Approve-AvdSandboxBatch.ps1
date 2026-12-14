@@ -24,6 +24,8 @@ param(
   [string] $ApprovedBy = 'operator',
   [ValidateSet('cloudshell', 'environment')][string] $Via = 'cloudshell',
   [string] $SubscriptionId,
+  [string] $RunStoreSubscriptionId = $env:AVD_RUNSTORE_SUBSCRIPTION_ID,
+  [string] $GuardSubscriptionId = $env:AVD_GUARD_SUBSCRIPTION_ID,
   [string] $RecordsPath,
   [switch] $Local,
   [datetime] $Now = (Get-Date),
@@ -39,7 +41,7 @@ if (-not $RecordsPath) { $RecordsPath = Get-AvdRecordsDefaultPath }
 $store = $null
 if ($PSCmdlet.ParameterSetName -eq 'Id') {
   $subId = if ($Local) { $SubscriptionId } else { (Initialize-AvdAzContext -SubscriptionId $SubscriptionId -Fix:$Fix).Subscription.Id }
-  $store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -Local:$Local
+  $store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $RunStoreSubscriptionId -Local:$Local
   $BatchPath = Get-ChildItem -Path (Join-Path $RecordsPath 'queue') -Recurse -Filter 'batch.json' -ErrorAction SilentlyContinue |
     Where-Object { $_.Directory.Name -eq $BatchId } | Select-Object -First 1 -ExpandProperty FullName
   if (-not $BatchPath) { throw "No batch $BatchId in $RecordsPath. Build it with New-AvdSandboxBatch.ps1." }
@@ -59,4 +61,11 @@ if (-not $Phrase) {
 $approval = Get-AvdBatchApproval -Batch $batch -Phrase $Phrase -ApprovedBy $ApprovedBy -Via $Via -Now $Now
 $approval | ConvertTo-Json -Depth 5 | Set-Content -Path $path -Encoding utf8NoBOM
 if ($store) { Save-AvdRunRecordStore -Store $store }
+$effectiveGuardSub = $GuardSubscriptionId
+if (-not $Local -and $effectiveGuardSub) {
+  $guardStore = Get-AvdGuardStoreName -SubscriptionId $effectiveGuardSub
+  $gCtx = New-AzStorageContext -StorageAccountName $guardStore -UseConnectedAccount
+  $null = Set-AzStorageBlobContent -File $path -Container 'approvals' -Blob "$($batch.batchId)/approval.json" -Context $gCtx -Force -ErrorAction Stop
+  Write-Host "Uploaded approval to guard approvals store ($guardStore/approvals/$($batch.batchId)/approval.json)." -ForegroundColor DarkGray
+}
 Write-Host ('Approved: batch {0} at ${1:N2}, by {2} via {3}. Recorded in {4}' -f $batch.batchId, $batch.total, $ApprovedBy, $Via, $path) -ForegroundColor Green

@@ -184,6 +184,15 @@ The scripts don't need Cloud Shell; they need a signed-in Az PowerShell session,
 
 A model or an agent may build and price a batch. It never types the go.
 
+## Detached ACI sandbox runs
+
+Unattended batch groups can run detached inside ephemeral Azure Container Instances (`1` vCPU, `2` GiB RAM, `restartPolicy: Never`) so long deployments do not rely on an open Cloud Shell session:
+
+- Deploy `rg-avdlz-guard` (`Initialize-AvdRunStore.ps1 -Guard`) and the central run store (`Initialize-AvdRunStore.ps1 -RunnerPrincipalId`) in a separate guard subscription, and bind each sandbox subscription with `Initialize-AvdRunStore.ps1 -TargetSubscriptionId`.
+- Build detached batches with `New-AvdSandboxBatch.ps1 -Detached` (`sandbox-batch/v2`), which adds regional ACI `runnerMax` pricing and pins `runnerCommit`, `containerImageDigest`, `runStoreSubscriptionId`, and `guardSubscriptionId`. `Approve-AvdSandboxBatch.ps1` uploads `approval.json` to both stores.
+- Run `Test-AvdDetachedGate.ps1` (`P1`–`P10`) before `Start-AvdDetachedRun.ps1` (arms `aa-avdlz-guard`, starts ACI with zero secrets in container environment variables, waits for smoke heartbeat).
+- Inspect active containers, schedules, and stuck runners with `Get-AvdSandboxBatchStatus.ps1`, collect verified logs and disarm with `Complete-AvdDetachedRun.ps1`, and clear failure holds with `Clear-AvdDetachedHold.ps1`.
+
 ## Limits
 
 - Item steps are bash: Cloud Shell, Linux or macOS. Windows runs the PowerShell scripts but not the item steps.
