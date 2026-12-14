@@ -1,7 +1,7 @@
 # 0043. A new Log Analytics workspace can outpace Insights DCR/alert validation, and -Fix KV recovery can recreate extra rg-<prefix>-<env>-* groups
 
 - **Area:** deploy.sh, Cleanup
-- **Found in / fixed by:** sandbox batch `b20261115-1945` G1 (run `43756405365`, `nickprignano/avd-sandbox#88`)
+- **Found in / fixed by:** sandbox batch `b20261115-1945` G1 (run `43756405365`, tracked in a private issue)
 
 ## What happened
 1. `deploy.sh` failed in `avdlz-monitoring` 80 seconds into a fresh `centralus` deployment with six `BadRequest: The workspace could not be found` errors (from `scheduledQueryAlerts`) and `dcr-avd-insights`: `InvalidOutputTable` (`Microsoft-Perf` and `Microsoft-Event` not available for destination `law`), even though no soft-deleted `log-avdlz-dev` existed in `centralus`.
