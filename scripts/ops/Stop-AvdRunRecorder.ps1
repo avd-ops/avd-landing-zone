@@ -103,7 +103,9 @@ if (($UpdateCost -or (-not $BeforeCleanup -and -not $CopyTo)) -and -not $Local) 
   Write-AvdSection 'Actual cost'
   $costPath = Join-Path $folder 'cost.json'
   $cost = Get-Content -LiteralPath $costPath -Raw | ConvertFrom-Json -AsHashtable
-  $rgs = $(if ($storeSubId -eq $ctx.Subscription.Id) { @('avdlz-runs-rg') } else { @() }) + $(if ($lz) { @($lz.ResourceGroups.Values) } else { @() })
+  $rgs = @()
+  if ($storeSubId -eq $ctx.Subscription.Id) { $rgs += 'avdlz-runs-rg' }
+  if ($lz) { $rgs += @($lz.ResourceGroups.Values) }
   $body = Get-AvdCostQueryBody -From (& $utc $run.started) -To $now -ResourceGroup $rgs
   Write-Host '  Reading actual cost from Cost Management...' -ForegroundColor DarkGray
   $resp = Invoke-AzRestMethod -Path "/subscriptions/$($ctx.Subscription.Id)/providers/Microsoft.CostManagement/query?api-version=2023-11-01" -Method POST -Payload ($body | ConvertTo-Json -Depth 10 -Compress)
