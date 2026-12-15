@@ -61,6 +61,8 @@ param(
   # Optional expected target sandbox name; refuses to run if batch.json or the group targets a different sandbox.
   [string] $TargetSandbox,
   [string] $RecordsPath,
+  # Optional run-store blob prefixes (comma-separated or array) to pull instead of listing every historical record.
+  [string[]] $RecordsPrefix = @(),
   [switch] $Local,
   # Where sources are checked out. Default: ~/avd-batch-src.
   [string] $WorkRoot,
@@ -95,7 +97,11 @@ if ($Resume -and $TeardownOnly) { throw 'Use -Resume or -TeardownOnly, not both.
 $ctx = Initialize-AvdAzContext -SubscriptionId $SubscriptionId -Fix:$Fix
 $subId = $ctx.Subscription.Id
 $storeSubId = if ($RunStoreSubscriptionId) { $RunStoreSubscriptionId } else { $subId }
-$store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $storeSubId -Local:$Local
+$effectiveRecordsPrefix = @($RecordsPrefix | ForEach-Object { $_ -split ',' } | ForEach-Object { if ($null -ne $_) { $_.Trim() } } | Where-Object { $_ })
+if ($effectiveRecordsPrefix.Count -gt 0 -and -not $env:AVD_RECORDS_PREFIX) {
+  $env:AVD_RECORDS_PREFIX = ($effectiveRecordsPrefix -join ',')
+}
+$store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $storeSubId -Prefix $effectiveRecordsPrefix -Local:$Local
 if ($PSCmdlet.ParameterSetName -eq 'Id') {
   $BatchPath = Get-ChildItem -Path (Join-Path $RecordsPath 'queue') -Recurse -Filter 'batch.json' -ErrorAction SilentlyContinue |
     Where-Object { $_.Directory.Name -eq $BatchId } | Select-Object -First 1 -ExpandProperty FullName

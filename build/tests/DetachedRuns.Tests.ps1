@@ -201,6 +201,7 @@ Describe 'Detached ACI entrypoint contract' {
   It 'exports AVD_RECORDS_PREFIX in entrypoint.sh from batch metadata' {
     $ep = Get-Content (Join-Path $script:root 'scripts/detached/entrypoint.sh') -Raw
     $ep | Should -Match 'AVD_RECORDS_PREFIX'
+    $ep | Should -Match '-RecordsPrefix "\$AVD_RECORDS_PREFIX"'
     $ep | Should -Match 'CANDIDATE_BATCH_BLOB='
     $ep | Should -Match '/tmp/batch\.json'
   }
@@ -256,6 +257,21 @@ Describe 'Detached ACI entrypoint contract' {
       Mock Get-AzStorageBlob { @() }
       $ctx = [pscustomobject]@{ StorageAccountName = 'avdlzrunstest' }
       { Get-AvdRecordStoreBlob -Context $ctx -Prefix 'queue/2026-12/missing/' } | Should -Throw '*No records blobs matched prefix*'
+    }
+  }
+
+  It 'throws loudly in Open-AvdRunRecordStore when a queue prefix stages zero local files' {
+    $recTmp = Join-Path ([IO.Path]::GetTempPath()) "rec0-$([guid]::NewGuid().ToString('N'))"
+    try {
+      InModuleScope 'AvdSpend' -Parameters @{ RecDir = $recTmp } {
+        Mock Invoke-AvdSpendArm { [pscustomobject]@{ name = 'avdlzruns' } }
+        Mock New-AzStorageContext { [pscustomobject]@{ StorageAccountName = $StorageAccountName } }
+        Mock Sync-AvdRunRecordStore { @() }
+        { Open-AvdRunRecordStore -RecordsPath $RecDir -SubscriptionId '00000000-0000-0000-0000-000000000001' -Prefix 'queue/2026-12/b20261215-0001/,sandbox-a/' } | Should -Throw '*staged 0 local files for queue prefix*'
+      }
+    }
+    finally {
+      Remove-Item -LiteralPath $recTmp -Recurse -Force -ErrorAction SilentlyContinue
     }
   }
 }

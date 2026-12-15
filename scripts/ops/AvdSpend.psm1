@@ -450,7 +450,7 @@ function Get-AvdRecordStoreBlob {
   )
   $container = Get-AzStorageContainer -Name $script:RecordsContainer -Context $Context -ErrorAction SilentlyContinue
   if (-not $container) { throw "The run store has no '$($script:RecordsContainer)' container. Run Initialize-AvdRunStore.ps1 again to add it (it updates the store in place)." }
-  $prefixes = @($Prefix | ForEach-Object { if ($null -ne $_) { $_.Trim() } } | Where-Object { $_ })
+  $prefixes = @($Prefix | ForEach-Object { $_ -split ',' } | ForEach-Object { if ($null -ne $_) { $_.Trim() } } | Where-Object { $_ })
   if ($prefixes.Count -eq 0) { $prefixes = @('') }
   $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
   foreach ($p in $prefixes) {
@@ -604,7 +604,7 @@ function Open-AvdRunRecordStore {
   }
   $storeSubId = if ($RunStoreSubscriptionId) { $RunStoreSubscriptionId } else { $SubscriptionId }
   if (-not $storeSubId) { throw 'No subscription for the run store. Sign in (Cloud Shell does it), or pass -Local to keep records on this disk only.' }
-  $effectivePrefix = @($Prefix | ForEach-Object { if ($null -ne $_) { $_.Trim() } } | Where-Object { $_ })
+  $effectivePrefix = @($Prefix | ForEach-Object { $_ -split ',' } | ForEach-Object { if ($null -ne $_) { $_.Trim() } } | Where-Object { $_ })
   if ($effectivePrefix.Count -eq 0 -and $env:AVD_RECORDS_PREFIX) {
     $effectivePrefix = @($env:AVD_RECORDS_PREFIX -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
   }
@@ -623,6 +623,14 @@ function Open-AvdRunRecordStore {
   }
   Write-Host "Reading records from the run store ($name) ..." -ForegroundColor DarkGray
   $pulled = @(Sync-AvdRunRecordStore -Direction Pull -RecordsPath $RecordsPath -Context $ctx -Prefix $effectivePrefix)
+  foreach ($qp in @($effectivePrefix | Where-Object { $_ -like 'queue/*' })) {
+    $qpDir = Join-Path $RecordsPath ($qp.TrimEnd('/') -replace '/', [IO.Path]::DirectorySeparatorChar)
+    $qpFiles = @(if (Test-Path -LiteralPath $qpDir) { Get-ChildItem -LiteralPath $qpDir -Recurse -File -ErrorAction SilentlyContinue })
+    if ($qpFiles.Count -eq 0) {
+      $pulledNames = @($pulled | ForEach-Object { "$($_.name):$($_.action)" }) -join ','
+      throw "Open-AvdRunRecordStore staged 0 local files for queue prefix '$qp' in '$RecordsPath' (account=$name, prefixes=$($effectivePrefix -join ';'), pulled=[$pulledNames])."
+    }
+  }
   foreach ($k in @($pulled | Where-Object { $_.action -eq 'kept-local' })) { Write-Host "  $($k.name): changed here and in the store; kept the local copy. Push fails until you resolve it." -ForegroundColor Yellow }
   [pscustomobject]@{ path = $RecordsPath; context = $ctx; local = $false }
 }

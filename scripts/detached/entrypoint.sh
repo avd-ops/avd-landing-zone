@@ -179,6 +179,7 @@ timeout --signal=TERM --kill-after=60s "${TIMEOUT_MINUTES}m" \
     -RunnerResourceGroup "$RUNNER_RG" \
     -ApprovalPath /tmp/approval.json \
     -RecordsPath "$RECORDS_ROOT" \
+    -RecordsPrefix "$AVD_RECORDS_PREFIX" \
     -RequireUnattended \
     -SkipHealth \
     -NoDeadlineTeardown \
@@ -186,4 +187,9 @@ timeout --signal=TERM --kill-after=60s "${TIMEOUT_MINUTES}m" \
 RUN_EXIT=$?
 set -e
 echo "[detached] Invoke-AvdSandboxBatch exited ${RUN_EXIT}"
+if [[ "$RUN_EXIT" -ne 0 ]]; then
+  echo "[detached] Diagnostic env: RUNSTORE_ACCOUNT=${RUNSTORE_ACCOUNT} AVD_RECORDS_PREFIX=${AVD_RECORDS_PREFIX:-}"
+  echo "[detached] Diagnostic records tree (${RECORDS_ROOT}):"
+  find "$RECORDS_ROOT" -maxdepth 4 2>/dev/null || true
+fi
 exit 0
