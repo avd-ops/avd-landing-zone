@@ -619,7 +619,9 @@ function Open-AvdRunRecordStore {
     # Detached runner identities hold data-plane blob access only (zero avdlz-runs-rg ARM permissions).
     $probeParams = @{ Container = $script:RecordsContainer; Context = $ctx; ErrorAction = 'Stop' }
     if ($effectivePrefix.Count -gt 0) { $probeParams.Prefix = $effectivePrefix[0] }
-    $null = Get-AzStorageBlob @probeParams | Select-Object -First 1
+    $blobCmd = Get-Command Get-AzStorageBlob -ErrorAction SilentlyContinue
+    if ($blobCmd -and $blobCmd.Parameters.ContainsKey('MaxCount')) { $probeParams.MaxCount = 1 }
+    $null = Get-AzStorageBlob @probeParams
   }
   Write-Host "Reading records from the run store ($name) ..." -ForegroundColor DarkGray
   $pulled = @(Sync-AvdRunRecordStore -Direction Pull -RecordsPath $RecordsPath -Context $ctx -Prefix $effectivePrefix)

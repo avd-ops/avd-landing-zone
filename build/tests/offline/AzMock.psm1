@@ -722,10 +722,11 @@ function Get-AzStorageContainer { param($Name,$Context,$ErrorAction)
   [pscustomobject]@{ Name = 'records'; BlobContainerClient = $container }
 }
 function New-AzStorageContext { param($StorageAccountName,[switch]$UseConnectedAccount) [pscustomobject]@{ StorageAccountName=$StorageAccountName } }
-function Get-AzStorageBlob { param($Container,$Blob,$Prefix,$Context,$ErrorAction)
+function Get-AzStorageBlob { param($Container,$Blob,$Prefix,$MaxCount,$Context,$ErrorAction)
   if ($Container -eq '$web') { return @($global:St.webBlobs.Keys | ForEach-Object { [pscustomobject]@{ Name=$_ } }) }
   if ($Container -eq 'records' -and $null -ne $global:St.records) {
     $keys = @($global:St.records.Keys | Where-Object { (-not $Blob -or $_ -eq $Blob) -and (-not $Prefix -or $_.StartsWith($Prefix, [System.StringComparison]::Ordinal)) })
+    if ($MaxCount -and $MaxCount -gt 0 -and $keys.Count -gt $MaxCount) { $keys = @($keys[0..($MaxCount - 1)]) }
     return @($keys | ForEach-Object { [pscustomobject]@{ Name=$_; BlobProperties=[pscustomobject]@{ ETag=$global:St.records[$_].etag } } })
   }
   if ($Container -in @('approvals', 'detached-logs')) {

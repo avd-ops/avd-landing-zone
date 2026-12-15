@@ -186,11 +186,17 @@ Describe 'Detached ACI entrypoint contract' {
       InModuleScope 'AvdSpend' -Parameters @{ RecDir = $recTmp } {
         Mock Invoke-AvdSpendArm { throw 'GET /subscriptions/.../storageAccounts/avdlzruns failed (403): AuthorizationFailed' }
         Mock New-AzStorageContext { [pscustomobject]@{ StorageAccountName = $StorageAccountName } }
-        Mock Get-AzStorageBlob { @() }
+        Mock Get-AzStorageBlob {
+          @(
+            [pscustomobject]@{ Name = 'queue/2026-12/b1/batch.json' },
+            [pscustomobject]@{ Name = 'queue/2026-12/b1/approval.json' }
+          )
+        }
         Mock Sync-AvdRunRecordStore { @() }
         $s = Open-AvdRunRecordStore -RecordsPath $RecDir -SubscriptionId '00000000-0000-0000-0000-000000000001'
         $s.local | Should -BeFalse
         $s.context.StorageAccountName | Should -Match '^avdlzruns'
+        Should -Invoke Sync-AvdRunRecordStore -Times 1
       }
     }
     finally {
