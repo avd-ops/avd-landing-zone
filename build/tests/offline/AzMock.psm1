@@ -722,17 +722,17 @@ function Get-AzStorageContainer { param($Name,$Context,$ErrorAction)
   [pscustomobject]@{ Name = 'records'; BlobContainerClient = $container }
 }
 function New-AzStorageContext { param($StorageAccountName,[switch]$UseConnectedAccount) [pscustomobject]@{ StorageAccountName=$StorageAccountName } }
-function Get-AzStorageBlob { param($Container,$Blob,$Context,$ErrorAction)
+function Get-AzStorageBlob { param($Container,$Blob,$Prefix,$Context,$ErrorAction)
   if ($Container -eq '$web') { return @($global:St.webBlobs.Keys | ForEach-Object { [pscustomobject]@{ Name=$_ } }) }
   if ($Container -eq 'records' -and $null -ne $global:St.records) {
-    $keys = @($global:St.records.Keys | Where-Object { -not $Blob -or $_ -eq $Blob })
+    $keys = @($global:St.records.Keys | Where-Object { (-not $Blob -or $_ -eq $Blob) -and (-not $Prefix -or $_.StartsWith($Prefix, [System.StringComparison]::Ordinal)) })
     return @($keys | ForEach-Object { [pscustomobject]@{ Name=$_; BlobProperties=[pscustomobject]@{ ETag=$global:St.records[$_].etag } } })
   }
   if ($Container -in @('approvals', 'detached-logs')) {
     if ($null -eq $global:St.blobs) { return @() }
-    $prefix = "$Container/"
-    $items = @($global:St.blobs.Keys | Where-Object { $_.StartsWith($prefix) -and (-not $Blob -or $_.Substring($prefix.Length) -eq $Blob) } | ForEach-Object {
-      [pscustomobject]@{ Name = $_.Substring($prefix.Length); LastModified = (Get-Date) }
+    $containerPrefix = "$Container/"
+    $items = @($global:St.blobs.Keys | Where-Object { $_.StartsWith($containerPrefix) -and (-not $Blob -or $_.Substring($containerPrefix.Length) -eq $Blob) -and (-not $Prefix -or $_.Substring($containerPrefix.Length).StartsWith($Prefix, [System.StringComparison]::Ordinal)) } | ForEach-Object {
+      [pscustomobject]@{ Name = $_.Substring($containerPrefix.Length); LastModified = (Get-Date) }
     })
     return $items
   }
