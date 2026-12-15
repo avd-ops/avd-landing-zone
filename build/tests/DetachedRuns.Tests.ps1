@@ -26,6 +26,12 @@ Describe 'Detached guard contracts and deterministic naming' {
     $rt | Should -Match 'ForAnyOfAllValues:GuidNotEquals'
   }
 
+  It 'grants Cost Management Reader to id-avdlz-runner in recorder/main.bicep' {
+    $rec = Get-Content (Join-Path $script:root 'bicep/recorder/main.bicep') -Raw
+    $rec | Should -Match '72fafb9e-0641-4937-9268-a91bfd8191a3'
+    $rec | Should -Match 'runnerCostReader'
+  }
+
   It 'derives deterministic <=24-char storage account names for guard and run store' {
     $sampleSub = '00000000-aaaa-bbbb-cccc-000000000099'
     $gName = Get-AvdGuardStoreName -SubscriptionId $sampleSub

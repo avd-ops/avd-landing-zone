@@ -187,6 +187,18 @@ resource runnerBlobAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' =
   }
 }
 
+var costManagementReaderRoleId = '72fafb9e-0641-4937-9268-a91bfd8191a3'
+
+// Allows Start-AvdSpendRun inside ACI to include central run-store subscription costs in MTD cap checks.
+resource runnerCostReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (hasRunner) {
+  name: guid(subscription().id, 'avdlz-runner-cost-reader', runnerPrincipalId)
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', costManagementReaderRoleId)
+    principalId: runnerPrincipalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
 output resourceGroupName string = rg.name
 output storageAccountName string = store.outputs.storageAccountName
 output storageAccountId string = store.outputs.storageAccountId

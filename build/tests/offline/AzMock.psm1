@@ -295,6 +295,9 @@ function Invoke-AzRestMethod { param($Path,$Method,$Payload,$ErrorAction,$Uri)
           if ($qSub -eq $dt.storeSub) {
             $cond = "((!(ActionMatches{'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write'}) AND !(ActionMatches{'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action'})) OR (@Resource[Microsoft.Storage/storageAccounts/blobServices/containers:name] StringEquals 'runs' OR @Resource[Microsoft.Storage/storageAccounts/blobServices/containers:name] StringEquals 'detached-logs' OR (@Resource[Microsoft.Storage/storageAccounts/blobServices/containers:name] StringEquals 'records' AND @Resource[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:path] StringNotLike 'probe/*' AND @Resource[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:path] StringNotLike '*/approval.json')))"
             $list += @(@{ properties=@{ scope="/subscriptions/$qSub"; roleDefinitionId="/subscriptions/$qSub/providers/Microsoft.Authorization/roleDefinitions/runner-blob-role"; condition=$cond } })
+            if (-not ($dt.ContainsKey('omitStoreCostReader') -and $dt.omitStoreCostReader)) {
+              $list += @(@{ properties=@{ scope="/subscriptions/$qSub"; roleDefinitionId="/subscriptions/$qSub/providers/Microsoft.Authorization/roleDefinitions/72fafb9e-0641-4937-9268-a91bfd8191a3" } })
+            }
           }
           return & $ok @{ value=$list }
         }

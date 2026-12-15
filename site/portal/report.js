@@ -44,6 +44,7 @@
     'ba92f5b4-2d11-453d-a403-e96b0029c9fe', // Storage Blob Data Contributor (the self-hosted portal's uploader, decision 0017)
     '9980e02c-c2be-4d73-94e8-173b1dc7cf3c', // Virtual Machine Contributor (operator jumpbox, decision 0019)
     'f58310d9-a9f6-439a-9e8d-f62e7b41a168', // Role Based Access Control Administrator (detached runner conditioned RBAC)
+    '72fafb9e-0641-4937-9268-a91bfd8191a3', // Cost Management Reader (detached runner MTD cap check on run store subscription)
     // Entra directory role templates (group owner check in the preflight and deploy.sh)
     '62e90394-69f5-4237-9190-012177145e10', // Global Administrator
     'e8611ab8-c189-46e8-94e1-60213ab1f814', // Privileged Role Administrator

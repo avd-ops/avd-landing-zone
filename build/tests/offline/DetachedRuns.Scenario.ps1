@@ -75,6 +75,13 @@ try {
 
   $global:St.detached.Remove('allowSharedKey')
   $global:St.detached.Remove('runnerBlobDataActions')
+  $global:St.detached.omitStoreCostReader = $true
+  $global:LASTEXITCODE = 0
+  & (Join-Path $root 'scripts/ops/Test-AvdDetachedGate.ps1') -BatchId $batch.batchId -Group 'G1' -MonthlyCap 100 -RunCap 20 `
+    -SubscriptionId $targetSub -RunStoreSubscriptionId $plumbingSub -GuardSubscriptionId $plumbingSub -RecordsPath $recsDir -SkipHealth | Out-Null
+  "RESULT gate-no-cost-reader EXIT=$LASTEXITCODE"
+
+  $global:St.detached.Remove('omitStoreCostReader')
   $global:LASTEXITCODE = 0
   & (Join-Path $root 'scripts/ops/Test-AvdDetachedGate.ps1') -BatchId $batch.batchId -Group 'G1' -MonthlyCap 100 -RunCap 20 `
     -SubscriptionId $targetSub -RunStoreSubscriptionId $plumbingSub -GuardSubscriptionId $plumbingSub -RecordsPath $recsDir -SkipHealth | Out-Null

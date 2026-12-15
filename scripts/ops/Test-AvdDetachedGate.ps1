@@ -128,7 +128,12 @@ $runSa = Invoke-AvdSpendArm -Path "/subscriptions/$storeSubId/resourceGroups/avd
 if (-not $runSa) { $p4Issues.Add("Central run store $runStore missing in $storeSubId.") }
 elseif ($runnerPrincipalId) {
   $allRsAssigns = @(Invoke-AvdSpendArm -Path "/subscriptions/$storeSubId/providers/Microsoft.Authorization/roleAssignments?`$filter=principalId eq '$runnerPrincipalId'&api-version=2022-04-01" -AllowNotFound | ForEach-Object { $_.value } | Where-Object { $_ })
-  $rsAssigns = @($allRsAssigns | Where-Object { $_.properties.roleDefinitionId -notlike '*2a2b9908-6ea1-4ae2-8e65-a410df84e7d1*' -or $_.properties.scope -notmatch '/resourceGroups/rg-avdlz-guard' })
+  $costReaders = @($allRsAssigns | Where-Object { $_.properties.roleDefinitionId -like '*72fafb9e-0641-4937-9268-a91bfd8191a3*' -and $_.properties.scope -eq "/subscriptions/$storeSubId" })
+  if (-not $costReaders.Count) { $p4Issues.Add('Runner lacks Cost Management Reader on central run store subscription.') }
+  $rsAssigns = @($allRsAssigns | Where-Object {
+      ($_.properties.roleDefinitionId -notlike '*2a2b9908-6ea1-4ae2-8e65-a410df84e7d1*' -or $_.properties.scope -notmatch '/resourceGroups/rg-avdlz-guard') -and
+      ($_.properties.roleDefinitionId -notlike '*72fafb9e-0641-4937-9268-a91bfd8191a3*' -or $_.properties.scope -ne "/subscriptions/$storeSubId")
+    })
   if (-not $rsAssigns.Count) { $p4Issues.Add('Runner has no run-store role assignment on central run store subscription.') }
   foreach ($ra in $rsAssigns) {
     $cond = "$($ra.properties.condition)"
