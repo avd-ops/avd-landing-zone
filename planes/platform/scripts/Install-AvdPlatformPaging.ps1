@@ -125,6 +125,7 @@ if ($PSCmdlet.ShouldProcess("subscription:$SubscriptionId/rg:$ResourceGroupName"
                 --subscription $SubscriptionId `
                 --resource-group $ResourceGroupName `
                 --name $targetApps[$appKey] `
+                --build-remote true `
                 --src $zipFile | Out-Null
             if ($LASTEXITCODE -ne 0) {
                 throw "Failed publishing $appKey zip package to '$($targetApps[$appKey])'."
