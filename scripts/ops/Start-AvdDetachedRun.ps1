@@ -100,12 +100,18 @@ $now = (Get-Date).ToUniversalTime()
 $timing = Get-AvdDetachedTiming -Group $g -Now $now
 $timeoutMinutes = [int]($timing.deadlineMinutes + $timing.teardownMinutes)
 
-# 3. Arm Layer 4 stop runbook on aa-avdlz-guard before creating ACI.
+# 3. Arm Layer 4 stop runbook (aa-avdlz-guard) and Layer 3 deadline teardown (aa-avdlz-runs) before creating ACI.
 $guardAa = "/subscriptions/$guardSubId/resourceGroups/rg-avdlz-guard/providers/Microsoft.Automation/automationAccounts/aa-avdlz-guard"
+$runsAa = "/subscriptions/$storeSubId/resourceGroups/avdlz-runs-rg/providers/Microsoft.Automation/automationAccounts/aa-avdlz-runs"
 $apiAa = '2023-11-01'
 $guardBook = Invoke-AvdSpendArm -Path "$guardAa/runbooks/Invoke-AvdDetachedGuardStop?api-version=$apiAa" -AllowNotFound
 if (-not $guardBook -or $guardBook.properties.state -ne 'Published') {
   Write-Host 'Not starting: Layer 4 Invoke-AvdDetachedGuardStop runbook is not Published in aa-avdlz-guard.' -ForegroundColor Red
+  exit 2
+}
+$runsBook = Invoke-AvdSpendArm -Path "$runsAa/runbooks/Invoke-AvdSandboxDeadline?api-version=$apiAa" -AllowNotFound
+if (-not $runsBook -or $runsBook.properties.state -ne 'Published') {
+  Write-Host 'Not starting: Layer 3 Invoke-AvdSandboxDeadline runbook is not Published in aa-avdlz-runs.' -ForegroundColor Red
   exit 2
 }
 $schedName = "guard-$($batch.batchId)-$Group"
@@ -124,6 +130,23 @@ $null = Invoke-AvdSpendArm -Method PUT -Path "$guardAa/jobSchedules/$($jobSchedI
       ResourceGroupName  = $runnerRg
       ContainerGroupName = $cgName
     }
+  }
+}
+
+$groupNamePrefix = Get-AvdBatchNamePrefix -BatchId $batch.batchId -GroupId $Group -Group $g
+$dlPlan = Get-AvdBatchDeadline -Batch $batch -Group $g -Now $now.AddMinutes($timing.startupMinutes) -SubscriptionId $subId -StorageAccount $runStore -ResultsBlob $resRel -NamePrefix $groupNamePrefix
+$dlSchedName = $dlPlan.scheduleName
+$dlJobSchedId = [guid]::NewGuid().ToString()
+$null = Invoke-AvdSpendArm -Method DELETE -Path "$runsAa/schedules/$($dlSchedName)?api-version=$apiAa" -AllowNotFound
+$null = Invoke-AvdSpendArm -Method PUT -Path "$runsAa/schedules/$($dlSchedName)?api-version=$apiAa" -Body @{
+  name       = $dlSchedName
+  properties = @{ description = "Layer 3 deadline teardown for $($batch.batchId) $Group"; startTime = $timing.layer3FireAt; frequency = 'OneTime'; timeZone = 'UTC' }
+}
+$null = Invoke-AvdSpendArm -Method PUT -Path "$runsAa/jobSchedules/$($dlJobSchedId)?api-version=$apiAa" -Body @{
+  properties = @{
+    schedule   = @{ name = $dlSchedName }
+    runbook    = @{ name = 'Invoke-AvdSandboxDeadline' }
+    parameters = $dlPlan.parameters
   }
 }
 
@@ -147,6 +170,8 @@ function Invoke-FailedStartCleanup([string] $Reason) {
   $null = Invoke-AvdSpendArm -Method DELETE -Path "/subscriptions/$subId/resourceGroups/$($runnerRg)?api-version=2024-03-01" -AllowNotFound
   $null = Invoke-AvdSpendArm -Method DELETE -Path "$guardAa/jobSchedules/$($jobSchedId)?api-version=$apiAa" -AllowNotFound
   $null = Invoke-AvdSpendArm -Method DELETE -Path "$guardAa/schedules/$($schedName)?api-version=$apiAa" -AllowNotFound
+  $null = Invoke-AvdSpendArm -Method DELETE -Path "$runsAa/jobSchedules/$($dlJobSchedId)?api-version=$apiAa" -AllowNotFound
+  $null = Invoke-AvdSpendArm -Method DELETE -Path "$runsAa/schedules/$($dlSchedName)?api-version=$apiAa" -AllowNotFound
 
   $fsDoc = [ordered]@{
     schema     = 'detached-failed-start/v1'

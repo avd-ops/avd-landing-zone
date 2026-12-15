@@ -97,7 +97,7 @@ try {
   $fsExists = Test-Path (Join-Path $batchDir 'failed-start-G1.json')
   $fsCost = if ($fsExists) { (Get-Content (Join-Path $batchDir 'failed-start-G1.json') -Raw | ConvertFrom-Json).actualCost } else { -1 }
   $holdCreated = $global:St.blobs.ContainsKey('approvals/hold-1.json')
-  "RESULT failed-start EXIT=$fsExit exists=$fsExists cost=$fsCost hold=$holdCreated rgs=$($global:St.detached.runnerRgs.Count) sched=$($global:St.detached.schedules.Count)"
+  "RESULT failed-start EXIT=$fsExit exists=$fsExists cost=$fsCost hold=$holdCreated rgs=$($global:St.detached.runnerRgs.Count) sched=$($global:St.detached.schedules.Count) dlSched=$($global:St.spend.automation.schedules.Count)"
 
   $global:LASTEXITCODE = 0
   & (Join-Path $root 'scripts/ops/Test-AvdDetachedGate.ps1') -BatchId $batch.batchId -Group 'G1' -MonthlyCap 100 -RunCap 20 `
@@ -127,7 +127,7 @@ try {
   $envNames = ($cgCreated.properties.containers[0].properties.environmentVariables | ForEach-Object { $_.name }) -join ','
   $hasSecret = ($envNames -match 'TOKEN|SECRET|KEY|PAT|PASSWORD')
   $hasDigest = ($cgCreated.properties.containers[0].properties.environmentVariables | Where-Object { $_.name -eq 'CONTAINER_IMAGE_DIGEST' }).value -eq $imgDigest
-  "RESULT start EXIT=$LASTEXITCODE guardSched=$($global:St.detached.schedules.Count) hasSecret=$hasSecret hasDigest=$hasDigest"
+  "RESULT start EXIT=$LASTEXITCODE guardSched=$($global:St.detached.schedules.Count) dlSched=$($global:St.spend.automation.schedules.Count) hasSecret=$hasSecret hasDigest=$hasDigest"
 
   # 6. Status shows Still billing (runner RG + active Layer 4 schedule).
   $statusJson = (& (Join-Path $root 'scripts/ops/Get-AvdSandboxBatchStatus.ps1') -BatchId $batch.batchId -SubscriptionId $targetSub -RunStoreSubscriptionId $plumbingSub -GuardSubscriptionId $plumbingSub -RecordsPath $recsDir -Json) -join "`n" | ConvertFrom-Json
@@ -157,7 +157,7 @@ try {
 
   $global:LASTEXITCODE = 0
   & (Join-Path $root 'scripts/ops/Complete-AvdDetachedRun.ps1') -BatchId $batch.batchId -Group 'G1' -SubscriptionId $targetSub -RunStoreSubscriptionId $plumbingSub -GuardSubscriptionId $plumbingSub -RecordsPath $recsDir | Out-Null
-  "RESULT collect-clean EXIT=$LASTEXITCODE rgs=$($global:St.detached.runnerRgs.Count) scheds=$($global:St.detached.schedules.Count) holds=$($global:St.blobs.ContainsKey('approvals/hold-1.json'))"
+  "RESULT collect-clean EXIT=$LASTEXITCODE rgs=$($global:St.detached.runnerRgs.Count) scheds=$($global:St.detached.schedules.Count) dlSched=$($global:St.spend.automation.schedules.Count) holds=$($global:St.blobs.ContainsKey('approvals/hold-1.json'))"
 }
 finally {
   Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

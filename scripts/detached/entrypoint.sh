@@ -154,6 +154,7 @@ timeout --signal=TERM --kill-after=60s "${TIMEOUT_MINUTES}m" \
     -RecordsPath "$RECORDS_ROOT" \
     -RequireUnattended \
     -SkipHealth \
+    -NoDeadlineTeardown \
     -StopOnFirstFailure
 RUN_EXIT=$?
 set -e

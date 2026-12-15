@@ -103,7 +103,7 @@ if ($openRun.Count) {
   & (Join-Path $PSScriptRoot 'Stop-AvdSpendRun.ps1') -Sandbox $g.sandbox -SubscriptionId $subId -RunStoreSubscriptionId $storeSubId -ExcludeResourceGroup @($runnerRg) -RecordsPath $RecordsPath | Out-Host
 }
 
-# Delete ephemeral runner RG and disarm Layer 4 now that log is verified in central run store.
+# Delete ephemeral runner RG and disarm Layer 4 + Layer 3 now that log is verified in central run store.
 $null = Invoke-AvdSpendArm -Method DELETE -Path "/subscriptions/$subId/resourceGroups/$($runnerRg)?api-version=2024-03-01" -AllowNotFound
 if ($guardSubId) {
   $guardAa = "/subscriptions/$guardSubId/resourceGroups/rg-avdlz-guard/providers/Microsoft.Automation/automationAccounts/aa-avdlz-guard"
@@ -111,6 +111,13 @@ if ($guardSubId) {
   $jsList = @(Invoke-AvdSpendArm -Path "$guardAa/jobSchedules?api-version=2023-11-01" -AllowNotFound | ForEach-Object { $_.value } | Where-Object { $_ -and $_.properties.schedule.name -eq $schedName })
   foreach ($js in $jsList) { $null = Invoke-AvdSpendArm -Method DELETE -Path "$guardAa/jobSchedules/$($js.properties.jobScheduleId)?api-version=2023-11-01" -AllowNotFound }
   $null = Invoke-AvdSpendArm -Method DELETE -Path "$guardAa/schedules/$($schedName)?api-version=2023-11-01" -AllowNotFound
+}
+if ($storeSubId) {
+  $runsAa = "/subscriptions/$storeSubId/resourceGroups/avdlz-runs-rg/providers/Microsoft.Automation/automationAccounts/aa-avdlz-runs"
+  $dlSchedName = "deadline-$($batch.batchId)-$Group"
+  $dlJsList = @(Invoke-AvdSpendArm -Path "$runsAa/jobSchedules?api-version=2023-11-01" -AllowNotFound | ForEach-Object { $_.value } | Where-Object { $_ -and $_.properties.schedule.name -eq $dlSchedName })
+  foreach ($js in $dlJsList) { $null = Invoke-AvdSpendArm -Method DELETE -Path "$runsAa/jobSchedules/$($js.properties.jobScheduleId)?api-version=2023-11-01" -AllowNotFound }
+  $null = Invoke-AvdSpendArm -Method DELETE -Path "$runsAa/schedules/$($dlSchedName)?api-version=2023-11-01" -AllowNotFound
 }
 
 # Validate results-<Group>.json strictly before acting on it or publishing.
