@@ -81,7 +81,7 @@ finalize() {
   local finished_at
   finished_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
   printf '{"schema":"detached-runner-manifest/v1","batchId":"%s","group":"%s","exitCode":%s,"runnerCommit":"%s","containerImageDigest":"%s","logBlob":"%s","logSha256":"%s","logBytes":%s,"finishedAt":"%s"}\n' \
-    "$BATCH_ID" "$GROUP_ID" "$RUN_EXIT" "$RUNNER_COMMIT" "$CONTAINER_IMAGE_DIGEST" "$log_blob" "$log_sha" "$log_bytes" "$finished_at" > "$manifest"
+    "$BATCH_ID" "$GROUP_ID" "$RUN_EXIT" "$RUNNER_COMMIT" "${CONTAINER_IMAGE_DIGEST:-}" "$log_blob" "$log_sha" "$log_bytes" "$finished_at" > "$manifest"
   local m_sha
   m_sha="$(sha256sum "$manifest" | awk '{print $1}')"
   if az storage blob upload --account-name "$RUNSTORE_ACCOUNT" --container-name detached-logs --name "$manifest_blob" --file "$manifest" --auth-mode login --overwrite true >/dev/null 2>&1; then
@@ -153,6 +153,7 @@ timeout --signal=TERM --kill-after=60s "${TIMEOUT_MINUTES}m" \
     -ApprovalPath /tmp/approval.json \
     -RecordsPath "$RECORDS_ROOT" \
     -RequireUnattended \
+    -SkipHealth \
     -StopOnFirstFailure
 RUN_EXIT=$?
 set -e

@@ -201,6 +201,7 @@ $envList = @(
   @{ name = 'RUN_CAP'; value = "$RunCap" },
   @{ name = 'RUNNER_CLIENT_ID'; value = $runnerClientId },
   @{ name = 'RUNNER_COMMIT'; value = "$($batch.runnerCommit)" },
+  @{ name = 'CONTAINER_IMAGE_DIGEST'; value = "$($batch.containerImageDigest)" },
   @{ name = 'RUNNER_REPO'; value = $RunnerRepo },
   @{ name = 'TIMEOUT_MINUTES'; value = "$timeoutMinutes" }
 )
