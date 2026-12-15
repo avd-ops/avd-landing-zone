@@ -1,0 +1,26 @@
+{
+  "schema": "paging-app-release-pin/v1",
+  "sourceRepo": "avd-ops/avd-hcl",
+  "sourceCommit": "746bfd3",
+  "sourcePath": "modules/alert-paging/python",
+  "runtimeName": "python",
+  "runtimeVersion": "3.12",
+  "releaseTag": "unreleased-main-746bfd3",
+  "apps": {
+    "intake": {
+      "subdir": "apps/intake",
+      "zipName": "func-paging-intake-python.zip",
+      "sha256": "pending"
+    },
+    "ack": {
+      "subdir": "apps/ack",
+      "zipName": "func-paging-ack-python.zip",
+      "sha256": "pending"
+    },
+    "guard": {
+      "subdir": "apps/guard",
+      "zipName": "func-paging-guard-python.zip",
+      "sha256": "pending"
+    }
+  }
+}
