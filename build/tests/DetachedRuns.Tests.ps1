@@ -173,9 +173,28 @@ Describe 'Invoke-AvdDetachedGuardStop runbook' {
 }
 
 Describe 'Detached ACI entrypoint contract' {
-  It 'passes -SkipHealth and avoids unbound CONTAINER_IMAGE_DIGEST under set -u' {
+  It 'passes -SkipHealth, -NoDeadlineTeardown, and avoids unbound CONTAINER_IMAGE_DIGEST under set -u' {
     $ep = Get-Content (Join-Path $script:root 'scripts/detached/entrypoint.sh') -Raw
     $ep | Should -Match '-SkipHealth'
+    $ep | Should -Match '-NoDeadlineTeardown'
     $ep | Should -Match '\$\{CONTAINER_IMAGE_DIGEST:-\}'
+  }
+
+  It 'allows Open-AvdRunRecordStore to fall back to records blob read on ARM 403' {
+    $recTmp = Join-Path ([IO.Path]::GetTempPath()) "rec403-$([guid]::NewGuid().ToString('N'))"
+    try {
+      InModuleScope 'AvdSpend' -Parameters @{ RecDir = $recTmp } {
+        Mock Invoke-AvdSpendArm { throw 'GET /subscriptions/.../storageAccounts/avdlzruns failed (403): AuthorizationFailed' }
+        Mock New-AzStorageContext { [pscustomobject]@{ StorageAccountName = $StorageAccountName } }
+        Mock Get-AzStorageBlob { @() }
+        Mock Sync-AvdRunRecordStore { @() }
+        $s = Open-AvdRunRecordStore -RecordsPath $RecDir -SubscriptionId '00000000-0000-0000-0000-000000000001'
+        $s.local | Should -BeFalse
+        $s.context.StorageAccountName | Should -Match '^avdlzruns'
+      }
+    }
+    finally {
+      Remove-Item -LiteralPath $recTmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
   }
 }

@@ -575,10 +575,17 @@ function Open-AvdRunRecordStore {
   $storeSubId = if ($RunStoreSubscriptionId) { $RunStoreSubscriptionId } else { $SubscriptionId }
   if (-not $storeSubId) { throw 'No subscription for the run store. Sign in (Cloud Shell does it), or pass -Local to keep records on this disk only.' }
   $name = Get-AvdRunStoreName -SubscriptionId $storeSubId
-  $store = Invoke-AvdSpendArm -Path "/subscriptions/$storeSubId/resourceGroups/avdlz-runs-rg/providers/Microsoft.Storage/storageAccounts/$($name)?api-version=2023-05-01" -AllowNotFound
-  if (-not $store) { throw "No run store ($name in avdlz-runs-rg) in subscription $storeSubId. Set it up once with Initialize-AvdRunStore.ps1, or pass -Local to keep records on this disk only." }
-  Write-Host "Reading records from the run store ($name) ..." -ForegroundColor DarkGray
   $ctx = New-AzStorageContext -StorageAccountName $name -UseConnectedAccount
+  try {
+    $store = Invoke-AvdSpendArm -Path "/subscriptions/$storeSubId/resourceGroups/avdlz-runs-rg/providers/Microsoft.Storage/storageAccounts/$($name)?api-version=2023-05-01" -AllowNotFound
+    if (-not $store) { throw "No run store ($name in avdlz-runs-rg) in subscription $storeSubId. Set it up once with Initialize-AvdRunStore.ps1, or pass -Local to keep records on this disk only." }
+  }
+  catch {
+    if ($_.Exception.Message -notmatch 'failed \(403\)') { throw }
+    # Detached runner identities hold data-plane blob access only (zero avdlz-runs-rg ARM permissions).
+    $null = Get-AzStorageBlob -Container $script:RecordsContainer -Context $ctx -ErrorAction Stop | Select-Object -First 1
+  }
+  Write-Host "Reading records from the run store ($name) ..." -ForegroundColor DarkGray
   $pulled = @(Sync-AvdRunRecordStore -Direction Pull -RecordsPath $RecordsPath -Context $ctx)
   foreach ($k in @($pulled | Where-Object { $_.action -eq 'kept-local' })) { Write-Host "  $($k.name): changed here and in the store; kept the local copy. Push fails until you resolve it." -ForegroundColor Yellow }
   [pscustomobject]@{ path = $RecordsPath; context = $ctx; local = $false }

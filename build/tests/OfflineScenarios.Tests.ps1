@@ -1141,17 +1141,17 @@ Describe 'Offline: detached ACI sandbox runs, free gate, holds, and Layer 4 stop
   }
   It 'cleans up failed-start before claim at $0.00, sets an item hold, and blocks until Clear-AvdDetachedHold' {
     Get-StepExit $out 'failed-start' | Should -Be 2
-    $out | Should -Match 'RESULT failed-start EXIT=2 exists=True cost=0(\.0+)? hold=True rgs=0 sched=0'
+    $out | Should -Match 'RESULT failed-start EXIT=2 exists=True cost=0(\.0+)? hold=True rgs=0 sched=0 dlSched=0'
     Get-StepExit $out 'gate-held' | Should -Be 1
     $out | Should -Match 'RESULT hold-cleared present=False'
     Get-StepExit $out 'gate-after-clear' | Should -Be 0
   }
   It 'starts detached ACI without secrets in env, tracks Still billing, refuses collect while Running, then cleans up verified finish' {
     Get-StepExit $out 'start' | Should -Be 0
-    $out | Should -Match 'RESULT start EXIT=0 guardSched=1 hasSecret=False hasDigest=True'
-    $out | Should -Match 'RESULT status rgs=1 scheds=1'
+    $out | Should -Match 'RESULT start EXIT=0 guardSched=1 dlSched=1 hasSecret=False hasDigest=True'
+    $out | Should -Match 'RESULT status rgs=1 scheds=2'
     Get-StepExit $out 'collect-running' | Should -Be 1
     Get-StepExit $out 'collect-clean' | Should -Be 0
-    $out | Should -Match 'RESULT collect-clean EXIT=0 rgs=0 scheds=0 holds=False'
+    $out | Should -Match 'RESULT collect-clean EXIT=0 rgs=0 scheds=0 dlSched=0 holds=False'
   }
 }

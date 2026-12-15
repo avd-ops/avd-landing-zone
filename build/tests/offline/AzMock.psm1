@@ -73,7 +73,12 @@ function Invoke-AzRestMethod { param($Path,$Method,$Payload,$ErrorAction,$Uri)
       if ($Method -eq 'PUT') {
         if ($aa.failPut) { return [pscustomobject]@{ StatusCode=400; Content='{"error":{"code":"BadRequest","message":"The start time of the schedule must be at least 5 minutes after the time you create the schedule."}}' } }
         if ($kind -eq 'jobSchedules' -and -not $aa.schedules.ContainsKey(($Payload | ConvertFrom-Json).properties.schedule.name)) { return [pscustomobject]@{ StatusCode=404; Content='{"error":{"code":"NotFound","message":"The schedule was not found."}}' } }
-        $bag[$name] = ($Payload | ConvertFrom-Json); return [pscustomobject]@{ StatusCode=201; Content=$Payload }
+        $obj = ($Payload | ConvertFrom-Json -AsHashtable)
+        if ($kind -eq 'schedules' -and $obj.properties) {
+          $obj.properties.isEnabled = $true
+          if (-not $obj.properties.ContainsKey('nextRun')) { $obj.properties.nextRun = $obj.properties.startTime }
+        }
+        $bag[$name] = $obj; return [pscustomobject]@{ StatusCode=201; Content=$Payload }
       }
     }
     $rows = { @(if ($sp.inventoryFile -and (Test-Path $sp.inventoryFile)) { Get-Content $sp.inventoryFile -Raw | ConvertFrom-Json | ForEach-Object { $_ } }) }
@@ -102,6 +107,7 @@ function Invoke-AzRestMethod { param($Path,$Method,$Payload,$ErrorAction,$Uri)
       $rg = $Matches[1]; return & $ok @{ value=@(& $rows | Where-Object { $_.type -eq 'microsoft.compute/virtualmachines' -and $_.resourceGroup -eq $rg } | ForEach-Object { @{ name = $_.name; id = "$S/resourceGroups/$rg/providers/Microsoft.Compute/virtualMachines/$($_.name)" } }) } }
     if ($Method -eq 'POST' -and $Path -match '/providers/Microsoft.Compute/virtualMachines/([^/]+)/deallocate\?') { return [pscustomobject]@{ StatusCode=202; Content='' } }
     if ($Path -match '/resourceGroups/avdlz-runs-rg/providers/Microsoft.Storage/storageAccounts/([^/?]+)\?' -and $Method -eq 'GET' -and $sp.ContainsKey('runStore')) {
+      if ($sp.armReadForbidden) { return [pscustomobject]@{ StatusCode=403; Content='{"error":{"code":"AuthorizationFailed","message":"Mock ARM read forbidden"}}' } }
       if ($sp.runStore) { return & $ok @{ name=$Matches[1] } } else { return [pscustomobject]@{ StatusCode=404; Content='{"error":{"code":"ResourceGroupNotFound"}}' } } }
   }
   # ---- Host rotation (Invoke-AvdHostRotation.ps1; image pipeline spec section 6.5). Only when $global:St.rotation is
