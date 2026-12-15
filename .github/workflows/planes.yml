@@ -26,6 +26,7 @@ jobs:
       power-platform: ${{ steps.filter.outputs.power-platform }}
       networking: ${{ steps.filter.outputs.networking }}
       security: ${{ steps.filter.outputs.security }}
+      platform: ${{ steps.filter.outputs.platform }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
@@ -54,6 +55,10 @@ jobs:
               - '.github/workflows/planes.yml'
             security:
               - 'planes/security/**'
+              - 'contracts/**'
+              - '.github/workflows/planes.yml'
+            platform:
+              - 'planes/platform/**'
               - 'contracts/**'
               - '.github/workflows/planes.yml'
 
@@ -165,6 +170,31 @@ jobs:
       - name: Pester
         shell: pwsh
         working-directory: planes/security
+        run: |
+          if (-not (Get-Module -ListAvailable -Name Pester | Where-Object Version -ge '5.0.0')) {
+            Install-Module Pester -MinimumVersion 5.0.0 -Force -Scope CurrentUser
+          }
+          Invoke-Pester -Path tests -CI
+
+  platform:
+    needs: changes
+    if: needs.changes.outputs.platform == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Bicep
+        run: az bicep install --version v0.48.1 && az bicep version
+      - name: PSScriptAnalyzer
+        shell: pwsh
+        working-directory: planes/platform
+        run: |
+          if (-not (Get-Module -ListAvailable -Name PSScriptAnalyzer)) {
+            Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          }
+          Invoke-ScriptAnalyzer -Path scripts -Recurse -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit
+      - name: Pester
+        shell: pwsh
+        working-directory: planes/platform
         run: |
           if (-not (Get-Module -ListAvailable -Name Pester | Where-Object Version -ge '5.0.0')) {
             Install-Module Pester -MinimumVersion 5.0.0 -Force -Scope CurrentUser

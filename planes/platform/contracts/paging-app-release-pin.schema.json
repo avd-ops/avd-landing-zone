@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://assess.avd-ops.dev/schemas/paging-app-release-pin/v1.json",
+  "title": "paging-app-release-pin/v1: Shared Flex Consumption app pin",
+  "description": "Pins the shared Python Flex Consumption app bundle consumed by planes/platform/.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "sourceRepo",
+    "sourceCommit",
+    "sourcePath",
+    "runtimeName",
+    "runtimeVersion",
+    "apps"
+  ],
+  "properties": {
+    "schema": {
+      "const": "paging-app-release-pin/v1"
+    },
+    "sourceRepo": {
+      "type": "string",
+      "const": "avd-ops/avd-hcl"
+    },
+    "sourceCommit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{7,40}$"
+    },
+    "sourcePath": {
+      "type": "string",
+      "const": "modules/alert-paging/python"
+    },
+    "runtimeName": {
+      "type": "string",
+      "enum": ["python"]
+    },
+    "runtimeVersion": {
+      "type": "string",
+      "const": "3.12"
+    },
+    "releaseTag": {
+      "type": "string"
+    },
+    "apps": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["intake", "ack", "guard"],
+      "properties": {
+        "intake": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["subdir", "zipName", "sha256"],
+          "properties": {
+            "subdir": { "type": "string", "const": "apps/intake" },
+            "zipName": { "type": "string" },
+            "sha256": { "type": "string", "pattern": "^(pending|[0-9a-f]{64})$" }
+          }
+        },
+        "ack": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["subdir", "zipName", "sha256"],
+          "properties": {
+            "subdir": { "type": "string", "const": "apps/ack" },
+            "zipName": { "type": "string" },
+            "sha256": { "type": "string", "pattern": "^(pending|[0-9a-f]{64})$" }
+          }
+        },
+        "guard": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["subdir", "zipName", "sha256"],
+          "properties": {
+            "subdir": { "type": "string", "const": "apps/guard" },
+            "zipName": { "type": "string" },
+            "sha256": { "type": "string", "pattern": "^(pending|[0-9a-f]{64})$" }
+          }
+        }
+      }
+    }
+  }
+}
