@@ -1133,8 +1133,9 @@ Describe 'Offline: detached ACI sandbox runs, free gate, holds, and Layer 4 stop
     $out | Should -Match 'RESULT build schema=sandbox-batch/v2 total=2\.25 runnerCost=0\.24 hasNote=True'
     $out | Should -Match 'RESULT approve inApprovals=True'
   }
-  It 'blocks shared-key or blob-delete misconfigurations at the gate and passes when clean' {
+  It 'blocks shared-key, blob-delete, or missing Cost Management Reader at the gate and passes when clean' {
     Get-StepExit $out 'gate-bad' | Should -Be 1
+    Get-StepExit $out 'gate-no-cost-reader' | Should -Be 1
     Get-StepExit $out 'gate-good' | Should -Be 0
     $out | Should -Match 'RESULT gate-good EXIT=0 stored=True'
   }
