@@ -280,4 +280,23 @@ Describe 'Detached ACI entrypoint contract' {
       Remove-Item -LiteralPath $recTmp -Recurse -Force -ErrorAction SilentlyContinue
     }
   }
+
+  It 'lists records blobs when Get-AzStorageContainer returns null due to blobs/read-only RBAC' {
+    InModuleScope 'AvdSpend' {
+      Mock Get-AzStorageContainer { $null }
+      Mock Get-AzStorageBlob {
+        @(
+          [pscustomobject]@{ Name = 'queue/2026-12/b20261215-0001/batch.json'; BlobProperties = [pscustomobject]@{ ETag = '"e1"' } }
+        )
+      }
+      $ctx = [pscustomobject]@{
+        StorageAccountName = 'avdlzrunstest'
+        BlobEndPoint       = 'https://avdlzrunstest.blob.core.windows.net/'
+        Track2OauthToken   = [pscustomobject]@{}
+      }
+      $blobs = @(Get-AvdRecordStoreBlob -Context $ctx -Prefix 'queue/2026-12/b20261215-0001/')
+      $blobs.Count | Should -Be 1
+      $blobs[0].name | Should -Be 'queue/2026-12/b20261215-0001/batch.json'
+    }
+  }
 }
