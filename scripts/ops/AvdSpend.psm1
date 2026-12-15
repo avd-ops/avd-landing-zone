@@ -443,13 +443,40 @@ function Get-AvdRecordsDefaultPath {
 # Records: the run store (seams first, then the sync, which is pure over them)
 # =====================================================================
 function Get-AvdRecordStoreBlob {
-  <# Name and ETag of every blob in the run store's records container. Throws when the container is missing. #>
-  param([Parameter(Mandatory)] $Context)
+  <# Name and ETag of blobs in the run store's records container (optionally filtered by Prefix). Throws when the container is missing or a queue prefix matches nothing. #>
+  param(
+    [Parameter(Mandatory)] $Context,
+    [string[]] $Prefix = @()
+  )
   $container = Get-AzStorageContainer -Name $script:RecordsContainer -Context $Context -ErrorAction SilentlyContinue
   if (-not $container) { throw "The run store has no '$($script:RecordsContainer)' container. Run Initialize-AvdRunStore.ps1 again to add it (it updates the store in place)." }
-  foreach ($b in @(Get-AzStorageBlob -Container $script:RecordsContainer -Context $Context -ErrorAction Stop | Where-Object { $_ })) {
-    $etag = if ($b.BlobProperties) { $b.BlobProperties.ETag } else { $b.BlobClient.GetProperties().Value.ETag }
-    [pscustomobject]@{ name = $b.Name; etag = "$etag" }
+  $prefixes = @($Prefix | ForEach-Object { if ($null -ne $_) { $_.Trim() } } | Where-Object { $_ })
+  if ($prefixes.Count -eq 0) { $prefixes = @('') }
+  $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+  foreach ($p in $prefixes) {
+    $listParams = @{ Container = $script:RecordsContainer; Context = $Context; ErrorAction = 'Stop' }
+    if ($p) { $listParams.Prefix = $p }
+    $blobs = @(Get-AzStorageBlob @listParams | Where-Object { $_ -and (-not $p -or $_.Name.StartsWith($p, [System.StringComparison]::Ordinal)) })
+    if ($blobs.Count -eq 0 -and $container.BlobContainerClient -and $container.BlobContainerClient.PSObject.Methods['GetBlobs']) {
+      $bcc = $container.BlobContainerClient
+      $blobsAsm = $bcc.GetType().Assembly
+      $traitsType = $blobsAsm.GetType('Azure.Storage.Blobs.Models.BlobTraits')
+      $statesType = $blobsAsm.GetType('Azure.Storage.Blobs.Models.BlobStates')
+      $traitsNone = if ($traitsType) { [Enum]::Parse($traitsType, 'None') } else { 0 }
+      $statesNone = if ($statesType) { [Enum]::Parse($statesType, 'None') } else { 0 }
+      $sdkPrefix = if ($p) { $p } else { $null }
+      $blobs = @($bcc.GetBlobs($traitsNone, $statesNone, $sdkPrefix, [System.Threading.CancellationToken]::None) | Where-Object { $_ -and (-not $p -or $_.Name.StartsWith($p, [System.StringComparison]::Ordinal)) })
+    }
+    if ($blobs.Count -eq 0 -and $p -like 'queue/*') {
+      throw "No records blobs matched prefix '$p' in $($Context.StorageAccountName)/$($script:RecordsContainer)."
+    }
+    foreach ($b in $blobs) {
+      if (-not $seen.Add($b.Name)) { continue }
+      $etag = if ($b.PSObject.Properties['BlobProperties'] -and $b.BlobProperties) { $b.BlobProperties.ETag }
+      elseif ($b.PSObject.Properties['Properties'] -and $b.Properties) { $b.Properties.ETag }
+      else { $b.BlobClient.GetProperties().Value.ETag }
+      [pscustomobject]@{ name = $b.Name; etag = "$etag" }
+    }
   }
 }
 
@@ -516,7 +543,9 @@ function Sync-AvdRunRecordStore {
     [Parameter(Mandatory)][string] $RecordsPath,
     [Parameter(Mandatory)] $Context,
     # Push only these files (paths relative to RecordsPath, with forward slashes).
-    [string[]] $Only
+    [string[]] $Only,
+    # Pull only blobs whose names start with one of these prefixes.
+    [string[]] $Prefix = @()
   )
   New-Item -ItemType Directory -Force -Path $RecordsPath | Out-Null
   $statePath = Join-Path $RecordsPath $script:StateFile
@@ -525,7 +554,7 @@ function Sync-AvdRunRecordStore {
   $done = [System.Collections.Generic.List[object]]::new()
   $saveState = { $state | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $statePath -Encoding utf8NoBOM }
   if ($Direction -eq 'Pull') {
-    foreach ($b in @(Get-AvdRecordStoreBlob -Context $Context)) {
+    foreach ($b in @(Get-AvdRecordStoreBlob -Context $Context -Prefix $Prefix)) {
       $known = if ($state.ContainsKey($b.name)) { $state[$b.name] } else { $null }
       if ($known -and $known.etag -eq $b.etag) { continue }
       $local = Join-Path $RecordsPath ($b.name -replace '/', [IO.Path]::DirectorySeparatorChar)
@@ -566,6 +595,7 @@ function Open-AvdRunRecordStore {
     [Parameter(Mandatory)][string] $RecordsPath,
     [string] $SubscriptionId,
     [string] $RunStoreSubscriptionId = $env:AVD_RUNSTORE_SUBSCRIPTION_ID,
+    [string[]] $Prefix = @(),
     [switch] $Local
   )
   if ($Local) {
@@ -574,6 +604,10 @@ function Open-AvdRunRecordStore {
   }
   $storeSubId = if ($RunStoreSubscriptionId) { $RunStoreSubscriptionId } else { $SubscriptionId }
   if (-not $storeSubId) { throw 'No subscription for the run store. Sign in (Cloud Shell does it), or pass -Local to keep records on this disk only.' }
+  $effectivePrefix = @($Prefix | ForEach-Object { if ($null -ne $_) { $_.Trim() } } | Where-Object { $_ })
+  if ($effectivePrefix.Count -eq 0 -and $env:AVD_RECORDS_PREFIX) {
+    $effectivePrefix = @($env:AVD_RECORDS_PREFIX -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+  }
   $name = Get-AvdRunStoreName -SubscriptionId $storeSubId
   $ctx = New-AzStorageContext -StorageAccountName $name -UseConnectedAccount
   try {
@@ -583,10 +617,12 @@ function Open-AvdRunRecordStore {
   catch {
     if ($_.Exception.Message -notmatch 'failed \(403\)') { throw }
     # Detached runner identities hold data-plane blob access only (zero avdlz-runs-rg ARM permissions).
-    $null = Get-AzStorageBlob -Container $script:RecordsContainer -Context $ctx -ErrorAction Stop | Select-Object -First 1
+    $probeParams = @{ Container = $script:RecordsContainer; Context = $ctx; ErrorAction = 'Stop' }
+    if ($effectivePrefix.Count -gt 0) { $probeParams.Prefix = $effectivePrefix[0] }
+    $null = Get-AzStorageBlob @probeParams | Select-Object -First 1
   }
   Write-Host "Reading records from the run store ($name) ..." -ForegroundColor DarkGray
-  $pulled = @(Sync-AvdRunRecordStore -Direction Pull -RecordsPath $RecordsPath -Context $ctx)
+  $pulled = @(Sync-AvdRunRecordStore -Direction Pull -RecordsPath $RecordsPath -Context $ctx -Prefix $effectivePrefix)
   foreach ($k in @($pulled | Where-Object { $_.action -eq 'kept-local' })) { Write-Host "  $($k.name): changed here and in the store; kept the local copy. Push fails until you resolve it." -ForegroundColor Yellow }
   [pscustomobject]@{ path = $RecordsPath; context = $ctx; local = $false }
 }

@@ -132,6 +132,33 @@ fi
 write_heartbeat "smoke-passed"
 start_log_shipper
 
+# 3b. Scope records sync to this batch folder and its sandbox records so PowerShell does not list every historical record.
+CANDIDATE_BATCH_BLOB="queue/${BATCH_ID:1:4}-${BATCH_ID:5:2}/${BATCH_ID}/batch.json"
+BATCH_BLOB=""
+if [[ "$(az storage blob exists --account-name "$RUNSTORE_ACCOUNT" --container-name records --name "$CANDIDATE_BATCH_BLOB" --query exists -o tsv --auth-mode login 2>/dev/null | tr -d '\r')" == "true" ]]; then
+  BATCH_BLOB="$CANDIDATE_BATCH_BLOB"
+else
+  BATCH_BLOB="$(az storage blob list --account-name "$RUNSTORE_ACCOUNT" --container-name records --prefix "queue/" --query "[?ends_with(name, '/${BATCH_ID}/batch.json')].name | [0]" -o tsv --auth-mode login 2>/dev/null | tr -d '\r' || true)"
+fi
+if [[ -z "$BATCH_BLOB" ]]; then
+  echo "[detached] Batch metadata blob not found for ${BATCH_ID} in ${RUNSTORE_ACCOUNT}/records."
+  RUN_EXIT=2
+  exit 0
+fi
+az storage blob download --account-name "$RUNSTORE_ACCOUNT" --container-name records --name "$BATCH_BLOB" --file /tmp/batch.json --auth-mode login --only-show-errors >/dev/null || {
+  echo "[detached] Failed to download ${BATCH_BLOB} from ${RUNSTORE_ACCOUNT}/records."
+  RUN_EXIT=2
+  exit 0
+}
+SANDBOX="$(pwsh -NoProfile -Command '$d = Get-Content /tmp/batch.json -Raw | ConvertFrom-Json; $s = if ($d.targetSandbox) { $d.targetSandbox } else { $d.groups[0].sandbox }; if ($s) { $s.Trim() }' | tr -d '\r')"
+if [[ -z "$SANDBOX" ]]; then
+  echo "[detached] Failed to resolve targetSandbox from ${BATCH_BLOB}."
+  RUN_EXIT=2
+  exit 0
+fi
+export AVD_RECORDS_PREFIX="${BATCH_BLOB%/*}/,${SANDBOX}/"
+echo "[detached] Staging records prefix: ${AVD_RECORDS_PREFIX}"
+
 # 4. Run Invoke-AvdSandboxBatch.ps1 under bounded wall-clock timeout.
 cd /tmp/avd-lz || { RUN_EXIT=2; exit 0; }
 HEAD_SHA="$(git rev-parse HEAD 2>/dev/null || true)"

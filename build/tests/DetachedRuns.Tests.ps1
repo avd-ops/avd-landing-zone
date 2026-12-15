@@ -197,4 +197,65 @@ Describe 'Detached ACI entrypoint contract' {
       Remove-Item -LiteralPath $recTmp -Recurse -Force -ErrorAction SilentlyContinue
     }
   }
+
+  It 'exports AVD_RECORDS_PREFIX in entrypoint.sh from batch metadata' {
+    $ep = Get-Content (Join-Path $script:root 'scripts/detached/entrypoint.sh') -Raw
+    $ep | Should -Match 'AVD_RECORDS_PREFIX'
+    $ep | Should -Match 'CANDIDATE_BATCH_BLOB='
+    $ep | Should -Match '/tmp/batch\.json'
+  }
+
+  It 'scopes Open-AvdRunRecordStore via AVD_RECORDS_PREFIX and falls back to BlobContainerClient.GetBlobs' {
+    $recTmp = Join-Path ([IO.Path]::GetTempPath()) "recpfx-$([guid]::NewGuid().ToString('N'))"
+    $prevPrefix = $env:AVD_RECORDS_PREFIX
+    try {
+      $env:AVD_RECORDS_PREFIX = 'queue/2026-12/b20261215-0001/,sandbox-a/'
+      InModuleScope 'AvdSpend' -Parameters @{ RecDir = $recTmp } {
+        $fakeBlobs = @(
+          [pscustomobject]@{ Name = 'queue/2026-12/b20261215-0001/batch.json'; Properties = [pscustomobject]@{ ETag = '"e1"' } },
+          [pscustomobject]@{ Name = 'sandbox-a/2026-12/run1.json'; Properties = [pscustomobject]@{ ETag = '"e2"' } },
+          [pscustomobject]@{ Name = 'sandbox-b/2026-12/other.json'; Properties = [pscustomobject]@{ ETag = '"e3"' } },
+          [pscustomobject]@{ Name = 'queue/2025-11/old/batch.json'; Properties = [pscustomobject]@{ ETag = '"e4"' } }
+        )
+        $bcc = [pscustomobject]@{ AllBlobs = $fakeBlobs }
+        $bcc | Add-Member ScriptMethod GetBlobs {
+          param($traits, $states, $prefix, $cancel)
+          @($this.AllBlobs | Where-Object { -not $prefix -or $_.Name.StartsWith($prefix, [System.StringComparison]::Ordinal) })
+        }
+        $fakeContainer = [pscustomobject]@{ Name = 'records'; BlobContainerClient = $bcc }
+        Mock Invoke-AvdSpendArm { [pscustomobject]@{ name = 'avdlzruns' } }
+        Mock New-AzStorageContext { [pscustomobject]@{ StorageAccountName = $StorageAccountName } }
+        Mock Get-AzStorageContainer { $fakeContainer }
+        Mock Get-AzStorageBlob { @() }
+        Mock Read-AvdRecordStoreBlob {
+          param($Context, $Name, $Destination)
+          New-Item -ItemType Directory -Force -Path (Split-Path $Destination) | Out-Null
+          Set-Content -LiteralPath $Destination -Value "{`"name`":`"$Name`"}"
+          'etag-1'
+        }
+        $null = Open-AvdRunRecordStore -RecordsPath $RecDir -SubscriptionId '00000000-0000-0000-0000-000000000001'
+        Test-Path (Join-Path $RecDir 'queue/2026-12/b20261215-0001/batch.json') | Should -BeTrue
+        Test-Path (Join-Path $RecDir 'sandbox-a/2026-12/run1.json') | Should -BeTrue
+        Test-Path (Join-Path $RecDir 'sandbox-b/2026-12/other.json') | Should -BeFalse
+        Test-Path (Join-Path $RecDir 'queue/2025-11/old/batch.json') | Should -BeFalse
+      }
+    }
+    finally {
+      if ($null -eq $prevPrefix) { Remove-Item Env:AVD_RECORDS_PREFIX -ErrorAction SilentlyContinue }
+      else { $env:AVD_RECORDS_PREFIX = $prevPrefix }
+      Remove-Item -LiteralPath $recTmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
+
+  It 'throws loudly when a requested queue prefix matches zero blobs' {
+    InModuleScope 'AvdSpend' {
+      $bcc = [pscustomobject]@{}
+      $bcc | Add-Member ScriptMethod GetBlobs { param($traits, $states, $prefix, $cancel) @() }
+      $fakeContainer = [pscustomobject]@{ Name = 'records'; BlobContainerClient = $bcc }
+      Mock Get-AzStorageContainer { $fakeContainer }
+      Mock Get-AzStorageBlob { @() }
+      $ctx = [pscustomobject]@{ StorageAccountName = 'avdlzrunstest' }
+      { Get-AvdRecordStoreBlob -Context $ctx -Prefix 'queue/2026-12/missing/' } | Should -Throw '*No records blobs matched prefix*'
+    }
+  }
 }
