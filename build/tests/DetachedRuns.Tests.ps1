@@ -171,3 +171,11 @@ Describe 'Invoke-AvdDetachedGuardStop runbook' {
     }
   }
 }
+
+Describe 'Detached ACI entrypoint contract' {
+  It 'passes -SkipHealth and avoids unbound CONTAINER_IMAGE_DIGEST under set -u' {
+    $ep = Get-Content (Join-Path $script:root 'scripts/detached/entrypoint.sh') -Raw
+    $ep | Should -Match '-SkipHealth'
+    $ep | Should -Match '\$\{CONTAINER_IMAGE_DIGEST:-\}'
+  }
+}

@@ -126,7 +126,8 @@ try {
   $cgCreated = $global:St.detached.containerGroups["$runnerRg/$cgName"]
   $envNames = ($cgCreated.properties.containers[0].properties.environmentVariables | ForEach-Object { $_.name }) -join ','
   $hasSecret = ($envNames -match 'TOKEN|SECRET|KEY|PAT|PASSWORD')
-  "RESULT start EXIT=$LASTEXITCODE guardSched=$($global:St.detached.schedules.Count) hasSecret=$hasSecret"
+  $hasDigest = ($cgCreated.properties.containers[0].properties.environmentVariables | Where-Object { $_.name -eq 'CONTAINER_IMAGE_DIGEST' }).value -eq $imgDigest
+  "RESULT start EXIT=$LASTEXITCODE guardSched=$($global:St.detached.schedules.Count) hasSecret=$hasSecret hasDigest=$hasDigest"
 
   # 6. Status shows Still billing (runner RG + active Layer 4 schedule).
   $statusJson = (& (Join-Path $root 'scripts/ops/Get-AvdSandboxBatchStatus.ps1') -BatchId $batch.batchId -SubscriptionId $targetSub -RunStoreSubscriptionId $plumbingSub -GuardSubscriptionId $plumbingSub -RecordsPath $recsDir -Json) -join "`n" | ConvertFrom-Json

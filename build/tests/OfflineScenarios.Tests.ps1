@@ -1148,7 +1148,7 @@ Describe 'Offline: detached ACI sandbox runs, free gate, holds, and Layer 4 stop
   }
   It 'starts detached ACI without secrets in env, tracks Still billing, refuses collect while Running, then cleans up verified finish' {
     Get-StepExit $out 'start' | Should -Be 0
-    $out | Should -Match 'RESULT start EXIT=0 guardSched=1 hasSecret=False'
+    $out | Should -Match 'RESULT start EXIT=0 guardSched=1 hasSecret=False hasDigest=True'
     $out | Should -Match 'RESULT status rgs=1 scheds=1'
     Get-StepExit $out 'collect-running' | Should -Be 1
     Get-StepExit $out 'collect-clean' | Should -Be 0
