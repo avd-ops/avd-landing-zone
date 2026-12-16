@@ -58,6 +58,17 @@ try {
   $batchMd = Get-Content (Join-Path $batchDir 'batch.md') -Raw
   "RESULT build schema=$($batch.schema) total=$($batch.total) runnerCost=$($batch.groups[0].detachedRunnerCost) hasNote=$($batchMd -match 'runner=aci:1x2:')"
 
+  # 1b. Environment approval (-Via environment) writes local approval.json but skips guard approvals upload.
+  $envDir = Join-Path $work 'env-approve'
+  New-Item -ItemType Directory -Path $envDir -Force | Out-Null
+  $envBatchPath = Join-Path $envDir 'batch.json'
+  Copy-Item -LiteralPath $batchPath -Destination $envBatchPath -Force
+  & (Join-Path $root 'scripts/ops/Approve-AvdSandboxBatch.ps1') -BatchPath $envBatchPath -Phrase "go batch $($batch.batchId) `$$('{0:N2}' -f $batch.total)" `
+    -ApprovedBy 'ci-runner' -Via 'environment' -GuardSubscriptionId $plumbingSub -Now $now | Out-Null
+  $envSaved = Test-Path -LiteralPath (Join-Path $envDir 'approval.json')
+  $envInApprovals = ($null -ne $global:St.blobs) -and $global:St.blobs.ContainsKey("approvals/$($batch.batchId)/approval.json")
+  "RESULT approve-env saved=$envSaved inApprovals=$envInApprovals"
+
   # 2. Approve batch -> writes approval.json in records AND guard approvals store.
   & (Join-Path $root 'scripts/ops/Approve-AvdSandboxBatch.ps1') -BatchId $batch.batchId -Phrase "go batch $($batch.batchId) `$$('{0:N2}' -f $batch.total)" `
     -ApprovedBy 'operator' -Via 'cloudshell' -SubscriptionId $targetSub -RunStoreSubscriptionId $plumbingSub -GuardSubscriptionId $plumbingSub `
