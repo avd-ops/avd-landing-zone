@@ -1,15 +1,63 @@
 name: release
 
-# Publishes a provenance-attested GitHub Release on SemVer tag push (avd-ops ADR 0029).
+# Runs the macOS test gate and publishes a provenance-attested GitHub Release on SemVer tag push (avd-ops ADR 0029).
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 permissions: {}
 
+env:
+  AVD_USERS_GROUP_ID: 00000000-0000-0000-0000-000000000001
+  AVD_ADMINS_GROUP_ID: 00000000-0000-0000-0000-000000000002
+  AVD_SERVICE_PRINCIPAL_ID: 00000000-0000-0000-0000-000000000003
+  AVD_LOCAL_ADMIN_PASSWORD: Placeholder-only-for-build-1!
+  BICEP_VERSION: v0.48.1
+  PESTER_VERSION: 6.2.0
+
 jobs:
+  test-macos:
+    name: Tests on macOS
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Stock macOS bash stops with a clear message
+        run: |
+          set +e
+          out=$(/bin/bash ./scripts/deploy/deploy.sh -p parameters/dev.bicepparam -l northcentralus 2>&1); code=$?
+          echo "$out"
+          [ "$code" -eq 1 ] && grep -q 'needs Bash 4 or later' <<<"$out"
+
+      - name: Pick Homebrew bash, install Bicep
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP 'bin'
+          New-Item -ItemType Directory -Path $bin -Force | Out-Null
+          if (-not (Test-Path "$(brew --prefix)/bin/bash")) { brew install bash }
+          $bash = "$(brew --prefix)/bin/bash"
+          $bicep = Join-Path $bin 'bicep'
+          "AVDLZ_TEST_BASH=$bash" >> $env:GITHUB_ENV
+          Invoke-WebRequest -UseBasicParsing -OutFile $bicep "https://github.com/Azure/bicep/releases/download/$env:BICEP_VERSION/bicep-osx-arm64"
+          chmod +x $bicep
+          & $bicep --version
+          $bin >> $env:GITHUB_PATH
+
+      - name: Pester
+        shell: pwsh
+        run: |
+          & $env:AVDLZ_TEST_BASH --version | Select-Object -First 1
+          Install-Module Pester -RequiredVersion $env:PESTER_VERSION -Scope CurrentUser -Force -SkipPublisherCheck
+          Import-Module Pester -RequiredVersion $env:PESTER_VERSION
+          Invoke-Pester -Path ./build/tests -CI -Output Detailed
+
   release:
+    needs: test-macos
+    if: startsWith(github.ref, 'refs/tags/')
     uses: avd-ops/avd-ops/.github/workflows/reusable-release.yml@197a6c19312a1844573597c04faf0f1a5684d7ff # main
     with:
       default-branch: 'master'
