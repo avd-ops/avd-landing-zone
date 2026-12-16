@@ -5,7 +5,7 @@
   "name": "avd-ops/avd-landing-zone",
   "documentNamespace": "https://github.com/avd-ops/avd-landing-zone/sbom/spdx-2.3",
   "creationInfo": {
-    "created": "2026-12-16T14:41:41Z",
+    "created": "2026-12-16T14:43:38Z",
     "creators": [
       "Organization: avd-ops",
       "Tool: avd-ops-sbom-generator-1.1.0"
@@ -184,9 +184,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-avd-ops-avd-second-brain-4ef89194e3db--4ef89194e3db",
+      "SPDXID": "SPDXRef-Package-avd-ops-avd-second-brain-8545639a4ac5--8545639a4ac5",
       "name": "avd-ops/avd-second-brain",
-      "versionInfo": "4ef89194e3db",
+      "versionInfo": "8545639a4ac5",
       "downloadLocation": "https://github.com/avd-ops/avd-second-brain",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -196,7 +196,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:github/avd-ops/avd-second-brain@4ef89194e3dbab87347251f2c18f26466e699a02"
+          "referenceLocator": "pkg:github/avd-ops/avd-second-brain@8545639a4ac56429b7e9142fec1b63987cb0f5ad"
         }
       ]
     },
@@ -304,7 +304,7 @@
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
     {
-      "spdxElementId": "SPDXRef-Package-avd-ops-avd-second-brain-4ef89194e3db--4ef89194e3db",
+      "spdxElementId": "SPDXRef-Package-avd-ops-avd-second-brain-8545639a4ac5--8545639a4ac5",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
