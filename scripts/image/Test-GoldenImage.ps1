@@ -3,9 +3,8 @@
 .SYNOPSIS
   Golden image: build-time validation (build/specs/image-pipeline-spec.md section 5.4).
 .DESCRIPTION
-  Runs as Azure Image Builder's validate step, on the customized build VM, before AIB
-  generalizes it: sysprep's own result comes from the AIB run status, and the QA host is the
-  first evidence from a generalized image (spec section 5.4, red-team M5).
+  Runs at the end of customize (pre-Sysprep) and in Azure Image Builder's validate step
+  (post-Sysprep on a freshly booted temporary validation VM with -PostSysprep; spec section 5.4).
   Prints one "RESULT <check> <Pass|Fail> <detail>" line per check; any Fail stops distribution.
   Windows PowerShell 5.1. build.bicep inlines this file and appends the call with the expected values.
 #>
@@ -37,7 +36,8 @@ function Test-AvdGoldenImage {
     [Parameter(Mandatory)][int] $DisconnectedHours,
     [Parameter(Mandatory)][string[]] $ProtectedService,
     [string[]] $BuildAccount = @(),
-    [switch] $AllowAgent
+    [switch] $AllowAgent,
+    [switch] $PostSysprep
   )
   $script:AvdImageFailures = 0
   $nt = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
@@ -55,7 +55,8 @@ function Test-AvdGoldenImage {
   Write-AvdImageCheck 'fslogix' ($null -ne $frxVersion -and $frxVersion -ge $MinimumFslogixVersion) "version=$frxVersion minimum=$MinimumFslogixVersion"
 
   $sca = Get-AvdRegistryValue 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration' 'SharedComputerLicensing'
-  Write-AvdImageCheck 'm365-shared-activation' ($sca -eq '1') "SharedComputerLicensing=$sca"
+  $scaPolicy = Get-AvdRegistryValue 'HKLM:\SOFTWARE\Policies\Microsoft\office\16.0\common\licensing' 'SharedComputerLicensing'
+  Write-AvdImageCheck 'm365-shared-activation' ($sca -eq '1' -or $scaPolicy -eq 1) "SharedComputerLicensing=$sca policy=$scaPolicy"
 
   $storageSense = Get-AvdRegistryValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\StorageSense' 'AllowStorageSenseGlobal'
   Write-AvdImageCheck 'storage-sense-off' ($storageSense -eq 0) "AllowStorageSenseGlobal=$storageSense"
@@ -64,10 +65,12 @@ function Test-AvdGoldenImage {
   $limit = Get-AvdRegistryValue $ts 'MaxDisconnectionTime'
   Write-AvdImageCheck 'disconnected-session-limit' ($limit -eq ($DisconnectedHours * 3600000)) "MaxDisconnectionTime=$limit expected=$($DisconnectedHours * 3600000)"
 
-  # Updates come through the image (spec section 5.6).
+  # Updates come through the image (spec section 5.6). On AIB's post-Sysprep validation VM, Azure
+  # provisions with enableAutomaticUpdates=true by default and resets NoAutoUpdate to 0 at boot.
   $noAuto = Get-AvdRegistryValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' 'NoAutoUpdate'
   $officeAuto = Get-AvdRegistryValue 'HKLM:\SOFTWARE\Policies\Microsoft\office\16.0\common\officeupdate' 'enableautomaticupdates'
-  Write-AvdImageCheck 'automatic-updates-off' ($noAuto -eq 1 -and $officeAuto -eq 0) "NoAutoUpdate=$noAuto enableautomaticupdates=$officeAuto"
+  $winUpdateOff = if ($PostSysprep) { $true } else { $noAuto -eq 1 }
+  Write-AvdImageCheck 'automatic-updates-off' ($winUpdateOff -and $officeAuto -eq 0) "NoAutoUpdate=$noAuto enableautomaticupdates=$officeAuto postSysprep=$([bool]$PostSysprep)"
 
   # The AVD agent is installed per landing zone by Register-AvdAgent (spec Q1).
   $agent = [bool](Get-Service -Name RDAgentBootLoader -ErrorAction SilentlyContinue) -or (Test-Path 'HKLM:\SOFTWARE\Microsoft\RDInfraAgent')
@@ -81,9 +84,11 @@ function Test-AvdGoldenImage {
     $searcher = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
     $count = $searcher.GetTotalHistoryCount()
     $since = (Get-Date).ToUniversalTime().AddHours(-12)
+    # QueryHistory(0, 0) throws 0x80240007 (WU_E_INVALIDINDEX) when history is empty (e.g. post-Sysprep).
+    $history = if ($count -gt 0) { @($searcher.QueryHistory(0, [Math]::Min($count, 200))) } else { @() }
     # ResultCode 4 = failed, 5 = aborted.
-    $failed = @($searcher.QueryHistory(0, [Math]::Min($count, 200)) | Where-Object { $_.Date -ge $since -and ($_.ResultCode -eq 4 -or $_.ResultCode -eq 5) } | ForEach-Object { $_.Title })
-    Write-AvdImageCheck 'no-failed-updates' ($failed.Count -eq 0) "failed=$($failed.Count) $($failed -join '; ')"
+    $failed = @($history | Where-Object { $_.Date -ge $since -and ($_.ResultCode -eq 4 -or $_.ResultCode -eq 5) } | ForEach-Object { $_.Title })
+    Write-AvdImageCheck 'no-failed-updates' ($failed.Count -eq 0) "history=$count failed=$($failed.Count) $($failed -join '; ')"
   }
   catch { Write-AvdImageCheck 'no-failed-updates' $false "Windows Update history unreadable: $($_.Exception.Message)" }
 

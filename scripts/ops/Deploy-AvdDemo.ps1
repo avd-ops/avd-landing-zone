@@ -58,6 +58,8 @@ param(
   [switch] $FixNtfs,
 
   [switch] $SkipPreflight,
+  # Skip Microsoft Graph tenant checks (unattended runs with no Graph identity).
+  [switch] $SkipTenant,
   # Deploy even if the preflight reports failures.
   [switch] $Force,
 
@@ -100,7 +102,7 @@ if (-not $SessionHostVmSize) {
   if (-not $SessionHostVmSize) { $SessionHostVmSize = 'Standard_E4as_v5' }
 }
 if (-not $SkipPreflight) {
-  Invoke-AvdReadinessCheck -Lz $lz -VmSize $SessionHostVmSize -VmCount $SessionHostCount -Cloud $Cloud -SkipNtfs
+  Invoke-AvdReadinessCheck -Lz $lz -VmSize $SessionHostVmSize -VmCount $SessionHostCount -Cloud $Cloud -SkipNtfs -SkipTenant:$SkipTenant
   $pre = Write-AvdSummary
   if ($pre.Failed -and -not $Force) {
     throw "Preflight reported $($pre.Failed) failure(s). Fix them (Test-AvdLandingZoneReadiness.ps1 -Fix) or rerun with -Force."
@@ -238,30 +240,35 @@ foreach ($r in $rbac) {
 }
 
 Write-AvdSection 'Tenant steps'
-Connect-AvdGraph -Purpose ($(if ($FixNtfs) { 'Fix' } else { 'Read' }))
-$storageApp = Get-AvdStorageKerberosApp -Lz $lz
-if ($storageApp) {
-  Test-AvdStorageAdminConsent -StorageApp $storageApp
-  Test-AvdCloudGroupSidTag -StorageApp $storageApp
-  Test-AvdConditionalAccessExclusion -Lz $lz -StorageApp $storageApp
+if ($SkipTenant) {
+  Add-AvdCheckResult 'Tenant steps' 'Tenant checks' 'Skip' -Detail '-SkipTenant'
 }
 else {
-  Add-AvdCheckResult 'Step 1: admin consent' 'Storage account Entra app exists' 'Fail'
-}
-Test-AvdProfileShareAcl -Lz $lz -ResourceGroupName $demoRg -VMName $hostNames[0] -Fix:$FixNtfs
-
-if ($TestUserUpn) {
-  Write-AvdSection "Test user $TestUserUpn"
-  try {
-    $u = Invoke-AvdGraph -Uri "v1.0/users/$([uri]::EscapeDataString($TestUserUpn))`?`$select=id,accountEnabled,assignedLicenses,userPrincipalName"
-    if ($u.accountEnabled) { Add-AvdCheckResult 'Test user' 'Account enabled' 'Pass' } else { Add-AvdCheckResult 'Test user' 'Account enabled' 'Fail' }
-    $member = Invoke-AvdGraph -Method POST -Uri "v1.0/users/$($u.id)/checkMemberGroups" -Body @{ groupIds = @($lz.UsersGroupId) }
-    if (@($member.value) -contains $lz.UsersGroupId) { Add-AvdCheckResult 'Test user' 'Member of the AVD Users group' 'Pass' }
-    else { Add-AvdCheckResult 'Test user' 'Member of the AVD Users group' 'Fail' -Remediation 'Add the user (or a group they are in) to the AVD Users group.' }
-    if (@($u.assignedLicenses).Count) { Add-AvdCheckResult 'Test user' 'Has licenses assigned' 'Pass' }
-    else { Add-AvdCheckResult 'Test user' 'Has licenses assigned' 'Warn' -Remediation 'AVD needs an eligible license (e.g. Microsoft 365 E3/E5/Business Premium, Windows Enterprise E3/E5).' }
+  Connect-AvdGraph -Purpose ($(if ($FixNtfs) { 'Fix' } else { 'Read' }))
+  $storageApp = Get-AvdStorageKerberosApp -Lz $lz
+  if ($storageApp) {
+    Test-AvdStorageAdminConsent -StorageApp $storageApp
+    Test-AvdCloudGroupSidTag -StorageApp $storageApp
+    Test-AvdConditionalAccessExclusion -Lz $lz -StorageApp $storageApp
   }
-  catch { Add-AvdCheckResult 'Test user' "Look up $TestUserUpn" 'Fail' -Detail $_.Exception.Message }
+  else {
+    Add-AvdCheckResult 'Step 1: admin consent' 'Storage account Entra app exists' 'Fail'
+  }
+  Test-AvdProfileShareAcl -Lz $lz -ResourceGroupName $demoRg -VMName $hostNames[0] -Fix:$FixNtfs
+
+  if ($TestUserUpn) {
+    Write-AvdSection "Test user $TestUserUpn"
+    try {
+      $u = Invoke-AvdGraph -Uri "v1.0/users/$([uri]::EscapeDataString($TestUserUpn))`?`$select=id,accountEnabled,assignedLicenses,userPrincipalName"
+      if ($u.accountEnabled) { Add-AvdCheckResult 'Test user' 'Account enabled' 'Pass' } else { Add-AvdCheckResult 'Test user' 'Account enabled' 'Fail' }
+      $member = Invoke-AvdGraph -Method POST -Uri "v1.0/users/$($u.id)/checkMemberGroups" -Body @{ groupIds = @($lz.UsersGroupId) }
+      if (@($member.value) -contains $lz.UsersGroupId) { Add-AvdCheckResult 'Test user' 'Member of the AVD Users group' 'Pass' }
+      else { Add-AvdCheckResult 'Test user' 'Member of the AVD Users group' 'Fail' -Remediation 'Add the user (or a group they are in) to the AVD Users group.' }
+      if (@($u.assignedLicenses).Count) { Add-AvdCheckResult 'Test user' 'Has licenses assigned' 'Pass' }
+      else { Add-AvdCheckResult 'Test user' 'Has licenses assigned' 'Warn' -Remediation 'AVD needs an eligible license (e.g. Microsoft 365 E3/E5/Business Premium, Windows Enterprise E3/E5).' }
+    }
+    catch { Add-AvdCheckResult 'Test user' "Look up $TestUserUpn" 'Fail' -Detail $_.Exception.Message }
+  }
 }
 
 $summary = Write-AvdSummary

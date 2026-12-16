@@ -96,7 +96,7 @@ var aciSubnetId = resourceId(subscription().subscriptionId, networkRg, 'Microsof
 var wdotLock = loadJsonContent('../../scripts/image/wdot/wdot.lock.json')
 var protectedServices = loadJsonContent('../../scripts/image/protected-services.json').services
 var wdotCall = 'Invoke-AvdWdot -LockBase64 \'${loadFileAsBase64('../../scripts/image/wdot/wdot.lock.json')}\' -ProfileBase64 @{ \'AppxPackages.json\' = \'${loadFileAsBase64('../../scripts/image/wdot/profile/AppxPackages.json')}\'; \'Autologgers.Json\' = \'${loadFileAsBase64('../../scripts/image/wdot/profile/Autologgers.Json')}\'; \'DefaultUserSettings.json\' = \'${loadFileAsBase64('../../scripts/image/wdot/profile/DefaultUserSettings.json')}\'; \'EdgeSettings.json\' = \'${loadFileAsBase64('../../scripts/image/wdot/profile/EdgeSettings.json')}\'; \'LanManWorkstation.json\' = \'${loadFileAsBase64('../../scripts/image/wdot/profile/LanManWorkstation.json')}\'; \'PolicyRegSettings.json\' = \'${loadFileAsBase64('../../scripts/image/wdot/profile/PolicyRegSettings.json')}\'; \'ScheduledTasks.json\' = \'${loadFileAsBase64('../../scripts/image/wdot/profile/ScheduledTasks.json')}\'; \'Services.json\' = \'${loadFileAsBase64('../../scripts/image/wdot/profile/Services.json')}\' }'
-var validateCall = 'Test-AvdGoldenImage -ExpectedRelease \'${expectedRelease}\' -MinimumUbr ${int(split(sourceImageVersion, '.')[1])} -MinimumFslogixVersion \'${minimumFslogixVersion}\' -WdotCommit \'${wdotLock.commit}\' -WdotProfileSha256 \'${wdotLock.profileSha256}\' -DisconnectedHours ${disconnectedSessionLimitHours} -ProtectedService @(\'${join(protectedServices, '\',\'')}\') -BuildAccount @(\'packer\'); if ($script:AvdImageFailures) { exit 1 }'
+var validateCall = 'Test-AvdGoldenImage -ExpectedRelease \'${expectedRelease}\' -MinimumUbr ${int(split(sourceImageVersion, '.')[1])} -MinimumFslogixVersion \'${minimumFslogixVersion}\' -WdotCommit \'${wdotLock.commit}\' -WdotProfileSha256 \'${wdotLock.profileSha256}\' -DisconnectedHours ${disconnectedSessionLimitHours} -ProtectedService @(\'${join(protectedServices, '\',\'')}\') -BuildAccount @(\'packer\')'
 
 func psStep(name string, lines string[]) object => {
   type: 'PowerShell'
@@ -131,6 +131,7 @@ var customize = [
     'Set-AvdSessionTimeLimit -DisconnectedHours ${disconnectedSessionLimitHours}'
   ]))
   psStep('automatic-updates-off', split(loadTextContent('../../scripts/image/Disable-AutomaticUpdates.ps1'), '\n'))
+  psStep('m365-shared-activation', split(loadTextContent('../../scripts/image/Enable-M365SharedActivation.ps1'), '\n'))
   psStep('wdot', concat(split(loadTextContent('../../scripts/image/Invoke-Wdot.ps1'), '\n'), [
     wdotCall
   ]))
@@ -147,6 +148,9 @@ var customize = [
     name: 'restart-before-validation'
     restartTimeout: '30m'
   }
+  psStep('golden-image-pre-sysprep', concat(split(loadTextContent('../../scripts/image/Test-GoldenImage.ps1'), '\n'), [
+    '${validateCall}; if ($script:AvdImageFailures) { exit 1 }'
+  ]))
 ]
 
 resource imageTemplate 'Microsoft.VirtualMachineImages/imageTemplates@2024-02-01' = {
@@ -187,7 +191,7 @@ resource imageTemplate 'Microsoft.VirtualMachineImages/imageTemplates@2024-02-01
       sourceValidationOnly: false
       inVMValidations: [
         psStep('golden-image', concat(split(loadTextContent('../../scripts/image/Test-GoldenImage.ps1'), '\n'), [
-          validateCall
+          '${validateCall} -PostSysprep; if ($script:AvdImageFailures) { exit 1 }'
         ]))
       ]
     }

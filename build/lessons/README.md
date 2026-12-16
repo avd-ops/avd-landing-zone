@@ -61,6 +61,7 @@ Add a lesson whenever a real run fails for a reason the tests didn't catch. The 
 | 0053 | [Subscription diagnostic-setting delete is eventually consistent in Step 4 leftover checks](0053-diagnostic-settings-delete-eventual-consistency.md) | planes/security, Cleanup | — | Pester (`planes/security/tests/AvdSecurity.Tests.ps1`: Step 4 bounded poll loop) |
 | 0054 | [Piping a cmdlet into `Select-Object -First 1` inside a `catch` block silently unwinds the caller with `$null`](0054-select-first-unwind-in-catch.md) | PowerShell, Detached runner | #232 | Pester (`DetachedRuns.Tests.ps1`: 2-blob mock + `Sync-AvdRunRecordStore` invocation check) |
 | 0055 | [Data-plane blob identities without `containers/read` fail `Get-AzStorageContainer` silently](0055-blob-data-only-container-client-and-prefix-sync.md) | RBAC, Storage, Detached runner | #230, #231, #234 | Pester (`DetachedRuns.Tests.ps1`: null container mock + `AVD_RECORDS_PREFIX` & zero-blob guards) |
+| 0056 | [AIB post-Sysprep validation quirks (`0x80240007`, `NoAutoUpdate=0`, M365 SCA) and `Deploy-AvdDemo -SkipTenant`](0056-aib-post-sysprep-validation-and-demo-skip-tenant.md) | Image pipeline, Demo | — | Pester (`ImageScripts.Tests.ps1`) + Offline scenario (`PostDeployment`: `demo-skiptenant`) |
 
 ## Template
 

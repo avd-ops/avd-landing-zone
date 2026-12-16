@@ -88,6 +88,18 @@ $named = [bool]($driftState.warnings | Where-Object { $_.id -eq 'host-baseline-l
 Write-Host "RESULT host-baseline-drift $driftOutcomes named=$named failures=$(@($driftState.failures | Where-Object { $_.id -like 'host-baseline-*' }).Count)"
 Invoke-ScenarioStep 'remove-demo' { & ./scripts/ops/Remove-AvdDemo.ps1 @lz -Force }
 
+# -SkipTenant skips Graph sign-in cleanly in unattended runs for both Deploy-AvdDemo and Remove-AvdDemo. Not in the state-line list.
+$global:Calls.Clear(); $global:MgCtx = $null; $global:St.graphTimeout = $true
+$global:LASTEXITCODE = 0
+$deploySkipOut = & ./scripts/ops/Deploy-AvdDemo.ps1 @lz -SkipTenant -TestUserUpn alex@contoso.com 6>&1 | Out-String
+$deploySkipExit = $LASTEXITCODE
+$global:LASTEXITCODE = 0
+$removeSkipOut = & ./scripts/ops/Remove-AvdDemo.ps1 @lz -SkipTenant -Force 6>&1 | Out-String
+$removeSkipExit = $LASTEXITCODE
+$global:St.graphTimeout = $false
+$skipGraphCalls = @($global:Calls | Where-Object { $_ -match '^GRAPH ' }).Count
+Write-Host ("RESULT demo-skiptenant deployExit={0} removeExit={1} graphCalls={2} deployReady={3} removeReady={4}" -f $deploySkipExit, $removeSkipExit, $skipGraphCalls, ($deploySkipOut -match '"status":"ready"'), ($removeSkipOut -match '"status":"ready"'))
+
 # A Graph sign-in that times out during the demo cleanup (lesson 0029): the hosts are gone, so the
 # deployment record is kept to name them, and a rerun deletes the devices and then the record.
 # Not in the state-line list.

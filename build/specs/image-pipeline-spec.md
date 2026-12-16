@@ -149,10 +149,12 @@ Each customization is a Windows PowerShell 5.1 script in `scripts/image/`, cover
 | 3 | `Enable-TimeZoneRedirection.ps1` | Sessions use the client's time zone |
 | 3a | `Set-SessionTimeLimit.ps1`: disconnected sessions end after 8 hours (`imageDisconnectedSessionLimitHours`) | A forgotten session can't hold a rotation open indefinitely (§5.7) |
 | 4 | `Disable-AutomaticUpdates.ps1`: Windows and Microsoft 365 Apps automatic updates off | The image is the source of patches (§5.6) |
+| 4a | `Enable-M365SharedActivation.ps1`: Microsoft 365 Apps shared computer licensing on | Multi-session AVD hosts require Shared Computer Activation even when the marketplace image leaves it unset |
 | 5 | `Invoke-Wdot.ps1`: WDOT with the reviewed profile, then restart | VDI performance tuning (§5.5) |
 | 6 | `Update-DefenderSignature.ps1` | Hosts start with current signatures |
 | 7 | Adopter scripts from `scripts/image/custom/`, in name order; empty in this repo | Apps and settings that belong to the adopter |
 | 8 | `Invoke-ImageCleanup.ps1`: DISM component cleanup, temp and update download folders | Smaller image, faster deployments |
+| 9 | `Test-GoldenImage.ps1` (pre-Sysprep), then restart | Verifies OS update history and `NoAutoUpdate=1` before generalization clears history or provisioning resets it |
 
 Never in the image:
 - the AVD agent and Boot Loader. `Register-AvdAgent` installs the current version at host creation, and it handles a preinstalled agent if an adopter adds one (Q1);
@@ -179,9 +181,7 @@ AIB generalizes the VM (sysprep) after the last customizer, with its default dep
 
 It prints one `RESULT <check> <Pass|Fail> <detail>` line per check, the format of the offline scenarios, so the build issue can quote it.
 
-**What it can't see (red-team M5).** AIB runs `validate` on the customized VM **before** generalizing it. A sysprep failure, and anything sysprep changes, isn't visible here. So:
-- the build checks that generalization succeeded, from the AIB run status and the end of the customization log, and fails the build if it didn't;
-- the QA host's first check (§6.3) is the first evidence from a generalized image, and the build issue says so.
+**What it can't see (red-team M5).** `customize` runs `Test-GoldenImage.ps1` once pre-Sysprep (covering real Windows Update history and `NoAutoUpdate=1`), and AIB's `validate` step boots a new temporary validation VM from the generalized snapshot and runs `Test-GoldenImage.ps1 -PostSysprep` (which skips `NoAutoUpdate` because Azure's validation VM provisioning defaults `enableAutomaticUpdates` to on, and accepts empty update history cleared by Sysprep). Generalization itself is confirmed from the AIB run status and customization log, and the QA host's first check (§6.3) confirms generalized host behavior end-to-end.
 
 ### 5.5 WDOT optimizations
 
