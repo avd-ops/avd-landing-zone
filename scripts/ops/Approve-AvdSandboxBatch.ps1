@@ -27,6 +27,8 @@ param(
   [string] $RunStoreSubscriptionId = $env:AVD_RUNSTORE_SUBSCRIPTION_ID,
   [string] $GuardSubscriptionId = $env:AVD_GUARD_SUBSCRIPTION_ID,
   [string] $RecordsPath,
+  # Optional run-store blob prefixes (comma-separated or array) to pull instead of listing every historical record.
+  [string[]] $RecordsPrefix = @(),
   [switch] $Local,
   [datetime] $Now = (Get-Date),
   [switch] $Fix
@@ -41,7 +43,11 @@ if (-not $RecordsPath) { $RecordsPath = Get-AvdRecordsDefaultPath }
 $store = $null
 if ($PSCmdlet.ParameterSetName -eq 'Id') {
   $subId = if ($Local) { $SubscriptionId } else { (Initialize-AvdAzContext -SubscriptionId $SubscriptionId -Fix:$Fix).Subscription.Id }
-  $store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $RunStoreSubscriptionId -Local:$Local
+  $effectivePrefix = @($RecordsPrefix | ForEach-Object { $_ -split ',' } | ForEach-Object { if ($null -ne $_) { $_.Trim() } } | Where-Object { $_ })
+  if ($effectivePrefix.Count -eq 0 -and -not $env:AVD_RECORDS_PREFIX -and $BatchId -match '^b(\d{4})(\d{2})') {
+    $effectivePrefix = @("queue/$($Matches[1])-$($Matches[2])/$BatchId/")
+  }
+  $store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $RunStoreSubscriptionId -Prefix $effectivePrefix -Local:$Local
   $BatchPath = Get-ChildItem -Path (Join-Path $RecordsPath 'queue') -Recurse -Filter 'batch.json' -ErrorAction SilentlyContinue |
     Where-Object { $_.Directory.Name -eq $BatchId } | Select-Object -First 1 -ExpandProperty FullName
   if (-not $BatchPath) { throw "No batch $BatchId in $RecordsPath. Build it with New-AvdSandboxBatch.ps1." }
@@ -60,7 +66,10 @@ if (-not $Phrase) {
 }
 $approval = Get-AvdBatchApproval -Batch $batch -Phrase $Phrase -ApprovedBy $ApprovedBy -Via $Via -Now $Now
 $approval | ConvertTo-Json -Depth 5 | Set-Content -Path $path -Encoding utf8NoBOM
-if ($store) { Save-AvdRunRecordStore -Store $store }
+if ($store) {
+  $approvalRel = [IO.Path]::GetRelativePath($RecordsPath, $path) -replace '\\', '/'
+  Save-AvdRunRecordStore -Store $store -Only @($approvalRel)
+}
 $effectiveGuardSub = $GuardSubscriptionId
 if (-not $Local -and $effectiveGuardSub) {
   if ($Via -eq 'cloudshell') {

@@ -100,24 +100,27 @@ if ($EstimateOnly) { Write-AvdSpendSummary $md; return }
 # ---- Records and gate ----
 $ctx = Initialize-AvdAzContext -SubscriptionId $SubscriptionId
 $subId = $ctx.Subscription.Id
-$store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $RunStoreSubscriptionId -Local:$Local
+$recordPrefix = if ($env:AVD_RECORDS_PREFIX) { @() } else { @("$Sandbox/") }
+$store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $RunStoreSubscriptionId -Prefix $recordPrefix -Local:$Local
 $runs = @(Get-AvdSpendRun -RecordsPath $RecordsPath -Sandbox $Sandbox)
 $open = @($runs | Where-Object { $_.status -in 'open', 'leftovers' })
 if ($open.Count -and $ReconcileEmptyLeftovers -and (@($open | Where-Object { $_.status -ne 'leftovers' }).Count -eq 0)) {
   Write-Host 'Checking whether earlier leftovers run(s) are already clean in Azure ...' -ForegroundColor DarkGray
   $reconcileInv = @(Get-AvdSpendInventory -SubscriptionId $subId)
   $reconcileNow = (Get-Date).ToUniversalTime()
+  $reconciledOnly = [System.Collections.Generic.List[string]]::new()
   foreach ($stale in $open) {
     $stillLeft = @(Get-AvdSpendLeftover -Baseline $stale.baseline -Inventory $reconcileInv)
     if ($stillLeft.Count -eq 0) {
       $stale.status = 'closed'
       $stale.closedAt = $reconcileNow.ToString('o')
       $stale | Add-Member -NotePropertyName reconciledBy -NotePropertyValue 'Start-AvdSpendRun -ReconcileEmptyLeftovers' -Force
-      $null = Save-AvdSpendRun -RecordsPath $RecordsPath -Run $stale
+      $stalePath = Save-AvdSpendRun -RecordsPath $RecordsPath -Run $stale
+      $reconciledOnly.Add(([IO.Path]::GetRelativePath($RecordsPath, $stalePath) -replace '\\', '/'))
       Write-Host "  Reconciled empty leftovers run $($stale.runId) -> closed." -ForegroundColor DarkGray
     }
   }
-  Save-AvdRunRecordStore -Store $store
+  if ($reconciledOnly.Count) { Save-AvdRunRecordStore -Store $store -Only @($reconciledOnly) }
   $runs = @(Get-AvdSpendRun -RecordsPath $RecordsPath -Sandbox $Sandbox)
   $open = @($runs | Where-Object { $_.status -in 'open', 'leftovers' })
 }
@@ -168,7 +171,8 @@ $run = [ordered]@{
   actual               = $null
 }
 $path = Save-AvdSpendRun -RecordsPath $RecordsPath -Run $run
-Save-AvdRunRecordStore -Store $store
+$runRel = [IO.Path]::GetRelativePath($RecordsPath, $path) -replace '\\', '/'
+Save-AvdRunRecordStore -Store $store -Only @($runRel)
 $md += '', "**Allowed.** Run **$runId** is open, due down by $($now.AddHours($Hours).ToString('yyyy-MM-dd HH:mm')) UTC. Baseline: $($baseline.resourceCount) resources in $(@($baseline.resourceGroups).Count) resource groups.", '', "Record: ``$path``$(if (-not $store.local) { ' (and the run store)' })", '', "After teardown, close it: ``./scripts/ops/Stop-AvdSpendRun.ps1 -Sandbox $Sandbox``"
 Write-AvdSpendSummary $md
 if ($env:GITHUB_OUTPUT) { Add-Content -Path $env:GITHUB_OUTPUT -Value "run_id=$runId" }

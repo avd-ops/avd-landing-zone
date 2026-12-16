@@ -34,7 +34,8 @@ if (-not $RecordsPath) { $RecordsPath = Get-AvdRecordsDefaultPath }
 
 $ctx = Initialize-AvdAzContext -SubscriptionId $SubscriptionId
 $subId = $ctx.Subscription.Id
-$store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $RunStoreSubscriptionId -Local:$Local
+$recordPrefix = if ($env:AVD_RECORDS_PREFIX) { @() } else { @("$Sandbox/") }
+$store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $RunStoreSubscriptionId -Prefix $recordPrefix -Local:$Local
 $runs = @(Get-AvdSpendRun -RecordsPath $RecordsPath -Sandbox $Sandbox)
 $run = if ($RunId) { $runs | Where-Object { $_.runId -eq $RunId } | Select-Object -First 1 } else { $runs | Where-Object { $_.status -in 'open', 'leftovers' } | Select-Object -Last 1 }
 if (-not $run) { throw "No $(if ($RunId) { "run $RunId" } else { 'open run' }) for sandbox $Sandbox in $RecordsPath." }
@@ -65,7 +66,8 @@ $run.status = if ($leftovers.Count) { 'leftovers' } else { 'closed' }
 if (-not $leftovers.Count) { $run.closedAt = $now.ToString('o') }
 $hoursUp = [math]::Round(($now - ([datetime]$run.startedAt).ToUniversalTime()).TotalHours, 1)
 $path = Save-AvdSpendRun -RecordsPath $RecordsPath -Run $run
-Save-AvdRunRecordStore -Store $store
+$runRel = [IO.Path]::GetRelativePath($RecordsPath, $path) -replace '\\', '/'
+Save-AvdRunRecordStore -Store $store -Only @($runRel)
 
 $md = @("## Teardown evidence: $Sandbox / $($run.runId)", '', "**$($run.purpose)**: open $hoursUp h (planned $($run.plannedHours) h).", '',
   "- Baseline at start: $($run.baseline.resourceCount) resources in $(@($run.baseline.resourceGroups | Where-Object { $_ }).Count) resource groups",

@@ -442,6 +442,13 @@ function Get-AvdRecordsDefaultPath {
 # =====================================================================
 # Records: the run store (seams first, then the sync, which is pure over them)
 # =====================================================================
+function Format-AvdRecordETag {
+  <# Strips surrounding HTTP quotes from an ETag so list (BlobProperties.ETag) and download (Response.Headers.ETag) strings compare identically. #>
+  param([AllowNull()][string] $ETag)
+  if (-not $ETag) { return '' }
+  $ETag.Trim().Trim('"')
+}
+
 function Get-AvdRecordStoreContainerClient {
   <# Resolves the 'records' BlobContainerClient via Get-AzStorageContainer, or directly via blob data-plane auth when containers/read is absent. #>
   param([Parameter(Mandatory)] $Context)
@@ -514,7 +521,7 @@ function Get-AvdRecordStoreBlob {
       $etag = if ($b.PSObject.Properties['BlobProperties'] -and $b.BlobProperties) { $b.BlobProperties.ETag }
       elseif ($b.PSObject.Properties['Properties'] -and $b.Properties) { $b.Properties.ETag }
       else { $b.BlobClient.GetProperties().Value.ETag }
-      [pscustomobject]@{ name = $b.Name; etag = "$etag" }
+      [pscustomobject]@{ name = $b.Name; etag = (Format-AvdRecordETag "$etag") }
     }
   }
 }
@@ -526,7 +533,7 @@ function Read-AvdRecordStoreBlob {
   $cc = if ($ContainerClient) { $ContainerClient } else { Get-AvdRecordStoreContainerClient -Context $Context }
   $client = $cc.GetBlobClient($Name)
   $r = $client.DownloadTo($Destination)
-  "$($r.Headers.ETag)"
+  Format-AvdRecordETag "$($r.Headers.ETag)"
 }
 
 function Write-AvdRecordStoreBlob {
@@ -555,7 +562,7 @@ function Write-AvdRecordStoreBlob {
   $options = $optType::new()
   $options.Conditions = $conditions
   $stream = [IO.File]::OpenRead($Path)
-  try { "$($client.Upload($stream, $options).Value.ETag)" }
+  try { Format-AvdRecordETag "$($client.Upload($stream, $options).Value.ETag)" }
   catch {
     $status = $_.Exception.InnerException.Status
     if ($status -in 409, 412) { throw "conflict: $Name changed in the run store since this machine last read it." }
@@ -594,16 +601,22 @@ function Sync-AvdRunRecordStore {
   if ($null -eq $state) { $state = @{} }
   $done = [System.Collections.Generic.List[object]]::new()
   $saveState = { $state | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $statePath -Encoding utf8NoBOM }
+  $containerClient = $null
   if ($Direction -eq 'Pull') {
     foreach ($b in @(Get-AvdRecordStoreBlob -Context $Context -Prefix $Prefix)) {
       $known = if ($state.ContainsKey($b.name)) { $state[$b.name] } else { $null }
-      if ($known -and $known.etag -eq $b.etag) { continue }
+      if ($known -and (Format-AvdRecordETag $known.etag) -eq (Format-AvdRecordETag $b.etag)) { continue }
       $local = Join-Path $RecordsPath ($b.name -replace '/', [IO.Path]::DirectorySeparatorChar)
       if ($known -and (Test-Path -LiteralPath $local) -and (Get-AvdRecordFileHash $local) -ne $known.sha256) {
         $done.Add([pscustomobject]@{ name = $b.name; action = 'kept-local'; reason = 'changed here and in the store' })
         continue
       }
-      $etag = Read-AvdRecordStoreBlob -Context $Context -Name $b.name -Destination $local
+      if (-not $containerClient -and $Context -isnot [string] -and $Context.PSObject.Properties['StorageAccountName']) {
+        $containerClient = Get-AvdRecordStoreContainerClient -Context $Context
+      }
+      $readParams = @{ Context = $Context; Name = $b.name; Destination = $local }
+      if ($containerClient) { $readParams.ContainerClient = $containerClient }
+      $etag = Format-AvdRecordETag (Read-AvdRecordStoreBlob @readParams)
       $state[$b.name] = @{ etag = $etag; sha256 = (Get-AvdRecordFileHash $local) }
       $done.Add([pscustomobject]@{ name = $b.name; action = 'pulled' })
     }
@@ -617,7 +630,12 @@ function Sync-AvdRunRecordStore {
     $hash = Get-AvdRecordFileHash $f.FullName
     $known = if ($state.ContainsKey($name)) { $state[$name] } else { $null }
     if ($known -and $known.sha256 -eq $hash) { continue }
-    $etag = Write-AvdRecordStoreBlob -Context $Context -Name $name -Path $f.FullName -ETag $(if ($known) { $known.etag } else { $null })
+    if (-not $containerClient -and $Context -isnot [string] -and $Context.PSObject.Properties['StorageAccountName']) {
+      $containerClient = Get-AvdRecordStoreContainerClient -Context $Context
+    }
+    $writeParams = @{ Context = $Context; Name = $name; Path = $f.FullName; ETag = $(if ($known) { Format-AvdRecordETag $known.etag } else { $null }) }
+    if ($containerClient) { $writeParams.ContainerClient = $containerClient }
+    $etag = Format-AvdRecordETag (Write-AvdRecordStoreBlob @writeParams)
     $state[$name] = @{ etag = $etag; sha256 = $hash }
     & $saveState
     $done.Add([pscustomobject]@{ name = $name; action = 'pushed' })
