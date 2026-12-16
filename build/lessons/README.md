@@ -59,6 +59,8 @@ Add a lesson whenever a real run fails for a reason the tests didn't catch. The 
 | 0051 | [Subscription Activity Log Alerts reject `containsAny` on `operationName` with `ConditionFieldIsNull`](0051-activity-log-alert-operationname-equals.md) | planes/security, Bicep | — | Pester (`planes/security/tests/AvdSecurity.Tests.ps1`: per-operation `equals`, no `containsAny` or `anyOf`) |
 | 0052 | [`az policy assignment delete` rejects `--ids` and requires `--name` plus `--scope`](0052-policy-assignment-delete-scope.md) | planes/security, Cleanup | — | Pester (`planes/security/tests/AvdSecurity.Tests.ps1`: no `--ids`, mocked `az` args check) |
 | 0053 | [Subscription diagnostic-setting delete is eventually consistent in Step 4 leftover checks](0053-diagnostic-settings-delete-eventual-consistency.md) | planes/security, Cleanup | — | Pester (`planes/security/tests/AvdSecurity.Tests.ps1`: Step 4 bounded poll loop) |
+| 0054 | [Piping a cmdlet into `Select-Object -First 1` inside a `catch` block silently unwinds the caller with `$null`](0054-select-first-unwind-in-catch.md) | PowerShell, Detached runner | #232 | Pester (`DetachedRuns.Tests.ps1`: 2-blob mock + `Sync-AvdRunRecordStore` invocation check) |
+| 0055 | [Data-plane blob identities without `containers/read` fail `Get-AzStorageContainer` silently](0055-blob-data-only-container-client-and-prefix-sync.md) | RBAC, Storage, Detached runner | #230, #231, #234 | Pester (`DetachedRuns.Tests.ps1`: null container mock + `AVD_RECORDS_PREFIX` & zero-blob guards) |
 
 ## Template
 
