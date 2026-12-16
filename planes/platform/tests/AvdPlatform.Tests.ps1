@@ -120,13 +120,18 @@ Describe 'Contracts, outputs export, and bundle pin verification' {
         }
     }
 
-    It 'refuses pending SHA-256 digests when BundleDirectory is passed' {
+    It 'pins 64-hex SHA-256 digests and rejects mismatched zip digests' {
+        $pin = Get-Content -Path (Join-Path $planeRoot 'contracts/paging-python-pin.json') -Raw | ConvertFrom-Json
+        foreach ($appKey in @('intake', 'ack', 'guard')) {
+            $pin.apps.$appKey.sha256 | Should -Match '^[0-9a-f]{64}$'
+        }
+
         $scriptPath = Join-Path $planeRoot 'scripts/Install-AvdPlatformPaging.ps1'
         $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) "avd-platform-zip-$([guid]::NewGuid())"
         New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
         try {
             Set-Content -Path (Join-Path $tempDir 'func-paging-intake-python.zip') -Value 'stub'
-            { & $scriptPath -SubscriptionId '00000000-0000-0000-0000-000000000001' -ResourceGroupName 'rg-lab' -Location 'westus2' -BundleDirectory $tempDir -VerifyBundleOnly } | Should -Throw '*pending*'
+            { & $scriptPath -SubscriptionId '00000000-0000-0000-0000-000000000001' -ResourceGroupName 'rg-lab' -Location 'westus2' -BundleDirectory $tempDir -VerifyBundleOnly } | Should -Throw '*SHA-256 mismatch*'
         }
         finally {
             Remove-Item -Path $tempDir -Recurse -Force -ErrorAction SilentlyContinue

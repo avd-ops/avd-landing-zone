@@ -442,30 +442,69 @@ function Get-AvdRecordsDefaultPath {
 # =====================================================================
 # Records: the run store (seams first, then the sync, which is pure over them)
 # =====================================================================
+function Get-AvdRecordStoreContainerClient {
+  <# Resolves the 'records' BlobContainerClient via Get-AzStorageContainer, or directly via blob data-plane auth when containers/read is absent. #>
+  param([Parameter(Mandatory)] $Context)
+  $container = Get-AzStorageContainer -Name $script:RecordsContainer -Context $Context -ErrorAction SilentlyContinue
+  if ($container -and $container.BlobContainerClient) { return $container.BlobContainerClient }
+  $endpoint = if ($Context.PSObject.Properties['BlobEndPoint']) { $Context.BlobEndPoint } else { $null }
+  $token = if ($Context.PSObject.Properties['Track2OauthToken']) { $Context.Track2OauthToken } else { $null }
+  if ($endpoint -and $token) {
+    try {
+      $probeParams = @{ Container = $script:RecordsContainer; Context = $Context; ErrorAction = 'Stop' }
+      $blobCmd = Get-Command Get-AzStorageBlob -ErrorAction SilentlyContinue
+      if ($blobCmd -and $blobCmd.Parameters.ContainsKey('MaxCount')) { $probeParams.MaxCount = 1 }
+      $listed = @(Get-AzStorageBlob @probeParams | Where-Object { $_ })
+      if ($listed.Count -gt 0 -and $listed[0].PSObject.Properties['BlobClient'] -and $listed[0].BlobClient) {
+        $extType = $listed[0].BlobClient.GetType().Assembly.GetType('Azure.Storage.Blobs.Specialized.SpecializedBlobExtensions')
+        if ($extType) { return $extType::GetParentBlobContainerClient($listed[0].BlobClient) }
+      }
+      $svcType = 'Azure.Storage.Blobs.BlobServiceClient' -as [type]
+      if ($svcType) {
+        return $svcType::new([uri]$endpoint, $token).GetBlobContainerClient($script:RecordsContainer)
+      }
+    }
+    catch {
+      if ($_.Exception.Message -notmatch 'ContainerNotFound|does not exist|\(404\)') { throw }
+    }
+  }
+  throw "The run store has no '$($script:RecordsContainer)' container. Run Initialize-AvdRunStore.ps1 again to add it (it updates the store in place)."
+}
+
 function Get-AvdRecordStoreBlob {
   <# Name and ETag of blobs in the run store's records container (optionally filtered by Prefix). Throws when the container is missing or a queue prefix matches nothing. #>
   param(
     [Parameter(Mandatory)] $Context,
-    [string[]] $Prefix = @()
+    [string[]] $Prefix = @(),
+    $ContainerClient
   )
-  $container = Get-AzStorageContainer -Name $script:RecordsContainer -Context $Context -ErrorAction SilentlyContinue
-  if (-not $container) { throw "The run store has no '$($script:RecordsContainer)' container. Run Initialize-AvdRunStore.ps1 again to add it (it updates the store in place)." }
+  $containerClient = $ContainerClient
   $prefixes = @($Prefix | ForEach-Object { $_ -split ',' } | ForEach-Object { if ($null -ne $_) { $_.Trim() } } | Where-Object { $_ })
   if ($prefixes.Count -eq 0) { $prefixes = @('') }
   $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
   foreach ($p in $prefixes) {
     $listParams = @{ Container = $script:RecordsContainer; Context = $Context; ErrorAction = 'Stop' }
     if ($p) { $listParams.Prefix = $p }
-    $blobs = @(Get-AzStorageBlob @listParams | Where-Object { $_ -and (-not $p -or $_.Name.StartsWith($p, [System.StringComparison]::Ordinal)) })
-    if ($blobs.Count -eq 0 -and $container.BlobContainerClient -and $container.BlobContainerClient.PSObject.Methods['GetBlobs']) {
-      $bcc = $container.BlobContainerClient
-      $blobsAsm = $bcc.GetType().Assembly
-      $traitsType = $blobsAsm.GetType('Azure.Storage.Blobs.Models.BlobTraits')
-      $statesType = $blobsAsm.GetType('Azure.Storage.Blobs.Models.BlobStates')
-      $traitsNone = if ($traitsType) { [Enum]::Parse($traitsType, 'None') } else { 0 }
-      $statesNone = if ($statesType) { [Enum]::Parse($statesType, 'None') } else { 0 }
-      $sdkPrefix = if ($p) { $p } else { $null }
-      $blobs = @($bcc.GetBlobs($traitsNone, $statesNone, $sdkPrefix, [System.Threading.CancellationToken]::None) | Where-Object { $_ -and (-not $p -or $_.Name.StartsWith($p, [System.StringComparison]::Ordinal)) })
+    try {
+      $blobs = @(Get-AzStorageBlob @listParams | Where-Object { $_ -and (-not $p -or $_.Name.StartsWith($p, [System.StringComparison]::Ordinal)) })
+    }
+    catch {
+      if ($_.Exception.Message -match 'ContainerNotFound|does not exist|\(404\)') {
+        throw "The run store has no '$($script:RecordsContainer)' container. Run Initialize-AvdRunStore.ps1 again to add it (it updates the store in place)."
+      }
+      throw
+    }
+    if ($blobs.Count -eq 0) {
+      if (-not $containerClient) { $containerClient = Get-AvdRecordStoreContainerClient -Context $Context }
+      if ($containerClient -and $containerClient.PSObject.Methods['GetBlobs']) {
+        $blobsAsm = $containerClient.GetType().Assembly
+        $traitsType = $blobsAsm.GetType('Azure.Storage.Blobs.Models.BlobTraits')
+        $statesType = $blobsAsm.GetType('Azure.Storage.Blobs.Models.BlobStates')
+        $traitsNone = if ($traitsType) { [Enum]::Parse($traitsType, 'None') } else { 0 }
+        $statesNone = if ($statesType) { [Enum]::Parse($statesType, 'None') } else { 0 }
+        $sdkPrefix = if ($p) { $p } else { $null }
+        $blobs = @($containerClient.GetBlobs($traitsNone, $statesNone, $sdkPrefix, [System.Threading.CancellationToken]::None) | Where-Object { $_ -and (-not $p -or $_.Name.StartsWith($p, [System.StringComparison]::Ordinal)) })
+      }
     }
     if ($blobs.Count -eq 0 -and $p -like 'queue/*') {
       throw "No records blobs matched prefix '$p' in $($Context.StorageAccountName)/$($script:RecordsContainer)."
@@ -482,9 +521,10 @@ function Get-AvdRecordStoreBlob {
 
 function Read-AvdRecordStoreBlob {
   <# Downloads one blob to a file; returns its ETag. #>
-  param([Parameter(Mandatory)] $Context, [Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)][string] $Destination)
+  param([Parameter(Mandatory)] $Context, [Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)][string] $Destination, $ContainerClient)
   New-Item -ItemType Directory -Force -Path (Split-Path $Destination) | Out-Null
-  $client = (Get-AzStorageContainer -Name $script:RecordsContainer -Context $Context -ErrorAction Stop).BlobContainerClient.GetBlobClient($Name)
+  $cc = if ($ContainerClient) { $ContainerClient } else { Get-AvdRecordStoreContainerClient -Context $Context }
+  $client = $cc.GetBlobClient($Name)
   $r = $client.DownloadTo($Destination)
   "$($r.Headers.ETag)"
 }
@@ -495,8 +535,9 @@ function Write-AvdRecordStoreBlob {
     or If-None-Match * when it is new here. Returns the new ETag. Throws 'conflict' when another
     writer got there first (HTTP 412 or 409), so nothing is overwritten silently.
   #>
-  param([Parameter(Mandatory)] $Context, [Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)][string] $Path, [string] $ETag)
-  $client = (Get-AzStorageContainer -Name $script:RecordsContainer -Context $Context -ErrorAction Stop).BlobContainerClient.GetBlobClient($Name)
+  param([Parameter(Mandatory)] $Context, [Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)][string] $Path, [string] $ETag, $ContainerClient)
+  $cc = if ($ContainerClient) { $ContainerClient } else { Get-AvdRecordStoreContainerClient -Context $Context }
+  $client = $cc.GetBlobClient($Name)
   # Az.Accounts / Az.Storage isolate Azure.Core.dll in separate AssemblyLoadContexts; resolve request types from the BlobClient assembly first, falling back to loaded types for mocks.
   $blobsAsm = $client.GetType().Assembly
   $condType = $blobsAsm.GetType('Azure.Storage.Blobs.Models.BlobRequestConditions')
