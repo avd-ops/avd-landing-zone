@@ -312,12 +312,20 @@ Describe 'Host resource alerts read only what AVD Insights collects' {
   # The disk, memory and CPU alerts query Perf. They fire only for counters the AVD Insights data
   # collection rule sends, so a counter dropped from the rule would silence its alert without an error.
   BeforeAll {
-    $t = Get-CompiledTemplate 'parameters/dev.bicepparam'
-    $script:mon = Find-Deployment $t 'avdlz-monitoring'
-    $dcr = Find-Deployment $mon['properties']['template'] 'dcr-avd-insights'
+    $script:t = Get-CompiledTemplate 'parameters/dev.bicepparam'
+    $script:mon = Find-Deployment $script:t 'avdlz-monitoring'
+    $monVars = $script:mon['properties']['template']['variables']
+    $dcr = Find-Deployment $script:mon['properties']['template'] 'dcr-avd-insights'
     $script:counters = @($dcr['properties']['parameters']['dataCollectionRuleProperties']['value']['dataSources']['performanceCounters'] |
-        ForEach-Object { $_['counterSpecifiers'] })
-    $script:alerts = @($mon['properties']['template']['variables']['logAlerts'])
+        ForEach-Object {
+          $spec = $_['counterSpecifiers']
+          if ($spec -is [string] -and $spec -eq "[variables('perfCounters30sSpecifiers')]") {
+            $monVars['basePerfCounters30s']
+          } else {
+            $spec
+          }
+        })
+    $script:alerts = @($monVars['logAlerts'])
   }
   It 'has the low disk, low memory and high CPU alerts' {
     $alerts.name | Should -Contain 'host-low-disk'
@@ -332,6 +340,32 @@ Describe 'Host resource alerts read only what AVD Insights collects' {
       $hit = @($counters | Where-Object { $_ -like "\$object(*\$counter" -or $_ -like "\$object\$counter" })
       $hit.Count | Should -BeGreaterThan 0 -Because "$($a.name) reads $object\$counter"
     }
+  }
+  It 'wires optional dailyQuotaGb and collectProcessInputDelay on monitoring and drops the per-process counter in lab (#222)' {
+    $script:mon['properties']['parameters']['dailyQuotaGb']['value'] | Should -Be "[parameters('logDailyQuotaGb')]"
+    $script:mon['properties']['parameters']['collectProcessInputDelay']['value'] | Should -Be "[parameters('collectProcessInputDelay')]"
+    $script:t['parameters']['logDailyQuotaGb']['defaultValue'] | Should -Be '-1'
+    $script:t['parameters']['collectProcessInputDelay']['defaultValue'] | Should -BeTrue
+
+    $env:AVD_LOG_DAILY_QUOTA_GB = '0.5'
+    $env:AVD_COLLECT_PROCESS_INPUT_DELAY = 'false'
+    try {
+      $pDev = ((& $script:bicep build-params 'parameters/dev.bicepparam' --stdout | ConvertFrom-Json).parametersJson | ConvertFrom-Json).parameters
+      $pDev.logDailyQuotaGb.value | Should -Be '0.5'
+      $pDev.collectProcessInputDelay.value | Should -BeFalse
+    } finally {
+      $env:AVD_LOG_DAILY_QUOTA_GB = ''
+      $env:AVD_COLLECT_PROCESS_INPUT_DELAY = ''
+    }
+
+    $pLab = ((& $script:bicep build-params 'parameters/lab.bicepparam' --stdout | ConvertFrom-Json).parametersJson | ConvertFrom-Json).parameters
+    $pLab.logDailyQuotaGb.value | Should -Be '-1'
+    $pLab.collectProcessInputDelay.value | Should -BeFalse
+
+    $monVars = $script:mon['properties']['template']['variables']
+    $monVars['basePerfCounters30s'] | Should -Contain '\User Input Delay per Session(*)\Max Input Delay'
+    $monVars['basePerfCounters30s'] | Should -Not -Contain '\User Input Delay per Process(*)\Max Input Delay'
+    $monVars['perfCounters30sSpecifiers'] | Should -Match "if\(parameters\('collectProcessInputDelay'\), concat\(variables\('basePerfCounters30s'\), createArray\('\\User Input Delay per Process\(\*\)\\Max Input Delay'\)\), variables\('basePerfCounters30s'\)\)"
   }
 }
 

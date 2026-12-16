@@ -46,6 +46,8 @@ param enableProfileBackup = false
 
 // ---- Operations & governance ----
 param logRetentionDays = 30
+param logDailyQuotaGb = empty(readEnvironmentVariable('AVD_LOG_DAILY_QUOTA_GB', '')) ? '-1' : readEnvironmentVariable('AVD_LOG_DAILY_QUOTA_GB', '')
+param collectProcessInputDelay = empty(readEnvironmentVariable('AVD_COLLECT_PROCESS_INPUT_DELAY', '')) ? false : bool(readEnvironmentVariable('AVD_COLLECT_PROCESS_INPUT_DELAY', ''))
 param enableDefenderForCloud = false
 param alertEmailAddresses = empty(readEnvironmentVariable('AVD_ALERT_EMAIL', ''))
   ? []

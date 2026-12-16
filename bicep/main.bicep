@@ -213,6 +213,12 @@ param scalingTimeZone string = 'UTC'
 @description('Log Analytics retention in days.')
 param logRetentionDays int = 90
 
+@description('Daily ingestion quota in GB for the AVD Insights Log Analytics workspace as a decimal string (-1 = uncapped).')
+param logDailyQuotaGb string = '-1'
+
+@description('Collect User Input Delay per Process(*) every 30s in the AVD Insights DCR. Set false in dev/lab to trim Perf ingestion while keeping User Input Delay per Session(*) and all alert counters.')
+param collectProcessInputDelay bool = true
+
 @description('Email addresses for alerts and budget notifications.')
 param alertEmailAddresses string[] = []
 
@@ -586,6 +592,8 @@ module monitoring 'modules/monitoring.bicep' = {
     baseName: baseName
     logAnalyticsName: names.logAnalytics
     retentionInDays: logRetentionDays
+    dailyQuotaGb: logDailyQuotaGb
+    collectProcessInputDelay: collectProcessInputDelay
     alertEmailAddresses: alertEmailAddresses
     deployTripwires: deployTripwires
     tripwireSecretName: tripwireSecretName
