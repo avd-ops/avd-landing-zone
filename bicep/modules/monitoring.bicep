@@ -6,6 +6,13 @@ param tags object
 param baseName string
 param logAnalyticsName string
 param retentionInDays int
+
+@description('Daily ingestion quota in GB for the AVD Insights Log Analytics workspace as a decimal string (-1 = uncapped). Note: 1 session host with default Perf counters ingests ~90-130 MB/day, so a 0.05 GB cap stops all billable tables including WVD* until reset.')
+param dailyQuotaGb string = '-1'
+
+@description('Collect the high-volume User Input Delay per Process(*) counter every 30s. Set false in dev/lab to trim Perf ingestion while keeping User Input Delay per Session(*) and all alert counters.')
+param collectProcessInputDelay bool = true
+
 param alertEmailAddresses string[]
 param deployTripwires bool = false
 
@@ -24,6 +31,7 @@ module workspace 'br/public:avm/res/operational-insights/workspace:0.16.1' = {
     tags: tags
     skuName: 'PerGB2018'
     dataRetention: retentionInDays
+    dailyQuotaGb: dailyQuotaGb
     forceCmkForQuery: false
     features: {
       disableLocalAuth: true
@@ -32,7 +40,28 @@ module workspace 'br/public:avm/res/operational-insights/workspace:0.16.1' = {
 }
 
 // AVD Insights only recognizes DCRs whose name starts with "microsoft-avdi-".
-// Counters and event logs follow the Microsoft-published AVD Insights set.
+// Counters and event logs follow the Microsoft-published AVD Insights set; the per-process input delay
+// counter is optional so dev/lab environments can trim ingestion without losing session delay or alert counters.
+var basePerfCounters30s = [
+  '\\LogicalDisk(C:)\\Avg. Disk Queue Length'
+  '\\LogicalDisk(C:)\\Current Disk Queue Length'
+  '\\Memory\\Available Mbytes'
+  '\\Memory\\Page Faults/sec'
+  '\\Memory\\Pages/sec'
+  '\\Memory\\% Committed Bytes In Use'
+  '\\PhysicalDisk(*)\\Avg. Disk Queue Length'
+  '\\PhysicalDisk(*)\\Avg. Disk sec/Read'
+  '\\PhysicalDisk(*)\\Avg. Disk sec/Transfer'
+  '\\PhysicalDisk(*)\\Avg. Disk sec/Write'
+  '\\Processor Information(_Total)\\% Processor Time'
+  '\\User Input Delay per Session(*)\\Max Input Delay'
+  '\\RemoteFX Network(*)\\Current TCP RTT'
+  '\\RemoteFX Network(*)\\Current UDP Bandwidth'
+]
+var perfCounters30sSpecifiers = collectProcessInputDelay
+  ? concat(basePerfCounters30s, ['\\User Input Delay per Process(*)\\Max Input Delay'])
+  : basePerfCounters30s
+
 module avdInsightsDcr 'br/public:avm/res/insights/data-collection-rule:0.11.0' = {
   name: 'dcr-avd-insights'
   params: {
@@ -48,23 +77,7 @@ module avdInsightsDcr 'br/public:avm/res/insights/data-collection-rule:0.11.0' =
             name: 'perfCounters30s'
             streams: ['Microsoft-Perf']
             samplingFrequencyInSeconds: 30
-            counterSpecifiers: [
-              '\\LogicalDisk(C:)\\Avg. Disk Queue Length'
-              '\\LogicalDisk(C:)\\Current Disk Queue Length'
-              '\\Memory\\Available Mbytes'
-              '\\Memory\\Page Faults/sec'
-              '\\Memory\\Pages/sec'
-              '\\Memory\\% Committed Bytes In Use'
-              '\\PhysicalDisk(*)\\Avg. Disk Queue Length'
-              '\\PhysicalDisk(*)\\Avg. Disk sec/Read'
-              '\\PhysicalDisk(*)\\Avg. Disk sec/Transfer'
-              '\\PhysicalDisk(*)\\Avg. Disk sec/Write'
-              '\\Processor Information(_Total)\\% Processor Time'
-              '\\User Input Delay per Process(*)\\Max Input Delay'
-              '\\User Input Delay per Session(*)\\Max Input Delay'
-              '\\RemoteFX Network(*)\\Current TCP RTT'
-              '\\RemoteFX Network(*)\\Current UDP Bandwidth'
-            ]
+            counterSpecifiers: perfCounters30sSpecifiers
           }
           {
             name: 'perfCounters60s'
