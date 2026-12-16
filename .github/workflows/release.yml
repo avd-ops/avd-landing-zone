@@ -10,7 +10,7 @@ permissions: {}
 
 jobs:
   release:
-    uses: avd-ops/avd-ops/.github/workflows/reusable-release.yml@5f4d8a80c0402a8e6917c3a4939ab8393309cae2 # main
+    uses: avd-ops/avd-ops/.github/workflows/reusable-release.yml@197a6c19312a1844573597c04faf0f1a5684d7ff # main
     with:
       default-branch: 'master'
     permissions:
