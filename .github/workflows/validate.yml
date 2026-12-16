@@ -137,8 +137,8 @@ jobs:
         run: shellcheck scripts/deploy/deploy.sh .claude/hooks/session-start.sh .githooks/pre-commit build/snapshot-diff.sh
 
   # Runs anywhere (avd-ops docs/run-anywhere.md, decision 0006): the whole Pester suite (unit tests,
-  # offline scenarios, template guards) on macOS and Windows, with deploy.sh in Homebrew bash on macOS
-  # (stock /bin/bash 3.2 must stop with a clear message) and in Git Bash on Windows.
+  # offline scenarios, template guards) in Git Bash on Windows. The macOS run moves to release.yml
+  # (runs on v* release tags and workflow_dispatch instead of every PR).
   tests-other-os:
     name: Tests on ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -146,18 +146,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS, os: macos-latest, bicep: bicep-osx-arm64 }
           - { name: Windows, os: windows-latest, bicep: bicep-win-x64.exe }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Stock macOS bash stops with a clear message
-        if: runner.os == 'macOS'
-        run: |
-          set +e
-          out=$(/bin/bash ./scripts/deploy/deploy.sh -p parameters/dev.bicepparam -l northcentralus 2>&1); code=$?
-          echo "$out"
-          [ "$code" -eq 1 ] && grep -q 'needs Bash 4 or later' <<<"$out"
 
       - name: Pick the bash under test, install Bicep
         shell: pwsh
@@ -166,19 +157,12 @@ jobs:
         run: |
           $bin = Join-Path $env:RUNNER_TEMP 'bin'
           New-Item -ItemType Directory -Path $bin -Force | Out-Null
-          if ($IsMacOS) {
-            if (-not (Test-Path "$(brew --prefix)/bin/bash")) { brew install bash }
-            $bash = "$(brew --prefix)/bin/bash"
-            $bicep = Join-Path $bin 'bicep'
-          } else {
-            # Git Bash first on PATH, so scripts that call bash (host rotation) get it rather than WSL.
-            $bash = "$env:ProgramFiles\Git\bin\bash.exe"
-            "$env:ProgramFiles\Git\bin" >> $env:GITHUB_PATH
-            $bicep = Join-Path $bin 'bicep.exe'
-          }
+          # Git Bash first on PATH, so scripts that call bash (host rotation) get it rather than WSL.
+          $bash = "$env:ProgramFiles\Git\bin\bash.exe"
+          "$env:ProgramFiles\Git\bin" >> $env:GITHUB_PATH
+          $bicep = Join-Path $bin 'bicep.exe'
           "AVDLZ_TEST_BASH=$bash" >> $env:GITHUB_ENV
           Invoke-WebRequest -UseBasicParsing -OutFile $bicep "https://github.com/Azure/bicep/releases/download/$env:BICEP_VERSION/$env:BICEP_ASSET"
-          if ($IsMacOS) { chmod +x $bicep }
           & $bicep --version
           $bin >> $env:GITHUB_PATH
 
