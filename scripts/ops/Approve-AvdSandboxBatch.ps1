@@ -63,9 +63,13 @@ $approval | ConvertTo-Json -Depth 5 | Set-Content -Path $path -Encoding utf8NoBO
 if ($store) { Save-AvdRunRecordStore -Store $store }
 $effectiveGuardSub = $GuardSubscriptionId
 if (-not $Local -and $effectiveGuardSub) {
-  $guardStore = Get-AvdGuardStoreName -SubscriptionId $effectiveGuardSub
-  $gCtx = New-AzStorageContext -StorageAccountName $guardStore -UseConnectedAccount
-  $null = Set-AzStorageBlobContent -File $path -Container 'approvals' -Blob "$($batch.batchId)/approval.json" -Context $gCtx -Force -ErrorAction Stop
-  Write-Host "Uploaded approval to guard approvals store ($guardStore/approvals/$($batch.batchId)/approval.json)." -ForegroundColor DarkGray
+  if ($Via -eq 'cloudshell') {
+    $guardStore = Get-AvdGuardStoreName -SubscriptionId $effectiveGuardSub
+    $gCtx = New-AzStorageContext -StorageAccountName $guardStore -UseConnectedAccount
+    $null = Set-AzStorageBlobContent -File $path -Container 'approvals' -Blob "$($batch.batchId)/approval.json" -Context $gCtx -Force -ErrorAction Stop
+    Write-Host "Uploaded approval to guard approvals store ($guardStore/approvals/$($batch.batchId)/approval.json)." -ForegroundColor DarkGray
+  } else {
+    Write-Host "Skipping guard approvals upload (-Via $Via): guard approvals container is operator-writable only (-Via cloudshell)." -ForegroundColor DarkGray
+  }
 }
 Write-Host ('Approved: batch {0} at ${1:N2}, by {2} via {3}. Recorded in {4}' -f $batch.batchId, $batch.total, $ApprovedBy, $Via, $path) -ForegroundColor Green
