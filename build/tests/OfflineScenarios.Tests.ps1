@@ -56,6 +56,9 @@ Describe 'Post-deployment: preflight, demo and cleanup' {
     $out | Should -Match '\[PASS \] avdlzddemo-001 Credential Guard running'
     $out | Should -Match 'RESULT host-baseline-drift host-baseline-local-admins=unknown,host-baseline-vbs-running=gap named=True failures=0'
   }
+  It 'skips all Microsoft Graph calls in Deploy-AvdDemo and Remove-AvdDemo with -SkipTenant' {
+    $out | Should -Match 'RESULT demo-skiptenant deployExit=0 removeExit=0 graphCalls=0 deployReady=True removeReady=True'
+  }
   It 'keeps the demo record when the device cleanup fails, so a rerun finishes it (lesson 0029)' { $out | Should -Match 'RESULT device-retry kept=True named=True rerunDeleted=True recordGone=True' }
   It 'changes nothing when removing the landing zone with -WhatIf' { $out | Should -Match 'RESULT remove-lz-whatif changes=0' }
   It 'refuses to remove the landing zone, the last copy of its profiles and logs, without -DiscardLastCopy, even with -Force (decision 0016)' { $out | Should -Match 'RESULT remove-lz-refused named=True changes=0' }

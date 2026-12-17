@@ -133,25 +133,30 @@ Describe 'WDOT run verification' {
 }
 
 Describe 'Golden image validation' {
-  It 'allows the AIB Packer WinRM build account when build.bicep runs validation as SYSTEM' {
+  It 'allows the AIB Packer WinRM build account and runs pre-Sysprep and post-Sysprep validation' {
     $bicep = Get-Content (Join-Path $root 'bicep/images/build.bicep') -Raw
     $bicep | Should -Match "-BuildAccount @\(\\'packer\\'\)"
+    $bicep | Should -Match "golden-image-pre-sysprep"
+    $bicep | Should -Match "\$\{validateCall\} -PostSysprep"
     (Get-Command Test-AvdGoldenImage).Parameters.ContainsKey('BuildAccount') | Should -BeTrue
+    (Get-Command Test-AvdGoldenImage).Parameters.ContainsKey('PostSysprep') | Should -BeTrue
   }
-  It 'fails no-extra-local-accounts without -BuildAccount and passes with -BuildAccount @(''packer'')' {
+  It 'handles no-extra-local-accounts, zero WUA history, M365 SCA policy, and -PostSysprep update reset' {
+    $reg = @{
+      DisplayVersion = '24H2'; UBR = 10251; CurrentBuild = 26100
+      SharedComputerLicensing = '1'; AllowStorageSenseGlobal = 0
+      fEnableTimeZoneRedirection = 1; MaxDisconnectionTime = 28800000
+      NoAutoUpdate = 1; enableautomaticupdates = 0
+      WdotResult = 'Succeeded'; WdotCommit = $lock.commit; WdotProfileSha256 = $lock.profileSha256
+    }
     function Get-LocalUser {
       [pscustomobject]@{ Name = 'Administrator'; Enabled = $false }
       [pscustomobject]@{ Name = 'packer'; Enabled = $true }
     }
     function Get-AvdRegistryValue {
       param($Key, $Name)
-      @{
-        DisplayVersion = '24H2'; UBR = 10251; CurrentBuild = 26100
-        SharedComputerLicensing = '1'; AllowStorageSenseGlobal = 0
-        fEnableTimeZoneRedirection = 1; MaxDisconnectionTime = 28800000
-        NoAutoUpdate = 1; enableautomaticupdates = 0
-        WdotResult = 'Succeeded'; WdotCommit = $lock.commit; WdotProfileSha256 = $lock.profileSha256
-      }[$Name]
+      if ($Key -like '*licensing*' -and $Name -eq 'SharedComputerLicensing') { return $reg['SharedComputerLicensingPolicy'] }
+      $reg[$Name]
     }
     function Test-Path { param($Path) $Path -like '*frx.exe' }
     function Get-Item { param($Path) [pscustomobject]@{ VersionInfo = [pscustomobject]@{ ProductVersion = '2.9.8884.27471' } } }
@@ -162,7 +167,11 @@ Describe 'Golden image validation' {
       $s | Add-Member ScriptMethod CreateUpdateSearcher {
         $u = [pscustomobject]@{}
         $u | Add-Member ScriptMethod GetTotalHistoryCount { 0 }
-        $u | Add-Member ScriptMethod QueryHistory { param($a, $b) @() }
+        $u | Add-Member ScriptMethod QueryHistory {
+          param($a, $b)
+          if ($b -le 0) { throw [System.Runtime.InteropServices.COMException]::new('Exception from HRESULT: 0x80240007', -2145124345) }
+          @()
+        }
         $u
       }
       $s
@@ -177,8 +186,23 @@ Describe 'Golden image validation' {
     try {
       $without = @(Test-AvdGoldenImage @common)
       ($without | Where-Object { $_ -match '^RESULT no-extra-local-accounts ' }) | Should -Match '^RESULT no-extra-local-accounts Fail extra=packer '
+      ($without | Where-Object { $_ -match '^RESULT no-failed-updates ' }) | Should -Match '^RESULT no-failed-updates Pass history=0 failed=0'
       $with = @(Test-AvdGoldenImage @common -BuildAccount 'packer')
       ($with | Where-Object { $_ -match '^RESULT no-extra-local-accounts ' }) | Should -Match '^RESULT no-extra-local-accounts Pass '
+
+      # Policy fallback passes m365-shared-activation when ClickToRun Configuration lacks the key; neither set fails.
+      $reg['SharedComputerLicensing'] = $null; $reg['SharedComputerLicensingPolicy'] = 1
+      (@(Test-AvdGoldenImage @common -BuildAccount 'packer') | Where-Object { $_ -match '^RESULT m365-shared-activation ' }) | Should -Match '^RESULT m365-shared-activation Pass '
+      $reg['SharedComputerLicensingPolicy'] = $null
+      (@(Test-AvdGoldenImage @common -BuildAccount 'packer') | Where-Object { $_ -match '^RESULT m365-shared-activation ' }) | Should -Match '^RESULT m365-shared-activation Fail '
+      $reg['SharedComputerLicensing'] = '1'
+
+      # NoAutoUpdate=0 fails pre-Sysprep and passes under -PostSysprep, while Office enableautomaticupdates!=0 still fails.
+      $reg['NoAutoUpdate'] = 0
+      (@(Test-AvdGoldenImage @common -BuildAccount 'packer') | Where-Object { $_ -match '^RESULT automatic-updates-off ' }) | Should -Match '^RESULT automatic-updates-off Fail NoAutoUpdate=0 '
+      (@(Test-AvdGoldenImage @common -BuildAccount 'packer' -PostSysprep) | Where-Object { $_ -match '^RESULT automatic-updates-off ' }) | Should -Match '^RESULT automatic-updates-off Pass NoAutoUpdate=0 '
+      $reg['enableautomaticupdates'] = 1
+      (@(Test-AvdGoldenImage @common -BuildAccount 'packer' -PostSysprep) | Where-Object { $_ -match '^RESULT automatic-updates-off ' }) | Should -Match '^RESULT automatic-updates-off Fail '
     }
     finally {
       $env:ProgramFiles = $savedProgramFiles

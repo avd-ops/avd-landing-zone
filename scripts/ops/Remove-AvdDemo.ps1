@@ -62,6 +62,8 @@ param(
   # copy of what was run there (run journals in ~/avdlz-runs), so it needs -DiscardLastCopy too.
   [switch] $IncludeJumpbox,
   [switch] $KeepDevices,
+  # Skip Microsoft Graph device and deleted-app cleanup (unattended runs with no Graph identity).
+  [switch] $SkipTenant,
   [switch] $ResetDefender,
   # Skip confirmations (including the typed confirmation for -IncludeLandingZone).
   [switch] $Force,
@@ -195,7 +197,7 @@ if (-not $demoHosts.Count -and $demoRecord -and -not $KeepDevices) {
 }
 Remove-AvdResourceGroupIfPresent -Name $lz.ResourceGroups.Demo
 $script:DeviceCleanupIncomplete = $false
-if (-not $KeepDevices) { Remove-AvdDevice -ComputerName $demoHosts }
+if (-not $KeepDevices -and -not $SkipTenant) { Remove-AvdDevice -ComputerName $demoHosts }
 if ($demoRecord -and $script:DeviceCleanupIncomplete) {
   Add-AvdCheckResult 'Deployments' $demoDeployment 'Warn' -Detail 'Kept: it names the demo hosts whose device objects are left.' -Remediation 'Run this script again to finish the device cleanup.'
 }
@@ -341,11 +343,12 @@ if ($ResetDefender) {
   }
 }
 
-if (-not $KeepDevices) { Remove-AvdDevice -ComputerName $lzHosts }
+if (-not $KeepDevices -and -not $SkipTenant) { Remove-AvdDevice -ComputerName $lzHosts }
 
 if ($lz.StorageFqdn) {
   Write-AvdSection 'Entra ID'
-  Remove-AvdStorageAppLeftover -StorageFqdn $lz.StorageFqdn
+  if ($SkipTenant) { Add-AvdCheckResult 'Entra ID' 'Storage account deleted items' 'Skip' -Detail '-SkipTenant' }
+  else { Remove-AvdStorageAppLeftover -StorageFqdn $lz.StorageFqdn }
 }
 
 if ($lz.KeyVault) {
