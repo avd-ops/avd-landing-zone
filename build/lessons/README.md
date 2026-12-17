@@ -62,6 +62,7 @@ Add a lesson whenever a real run fails for a reason the tests didn't catch. The 
 | 0054 | [Piping a cmdlet into `Select-Object -First 1` inside a `catch` block silently unwinds the caller with `$null`](0054-select-first-unwind-in-catch.md) | PowerShell, Detached runner | #232 | Pester (`DetachedRuns.Tests.ps1`: 2-blob mock + `Sync-AvdRunRecordStore` invocation check) |
 | 0055 | [Data-plane blob identities without `containers/read` fail `Get-AzStorageContainer` silently](0055-blob-data-only-container-client-and-prefix-sync.md) | RBAC, Storage, Detached runner | #230, #231, #234 | Pester (`DetachedRuns.Tests.ps1`: null container mock + `AVD_RECORDS_PREFIX` & zero-blob guards) |
 | 0056 | [AIB post-Sysprep validation quirks (`0x80240007`, `NoAutoUpdate=0`, M365 SCA) and `Deploy-AvdDemo -SkipTenant`](0056-aib-post-sysprep-validation-and-demo-skip-tenant.md) | Image pipeline, Demo | — | Pester (`ImageScripts.Tests.ps1`) + Offline scenario (`PostDeployment`: `demo-skiptenant`) |
+| 0057 | [`Get-AvdLandingZone` and `Find-AvdLandingZone` swallowed `Get-AzResourceGroup` auth errors](0057-get-avdlz-swallowed-rg-auth-error.md) | Ops scripts, Demo | — | Pester (`AvdLandingZone.Tests.ps1`: `Find-AvdLandingZone and Get-AvdLandingZone error propagation`) |
 
 ## Template
 

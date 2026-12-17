@@ -1179,3 +1179,27 @@ Describe 'Assert-AvdModule (-Fix)' {
     Should -Invoke -ModuleName AvdLandingZone Install-PSResource -Times 1 -ParameterFilter { $Name -eq 'Microsoft.Graph.Authentication' -and $Scope -eq 'CurrentUser' -and $TrustRepository }
   }
 }
+
+Describe 'Find-AvdLandingZone and Get-AvdLandingZone error propagation' {
+  BeforeAll {
+    function global:Get-AzContext { [pscustomobject]@{ Subscription = [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000001' }; Tenant = [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000002' } } }
+    function global:Get-AzResourceGroup { [CmdletBinding()] param($Name) }
+  }
+  AfterAll { 'Get-AzContext', 'Get-AzResourceGroup' | ForEach-Object { Remove-Item "function:global:$_" -ErrorAction SilentlyContinue } }
+
+  It 'surfaces Get-AzResourceGroup errors instead of reporting every resource group absent (lesson 0057)' {
+    Mock -ModuleName AvdLandingZone Get-AzResourceGroup { Write-Error 'ClientAssertionCredential authentication failed' }
+
+    { Find-AvdLandingZone } | Should -Throw '*ClientAssertionCredential*'
+    { Get-AvdLandingZone -NamePrefix avdlz -Environment dev } | Should -Throw '*ClientAssertionCredential*'
+  }
+
+  It 'returns empty/absent cleanly when Get-AzResourceGroup returns no resource groups' {
+    Mock -ModuleName AvdLandingZone Get-AzResourceGroup { @() }
+
+    @(Find-AvdLandingZone).Count | Should -Be 0
+    $lz = Get-AvdLandingZone -NamePrefix avdlz -Environment dev
+    $lz.RgExists.Network | Should -BeFalse
+    $lz.RgExists.Hosts | Should -BeFalse
+  }
+}
