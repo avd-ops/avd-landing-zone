@@ -156,7 +156,7 @@ Describe 'Golden image pipeline templates' {
     $raw | Should -Match 'nsg-image-build'
   }
 
-  It 'defines a Generation 2, Trusted Launch image with accelerated networking, and federates the build identity to the images environment only' {
+  It 'defines a Generation 2, Trusted Launch image with accelerated networking and NVMe disk controllers, and federates the build identity to the images environment only' {
     $t = Get-CompiledTemplate 'parameters/images.bicepparam'
     $g = Find-Deployment $t 'avdlz-images-gallery'
     $res = $g['properties']['template']['resources']; if ($res -is [System.Collections.IDictionary]) { $res = @($res.Values) }
@@ -165,6 +165,7 @@ Describe 'Golden image pipeline templates' {
     $f = @{}; foreach ($x in $def['properties']['features']) { $f[$x['name']] = $x['value'] }
     $f['SecurityType'] | Should -Be 'TrustedLaunch'
     $f['IsAcceleratedNetworkSupported'] | Should -Be 'True'
+    $f['DiskControllerTypes'] | Should -Be 'SCSI, NVMe'
     $fed = @($res | Where-Object { $_['type'] -eq 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials' })[0]
     $fed['properties']['subject'] | Should -Match 'environment:images'
   }

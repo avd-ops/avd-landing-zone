@@ -45,6 +45,10 @@ resource definition 'Microsoft.Compute/galleries/images@2024-03-03' = {
         name: 'IsAcceleratedNetworkSupported'
         value: 'True'
       }
+      {
+        name: 'DiskControllerTypes'
+        value: 'SCSI, NVMe'
+      }
     ]
     description: 'Windows 11 Enterprise multi-session 24H2 with Microsoft 365 Apps, patched and optimized (WDOT).'
   }
