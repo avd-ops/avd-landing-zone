@@ -299,4 +299,38 @@ Describe 'Detached ACI entrypoint contract' {
       $blobs[0].name | Should -Be 'queue/2026-12/b20261215-0001/batch.json'
     }
   }
+
+  It 'normalizes quoted list ETags against unquoted download ETags and reuses one ContainerClient' {
+    $recTmp = Join-Path ([IO.Path]::GetTempPath()) "recetag-$([guid]::NewGuid().ToString('N'))"
+    try {
+      InModuleScope 'AvdSpend' -Parameters @{ RecDir = $recTmp } {
+        $fakeContainer = [pscustomobject]@{ Name = 'records'; BlobContainerClient = [pscustomobject]@{ tag = 'cc' } }
+        Mock Get-AzStorageContainer { $fakeContainer }
+        Mock Get-AzStorageBlob {
+          @(
+            [pscustomobject]@{ Name = 'azure-personal/2026-12/a.json'; BlobProperties = [pscustomobject]@{ ETag = '"0xAAA"' } },
+            [pscustomobject]@{ Name = 'azure-personal/2026-12/b.json'; BlobProperties = [pscustomobject]@{ ETag = '"0xBBB"' } }
+          )
+        }
+        Mock Read-AvdRecordStoreBlob {
+          param($Context, $Name, $Destination, $ContainerClient)
+          New-Item -ItemType Directory -Force -Path (Split-Path $Destination) | Out-Null
+          Set-Content -LiteralPath $Destination -Value "{`"name`":`"$Name`"}"
+          if ($Name -like '*a.json') { '0xAAA' } else { '0xBBB' }
+        }
+        $ctx = [pscustomobject]@{ StorageAccountName = 'avdlzrunstest' }
+        $first = @(Sync-AvdRunRecordStore -Direction Pull -RecordsPath $RecDir -Context $ctx -Prefix @('azure-personal/'))
+        $first.Count | Should -Be 2
+        Should -Invoke Get-AzStorageContainer -Times 1 -Exactly
+        Should -Invoke Read-AvdRecordStoreBlob -Times 2 -Exactly
+
+        $second = @(Sync-AvdRunRecordStore -Direction Pull -RecordsPath $RecDir -Context $ctx -Prefix @('azure-personal/'))
+        $second.Count | Should -Be 0
+        Should -Invoke Read-AvdRecordStoreBlob -Times 2 -Exactly
+      }
+    }
+    finally {
+      Remove-Item -LiteralPath $recTmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
 }

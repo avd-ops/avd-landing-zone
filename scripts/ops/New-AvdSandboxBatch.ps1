@@ -194,8 +194,9 @@ else {
     if ($Json) { $subId = (& { (Initialize-AvdAzContext -SubscriptionId $SubscriptionId -Fix:$Fix).Subscription.Id } 6>$null) }
     else { $subId = (Initialize-AvdAzContext -SubscriptionId $SubscriptionId -Fix:$Fix).Subscription.Id }
   }
-  if ($Json) { $store = (& { Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $RunStoreSubscriptionId -Local:$Local } 6>$null) }
-  else { $store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $RunStoreSubscriptionId -Local:$Local }
+  $openPrefix = if ($Sandbox -and -not $env:AVD_RECORDS_PREFIX) { @("$Sandbox/") } else { @() }
+  if ($Json) { $store = (& { Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $RunStoreSubscriptionId -Prefix $openPrefix -Local:$Local } 6>$null) }
+  else { $store = Open-AvdRunRecordStore -RecordsPath $RecordsPath -SubscriptionId $subId -RunStoreSubscriptionId $RunStoreSubscriptionId -Prefix $openPrefix -Local:$Local }
   $openSpendRuns = @(Get-AvdSpendRun -RecordsPath $RecordsPath -Sandbox $Sandbox | Where-Object { $_.status -in 'open', 'leftovers' })
   if ($MonthToDate -lt 0) {
     if (-not $Json) { Write-Host 'Reading month-to-date cost from Cost Management ...' -ForegroundColor DarkGray }
@@ -340,9 +341,15 @@ if (-not $DryRun) {
     $private = @(Test-AvdSpendPrivateValue $batchJson)
     if ($private.Count) { throw "An item holds $($private -join ' and ') (in its commands or text). Replace it with a variable the command reads at run time, then rebuild." }
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $batchJson | Set-Content -Path (Join-Path $dir 'batch.json') -Encoding utf8NoBOM
-    Hide-AvdSpendId ($md -join "`n") | Set-Content -Path (Join-Path $dir 'batch.md') -Encoding utf8NoBOM
-    Save-AvdRunRecordStore -Store $store
+    $batchJsonPath = Join-Path $dir 'batch.json'
+    $batchMdPath = Join-Path $dir 'batch.md'
+    $batchJson | Set-Content -Path $batchJsonPath -Encoding utf8NoBOM
+    Hide-AvdSpendId ($md -join "`n") | Set-Content -Path $batchMdPath -Encoding utf8NoBOM
+    $batchOnly = @(
+      ([IO.Path]::GetRelativePath($RecordsPath, $batchJsonPath) -replace '\\', '/'),
+      ([IO.Path]::GetRelativePath($RecordsPath, $batchMdPath) -replace '\\', '/')
+    )
+    Save-AvdRunRecordStore -Store $store -Only $batchOnly
   }
   if (-not $Json) { Write-AvdSpendSummary $md }
   if ($env:GITHUB_OUTPUT -and $batch.groups.Count) { Add-Content -Path $env:GITHUB_OUTPUT -Value "batch_id=$($batch.batchId)" }

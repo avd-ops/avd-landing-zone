@@ -200,6 +200,14 @@ Describe 'Records store sync' {
     'x' | Set-Content (Join-Path $A 'q/results-G1.json'); 'y' | Set-Content (Join-Path $A 'q/other.json')
     @(Sync-AvdRunRecordStore -Direction Push -RecordsPath $A -Context 'x' -Only 'q/results-G1.json').name | Should -Be 'q/results-G1.json'
   }
+  It 'treats quoted and unquoted ETags identically on Pull so warm sync skips unchanged blobs' {
+    $script:Blobs['q/batch.json'] = @{ etag = '"0x1234"'; content = '{"id":"b1"}' }
+    @(Sync-AvdRunRecordStore -Direction Pull -RecordsPath $A -Context 'x').action | Should -Be 'pulled'
+    $stPath = Join-Path $A '.records-state.json'
+    $st = Get-Content -LiteralPath $stPath -Raw | ConvertFrom-Json -AsHashtable
+    $st['q/batch.json'].etag | Should -Be '0x1234'
+    @(Sync-AvdRunRecordStore -Direction Pull -RecordsPath $A -Context 'x').Count | Should -Be 0
+  }
   It 'does nothing in -Local mode' {
     { Save-AvdRunRecordStore -Store ([pscustomobject]@{ path = $A; context = $null; local = $true }) } | Should -Not -Throw
     $script:Blobs.Count | Should -Be 0
