@@ -215,14 +215,52 @@ Describe 'Microsoft Graph scopes (decision 0016)' {
 }
 
 Describe 'Test-AvdAppIdentity' {
-  It 'is true for a service principal or managed identity sign-in (a CI runner)' {
+  It 'is true for a service principal, managed identity, ClientAssertion, or AccessToken sign-in (a CI runner)' {
     Test-AvdAppIdentity -Context ([pscustomobject]@{ Account = [pscustomobject]@{ Type = 'ServicePrincipal' } }) | Should -BeTrue
     Test-AvdAppIdentity -Context ([pscustomobject]@{ Account = [pscustomobject]@{ Type = 'ManagedService' } }) | Should -BeTrue
+    Test-AvdAppIdentity -Context ([pscustomobject]@{ Account = [pscustomobject]@{ Type = 'ClientAssertion' } }) | Should -BeTrue
+    Test-AvdAppIdentity -Context ([pscustomobject]@{ Account = [pscustomobject]@{ Type = 'AccessToken' } }) | Should -BeTrue
   }
   It 'is false for a person, and for a context without an account (ARM omits it)' {
     Test-AvdAppIdentity -Context ([pscustomobject]@{ Account = [pscustomobject]@{ Type = 'User' } }) | Should -BeFalse
     Test-AvdAppIdentity -Context ([pscustomobject]@{ Tenant = [pscustomobject]@{ Id = 't' } }) | Should -BeFalse
     Test-AvdAppIdentity -Context $null | Should -BeFalse
+  }
+}
+
+Describe 'Connect-AvdGraph app identity' {
+  BeforeAll {
+    function global:Get-AzContext { }
+    function global:Get-AzAccessToken { param($ResourceTypeName, $ResourceUrl, $ErrorAction) }
+    function global:Get-MgContext { }
+    function global:Connect-MgGraph { param($AccessToken, $Environment, [switch]$NoWelcome, $ErrorAction) }
+  }
+  AfterAll { 'Get-AzContext', 'Get-AzAccessToken', 'Get-MgContext', 'Connect-MgGraph' | ForEach-Object { Remove-Item "function:global:$_" -ErrorAction SilentlyContinue } }
+
+  BeforeEach {
+    Mock -ModuleName AvdLandingZone Assert-AvdModule {}
+    Mock -ModuleName AvdLandingZone Import-Module {}
+    Mock -ModuleName AvdLandingZone Get-AzContext {
+      [pscustomobject]@{ Account = [pscustomobject]@{ Type = 'ClientAssertion'; Id = '00000000-0000-0000-0000-000000000001' }; Tenant = [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000002' } }
+    }
+    Mock -ModuleName AvdLandingZone Get-MgContext { $null }
+    Mock -ModuleName AvdLandingZone Test-AvdGraphToken { $true }
+    Mock -ModuleName AvdLandingZone Connect-MgGraph {}
+  }
+
+  It 'connects Microsoft Graph via AccessToken when signed in as ClientAssertion' {
+    Mock -ModuleName AvdLandingZone Get-AzAccessToken { [pscustomobject]@{ Token = 'fresh-graph-token' } }
+
+    Connect-AvdGraph -Purpose Cleanup
+    Should -Invoke -ModuleName AvdLandingZone Connect-MgGraph -Times 1 -ParameterFilter { $AccessToken -is [securestring] -and $NoWelcome }
+  }
+
+  It 'falls back to the pre-warmed -AccessToken when Get-AzAccessToken fails after OIDC assertion expiry' {
+    Mock -ModuleName AvdLandingZone Get-AzAccessToken { throw 'AADSTS700024: Client assertion contains an invalid signature or expired' }
+    $fallback = ConvertTo-SecureString 'prewarmed-graph-token' -AsPlainText -Force
+
+    Connect-AvdGraph -Purpose Cleanup -AccessToken $fallback
+    Should -Invoke -ModuleName AvdLandingZone Connect-MgGraph -Times 1 -ParameterFilter { $AccessToken -eq $fallback -and $NoWelcome }
   }
 }
 

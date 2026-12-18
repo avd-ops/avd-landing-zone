@@ -20,7 +20,11 @@ $agId="$S/resourceGroups/rg-avdlz-dev-avd/providers/Microsoft.DesktopVirtualizat
 $vnetId="$S/resourceGroups/rg-avdlz-dev-network/providers/Microsoft.Network/virtualNetworks/vnet-avdlz-dev"
 $lawId="$S/resourceGroups/rg-avdlz-dev-management/providers/Microsoft.OperationalInsights/workspaces/log-avdlz-dev"
 
-function Get-AzContext { [pscustomobject]@{ Subscription=[pscustomobject]@{Id=$sub;Name='AVD LZ Dev'}; Tenant=[pscustomobject]@{Id='55555555-5555-5555-5555-555555555555'}; Environment=[pscustomobject]@{StorageEndpointSuffix='core.windows.net'} } }
+function Get-AzContext {
+  $c = [pscustomobject]@{ Subscription=[pscustomobject]@{Id=$sub;Name='AVD LZ Dev'}; Tenant=[pscustomobject]@{Id='55555555-5555-5555-5555-555555555555'}; Environment=[pscustomobject]@{StorageEndpointSuffix='core.windows.net'} }
+  if ($global:St.accountType) { $c | Add-Member -NotePropertyName Account -NotePropertyValue ([pscustomobject]@{ Type=$global:St.accountType; Id='00000000-0000-0000-0000-000000000001' }) }
+  $c
+}
 function Set-AzContext { param($SubscriptionId,$ErrorAction) Get-AzContext }
 # Resource groups are in eastus2 unless created in the scenario with a location ($global:St.rgLocations).
 function Get-AzResourceGroup { param($Name,$ErrorAction) $list = $global:St.rgs | % { [pscustomobject]@{ResourceGroupName=$_;Location=$(if ($global:St.rgLocations -and $global:St.rgLocations[$_]) { $global:St.rgLocations[$_] } else { 'eastus2' })} }; if ($Name) { $list | ? ResourceGroupName -eq $Name } else { $list } }
@@ -642,7 +646,7 @@ function Get-AzRoleAssignment { param($Scope,$RoleDefinitionName,$ObjectId,$Obje
 }
 function New-AzRoleAssignment { param($ObjectId,$ObjectType,$RoleDefinitionName,$Scope,$ErrorAction) Log "RBAC + $RoleDefinitionName $ObjectId"; $global:St.roleAssignments += [pscustomobject]@{Scope=$Scope;RoleDefinitionName=$RoleDefinitionName;ObjectId=$ObjectId;ObjectType=$ObjectType} }
 function Remove-AzRoleAssignment { param($ObjectId,$RoleDefinitionName,$Scope,$InputObject,$ErrorAction) Log "RBAC - $RoleDefinitionName $ObjectId $($InputObject.ObjectId)"; $global:St.roleAssignments = @($global:St.roleAssignments | ? { $_.ObjectId -ne $ObjectId }) }
-function Get-AzAccessToken { param($ResourceUrl,$ErrorAction) [pscustomobject]@{ Token = (ConvertTo-SecureString 'cs-token' -AsPlainText -Force) } }
+function Get-AzAccessToken { param($ResourceUrl,$ResourceTypeName,$ErrorAction) [pscustomobject]@{ Token = (ConvertTo-SecureString 'cs-token' -AsPlainText -Force) } }
 function Get-AzADUser { param([switch]$SignedIn,$ErrorAction) [pscustomobject]@{Id='me';UserPrincipalName='admin@contoso.com'} }
 $global:St.registered = @()
 $global:St.unregistered = @('Microsoft.GuestConfiguration')
