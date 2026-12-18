@@ -178,5 +178,26 @@ Show-Rotation 'rollback'
 # The pool runs the previous version again, so there is nothing left to roll back to.
 Invoke-ScenarioStep 'rollback-again' { & ./scripts/ops/Invoke-AvdHostRotation.ps1 @p -Rollback }
 Show-Rotation 'rollback-again'
+# Remove with Microsoft Graph auth: deletes Entra ID devices (by VM tag ID when present, else by displayName) even when Intune fails with 403.
+Reset-Rotation
+$global:St.rotation.tags = @{
+  'avdlz-image'          = $v1
+  'avdlz-generation'     = 'a'
+  'avdlz-image-next'     = $v2
+  'avdlz-image-previous' = $v1
+  'avdlz-rotation'       = (ConvertTo-AvdRotationTag @{ phase = 'Wait'; from = 'b'; to = 'a'; version = 'rollback'; deadline = [datetime]::UtcNow.AddHours(1).ToString('yyyy-MM-ddTHH:mm:ssZ'); rollback = $true })
+}
+$global:St.rotation.hosts = @{
+  'avdlzdsha-001' = @{ status = 'Available'; sessions = 0; allowNew = $true }
+  'avdlzdshb-001' = @{ status = 'Available'; sessions = 0; allowNew = $false }
+  'avdlzdshb-002' = @{ status = 'Available'; sessions = 0; allowNew = $false; entraDeviceId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' }
+}
+$global:MgCtx = [pscustomobject]@{ TenantId = '55555555-5555-5555-5555-555555555555'; Scopes = @('Device.ReadWrite.All'); ClientId = $null; AuthType = 'Delegated' }
+$global:St.intuneForbidden = $true
+$global:Calls.Clear()
+Invoke-ScenarioStep 'remove-with-graph' { & ./scripts/ops/Invoke-AvdHostRotation.ps1 @p }
+Write-Host "RESULT remove-with-graph-deletes $(@($global:Calls | Where-Object { $_ -match '^GRAPH DELETE v1\.0/devices/' }) -join ',')"
+$global:MgCtx = $null
+$global:St.intuneForbidden = $false
 $global:St.rotation = $null
 Remove-Item $env:FAKE_AZ_LOG -ErrorAction SilentlyContinue

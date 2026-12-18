@@ -157,7 +157,10 @@ function Invoke-AzRestMethod { param($Path,$Method,$Payload,$ErrorAction,$Uri)
       if ($Method -eq 'DELETE') { $h.deleted = $true; return & $ok @{} }
     }
     if ($Method -eq 'GET' -and $Path -match "^$([regex]::Escape($vmBase))\?") {
-      return & $ok @{ value=@($ro.hosts.Keys | Sort-Object | Where-Object { $ro.vmsGone -notcontains $_ } | ForEach-Object { @{ name=$_; id="$vmBase/$_" } }) }
+      return & $ok @{ value=@($ro.hosts.Keys | Sort-Object | Where-Object { $ro.vmsGone -notcontains $_ } | ForEach-Object {
+            $vmObj = @{ name=$_; id="$vmBase/$_" }
+            if ($ro.hosts[$_].entraDeviceId) { $vmObj.tags = @{ 'avdlz-entra-device-id'=$ro.hosts[$_].entraDeviceId } }
+            $vmObj }) }
     }
     if ($Method -eq 'PATCH' -and $Path -match "^$([regex]::Escape($vmBase))/([^/?]+)/providers/Microsoft.Resources/tags/default\?") {
       # The scaling plan's exclusion tag on a drained host (excluded: VM names that carry it).
@@ -940,10 +943,11 @@ function Invoke-RestMethod { param($Uri,$Method,$Headers,$Body,$ContentType,$Err
 # ---- Graph ----
 function Get-MgContext { $global:MgCtx }
 # Microsoft's default app (Microsoft Graph Command Line Tools) when no -ClientId is given, as the SDK does.
-function Connect-MgGraph { param($Scopes,$TenantId,$ClientId,[switch]$NoWelcome,[switch]$UseDeviceCode,$ErrorAction)
+function Connect-MgGraph { param($Scopes,$TenantId,$ClientId,$AccessToken,$Environment,[switch]$NoWelcome,[switch]$UseDeviceCode,$ErrorAction)
   if ($global:St.graphTimeout) { Log "graph connect timeout"; throw 'Authentication timed out after 120 seconds due to inactivity. Please try again.' }
   $client = if ($ClientId) { $ClientId } else { '14d82eec-204b-4c2f-b7e8-296a70dab67e' }
-  $global:MgCtx=[pscustomobject]@{TenantId=$TenantId;Scopes=$Scopes;ClientId=$client}; Log "graph connect client=$(if ($ClientId) { $ClientId } else { 'default' }) $($Scopes -join ' ')"; if ($UseDeviceCode) { Write-Output 'To sign in, use a web browser to open the page https://microsoft.com/devicelogin and enter the code ABCD-1234 to authenticate.' } }
+  $authType = if ($AccessToken) { 'UserProvidedAccessToken' } else { 'Delegated' }
+  $global:MgCtx=[pscustomobject]@{TenantId=$TenantId;Scopes=$Scopes;ClientId=$client;AuthType=$authType;Environment=$Environment}; Log "graph connect client=$(if ($ClientId) { $ClientId } else { 'default' }) $($Scopes -join ' ')"; if ($UseDeviceCode) { Write-Output 'To sign in, use a web browser to open the page https://microsoft.com/devicelogin and enter the code ABCD-1234 to authenticate.' } }
 function Invoke-MgGraphRequest { param($Method,$Uri,$Body,$ContentType,$OutputType,$ErrorAction)
   $u=[uri]::UnescapeDataString($Uri); Log "GRAPH $Method $u"
   $b = if ($Body) { $Body | ConvertFrom-Json } else { $null }
@@ -1012,8 +1016,9 @@ function Invoke-MgGraphRequest { param($Method,$Uri,$Body,$ContentType,$OutputTy
       )} }
     'users/' { @{id='u1';accountEnabled=$true;assignedLicenses=@(@{skuId='x'});userPrincipalName='alex@contoso.com'} }
     "directory/deletedItems/microsoft\.graph\.(application|servicePrincipal)\?.*displayName eq '([^']+)'" { $t=$Matches[1]; $n=$Matches[2]; @{value=@(@($global:St.deletedItems) | ? { $_.type -eq $t -and $_.displayName -eq $n } | % { @{id=$_.id;displayName=$_.displayName} })} }
-    'managedDevices\?' { @{value=@(@{id='md1';deviceName='x'})} }
-    'devices\?' { @{value=@(@{id='d1';displayName='x'})} }
+    'organization\?' { @{value=@(@{id='55555555-5555-5555-5555-555555555555'})} }
+    'managedDevices\?' { if ($global:St.intuneForbidden) { throw 'Response status code does not indicate success: 403 (Forbidden).' }; @{value=@(@{id='md1';deviceName='x'})} }
+    'devices\?' { if ($global:St.rotation -and $u -match "displayName eq '([^']+)'") { @{value=@(@{id="dev-$($Matches[1])";displayName=$Matches[1]})} } else { @{value=@(@{id='d1';displayName='x'})} } }
     default { throw "unmocked graph $u" }
   }
   return ($r | ConvertTo-Json -Depth 20 | ConvertFrom-Json)

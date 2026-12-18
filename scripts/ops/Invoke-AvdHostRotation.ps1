@@ -18,7 +18,8 @@
     Drain   the old hosts take no new sessions, and their users get a message
     Wait    each run reports the sessions left; after the deadline (default 72 hours), with
             -LogOffAtDeadline, a final notice and, 15 minutes later, sign-out
-    Remove  the old session hosts and VMs are deleted (disks and NICs go with them)
+    Remove  the old session hosts and VMs are deleted (disks and NICs go with them), along with
+            their Entra ID (and, when permitted, Intune) device objects when Graph auth is available
 
   The image comes from -ImageId or the host pool's avdlz-image-next tag (set by promotion). Sizing,
   power settings and groups come from the last succeeded deployment, so the new hosts match the old.
@@ -31,8 +32,11 @@
   the switch; the run after the pause continues. While paused before Drain the new hosts follow the
   scaling plan and auto shutdown like any host, and the cutover waits until they are Available and open.
 
-  Not built yet: removing the old hosts' Entra ID and Intune device objects. They are listed, by name,
-  to delete by hand; the in-host check that records their IDs is image pipeline step 4.
+  In Remove, once a host's VM deletion completes, any recorded avdlz-entra-device-id VM tag (or
+  fallback exact displayName match) is deleted from Entra ID (and Intune when permitted) under an app
+  identity or an existing Microsoft Graph sign-in. If Graph auth is unavailable or deletion fails,
+  the removed device names are reported under warning devices-left (reusing that generation later fails
+  with AADLoginForWindows 0x801c0083 until those Entra device objects are removed).
 
   Ends with the deployment portal's state line (stage rotation, status refused, waiting, done or failed).
 
@@ -137,6 +141,73 @@ function Remove-PoolTag {
   Set-PoolTag $gone 'Delete'
 }
 function Save-State($State) { Set-PoolTag @{ 'avdlz-rotation' = (ConvertTo-AvdRotationTag $State) } }
+
+function Remove-AvdRotatedHostDevice {
+  <# Deletes Entra ID (and best-effort Intune) device objects for removed rotation hosts when Graph auth is ready. #>
+  [CmdletBinding(SupportsShouldProcess)]
+  param([object[]] $RemovedHosts)
+  if (-not $RemovedHosts) { return }
+  $names = @($RemovedHosts | ForEach-Object { "$($_.VmName)" })
+  $graphReady = $false; $graphReason = ''
+  if (Test-AvdAppIdentity -Context $ctx) {
+    try { Connect-AvdGraph -Purpose Cleanup; $graphReady = $true }
+    catch { $graphReason = $_.Exception.Message }
+  }
+  elseif ((Get-Command Get-MgContext -ErrorAction SilentlyContinue) -and (Get-MgContext) -and (Test-AvdGraphToken)) {
+    $graphReady = $true
+  }
+  if (-not $graphReady) {
+    $detail = "Entra ID and Intune still hold devices named $($names -join ', ')."
+    if ($graphReason) { $detail += " ($graphReason)" }
+    Add-AvdCheckResult 'Rotation' 'Device objects of the removed hosts' 'Warn' -Id 'devices-left' -Detail $detail `
+      -Remediation 'Sign in with Connect-AvdLandingZone.ps1 before rotating, or delete them in Entra ID and Intune before reusing this generation (otherwise AADLoginForWindows fails with 0x801c0083).' -Data @{ devices = $names }
+    return
+  }
+  $left = [System.Collections.Generic.List[string]]::new()
+  $entraRemoved = 0; $intuneRemoved = 0; $intuneSkipped = $false
+  foreach ($h in $RemovedHosts) {
+    $name = "$($h.VmName)"; $escaped = $name.Replace("'", "''")
+    $entraId = if ($h.PSObject.Properties['EntraDeviceId'] -and $h.EntraDeviceId) { "$($h.EntraDeviceId)".Trim() } else { '' }
+    try {
+      if ($entraId -match '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$') {
+        if ($PSCmdlet.ShouldProcess("Entra ID device $name ($entraId)", 'Delete')) {
+          $deletedById = $false
+          try { Invoke-AvdGraph -Method DELETE -Uri "v1.0/devices/$entraId" | Out-Null; $entraRemoved++; $deletedById = $true }
+          catch { if ("$_" -notmatch '404|Request_ResourceNotFound|Not ?Found') { throw } }
+          if (-not $deletedById) {
+            foreach ($d in @(Invoke-AvdGraph -Uri (Get-AvdGraphFilterUri -Collection devices -Filter "deviceId eq '$entraId'" -Select 'id,displayName'))) {
+              Invoke-AvdGraph -Method DELETE -Uri "v1.0/devices/$($d.id)" | Out-Null; $entraRemoved++
+            }
+          }
+        }
+      }
+      else {
+        foreach ($d in @(Invoke-AvdGraph -Uri (Get-AvdGraphFilterUri -Collection devices -Filter "displayName eq '$escaped'" -Select 'id,displayName'))) {
+          if ($PSCmdlet.ShouldProcess("Entra ID device $name", 'Delete')) { Invoke-AvdGraph -Method DELETE -Uri "v1.0/devices/$($d.id)" | Out-Null; $entraRemoved++ }
+        }
+      }
+    }
+    catch { $left.Add($name) }
+    try {
+      foreach ($m in @(Invoke-AvdGraph -Uri (Get-AvdGraphFilterUri -Collection 'deviceManagement/managedDevices' -Filter "deviceName eq '$escaped'" -Select 'id,deviceName'))) {
+        if ($PSCmdlet.ShouldProcess("Intune device $name", 'Delete')) { Invoke-AvdGraph -Method DELETE -Uri "v1.0/deviceManagement/managedDevices/$($m.id)" | Out-Null; $intuneRemoved++ }
+      }
+    }
+    catch { $intuneSkipped = $true }
+  }
+  if ($entraRemoved -gt 0 -or $intuneRemoved -gt 0) {
+    $detail = "Removed $entraRemoved Entra ID and $intuneRemoved Intune device object(s)."
+    if ($intuneSkipped) { $detail += ' Intune cleanup skipped (no Intune permission).' }
+    Add-AvdCheckResult 'Rotation' 'Device objects of the removed hosts' 'Fixed' -Id 'rotation-devices-removed' -Detail $detail
+  }
+  elseif (-not $left.Count) {
+    Add-AvdCheckResult 'Rotation' 'Device objects of the removed hosts' 'Pass' -Id 'rotation-devices-removed' -Detail 'None found in Entra ID.'
+  }
+  if ($left.Count) {
+    Add-AvdCheckResult 'Rotation' 'Device objects of the removed hosts' 'Warn' -Id 'devices-left' -Detail "Could not delete Entra ID device objects for $($left -join ', ')." `
+      -Remediation 'Delete them in Entra ID and Intune before reusing this generation (otherwise AADLoginForWindows fails with 0x801c0083).' -Data @{ devices = @($left) }
+  }
+}
 
 # The settings to keep come from the last succeeded deployment of this host pool, found by its output
 # (not by name: another landing zone can share the parameter file name, and the demo deploys too).
@@ -436,9 +507,20 @@ for ($i = 0; $i -lt 20; $i++) {
       # The retiring generation, from its session hosts and from the VMs themselves: a rerun after an
       # interrupted removal still finds a VM whose session host is already gone.
       $gone = @($hosts | Where-Object { $_.Generation -eq "$($state.from)" })
-      $vms = @(Get-AvdArmList -Path "$($lz.ResourceGroupIds.Hosts)/providers/Microsoft.Compute/virtualMachines?api-version=$apiVm" |
-          Where-Object { (Get-AvdHostGeneration -VmName "$($_.name)" -BasePrefix $basePrefix) -eq "$($state.from)" -and $gone.VmName -notcontains "$($_.name)" })
-      $gone += @($vms | ForEach-Object { [pscustomobject]@{ Path = $null; VmId = "$($_.id)"; VmName = "$($_.name)" } })
+      $allVms = @(Get-AvdArmList -Path "$($lz.ResourceGroupIds.Hosts)/providers/Microsoft.Compute/virtualMachines?api-version=$apiVm")
+      $vmDeviceIdByName = @{}
+      foreach ($v in $allVms) {
+        if ($v.PSObject.Properties['tags'] -and $v.tags -and $v.tags.PSObject.Properties['avdlz-entra-device-id'] -and $v.tags.'avdlz-entra-device-id') {
+          $vmDeviceIdByName["$($v.name)"] = "$($v.tags.'avdlz-entra-device-id')"
+        }
+      }
+      foreach ($h in $gone) {
+        $h | Add-Member -NotePropertyName EntraDeviceId -NotePropertyValue $vmDeviceIdByName["$($h.VmName)"] -Force
+      }
+      $vms = @($allVms | Where-Object { (Get-AvdHostGeneration -VmName "$($_.name)" -BasePrefix $basePrefix) -eq "$($state.from)" -and $gone.VmName -notcontains "$($_.name)" })
+      $gone += @($vms | ForEach-Object {
+          [pscustomobject]@{ Path = $null; VmId = "$($_.id)"; VmName = "$($_.name)"; EntraDeviceId = $vmDeviceIdByName["$($_.name)"] }
+        })
       foreach ($h in $gone) {
         Write-Host "  Removing $($h.VmName): $(if ($h.Path) { 'session host, then ' })VM (its disk and NIC go with it)" -ForegroundColor DarkGray
         if ($PSCmdlet.ShouldProcess($h.VmName, 'Remove')) {
@@ -454,12 +536,9 @@ for ($i = 0; $i -lt 20; $i++) {
       $left = @($gone | Where-Object { $_.VmId -and (Invoke-AvdArm -Path "$($_.VmId)?api-version=$apiVm" -AllowNotFound) })
       if ($left.Count) {
         Add-AvdCheckResult 'Rotation' 'Old VMs deleted' 'Warn' -Id 'rotation-waiting' -Detail "Still deleting: $($left.VmName -join ', ')." -Remediation 'Run this again to finish.'
-        # The next run no longer sees the hosts deleted now, so their device names are reported here.
+        # The next run no longer sees the hosts deleted now, so clean up (or report) their device objects here.
         $done = @($gone | Where-Object { $left.VmName -notcontains $_.VmName })
-        if ($done.Count) {
-          Add-AvdCheckResult 'Rotation' 'Device objects of the removed hosts' 'Warn' -Id 'devices-left' -Detail "Entra ID and Intune still hold devices named $($done.VmName -join ', ')." `
-            -Remediation 'Delete them in Entra ID and Intune once you have checked they are these hosts; automatic removal by ID comes with the in-host check (image pipeline step 4).' -Data @{ devices = @($done.VmName) }
-        }
+        if ($done.Count) { Remove-AvdRotatedHostDevice -RemovedHosts $done }
         Complete-Rotation 'waiting' 0
       }
       $tags = Get-PoolTag
@@ -469,10 +548,7 @@ for ($i = 0; $i -lt 20; $i++) {
       Set-GalleryInUse "$($tags[$(if ($state.version -eq 'rollback') { 'avdlz-image-next' } else { 'avdlz-image-previous' })])" -Clear
       Remove-PoolTag 'avdlz-rotation', 'avdlz-image-next'
       Add-AvdCheckResult 'Rotation' 'Old hosts removed' 'Pass' -Id 'rotation-removed' -Detail "$($gone.Count) host(s) of generation $(if ($state.from) { $state.from } else { 'none' }) removed."
-      if ($gone.Count) {
-        Add-AvdCheckResult 'Rotation' 'Device objects of the removed hosts' 'Warn' -Id 'devices-left' -Detail "Entra ID and Intune still hold devices named $($gone.VmName -join ', ')." `
-          -Remediation 'Delete them in Entra ID and Intune once you have checked they are these hosts; automatic removal by ID comes with the in-host check (image pipeline step 4).' -Data @{ devices = @($gone.VmName) }
-      }
+      if ($gone.Count) { Remove-AvdRotatedHostDevice -RemovedHosts $gone }
       $context.phase = 'Done'
       Complete-Rotation 'done' 0
     }
