@@ -140,7 +140,11 @@ function Invoke-AzRestMethod { param($Path,$Method,$Payload,$ErrorAction,$Uri)
             $h = $ro.hosts[$_]
             $props = @{ resourceId="$vmBase/$_"; status=$h.status; sessions=$h.sessions; allowNewSession=$h.allowNew }
             # A host that hasn't reported its health checks yet: ARM leaves the property out.
-            if (-not $h.noChecks) { $props.sessionHostHealthCheckResults = @(@{ healthCheckName='DomainJoinedCheck'; healthCheckResult=$(if ($h.healthy -eq $false) { 'HealthCheckFailed' } else { 'HealthCheckSucceeded' }) }) }
+            if (-not $h.noChecks) {
+              $hc = @(@{ healthCheckName='DomainJoinedCheck'; healthCheckResult=$(if ($h.healthy -eq $false) { 'HealthCheckFailed' } else { 'HealthCheckSucceeded' }) })
+              if ($h.extraChecks) { $hc += @($h.extraChecks) }
+              $props.sessionHostHealthCheckResults = $hc
+            }
             @{ name="vdpool-avdlz-dev/$_.contoso.com"; id="$hpId/sessionHosts/$_.contoso.com"; properties=$props } }) }
     }
     if ($Path -match "^$hpRe/sessionHosts/([^./]+)\.contoso\.com(/userSessions)?") {

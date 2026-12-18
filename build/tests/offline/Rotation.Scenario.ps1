@@ -87,6 +87,7 @@ Invoke-ScenarioStep 'hosts-wait' { & ./scripts/ops/Invoke-AvdHostRotation.ps1 @p
 Show-Rotation 'hosts-wait'
 # Ready: the pool records the new image and generation, and the old hosts drain with a message.
 Add-Generation 'Available'
+$global:St.rotation.hosts['avdlzdsha-001'].extraChecks = @(@{ healthCheckName = '31'; healthCheckResult = '16'; additionalFailureDetails = @{ errorCode = 0; message = '{"AnyActiveWindowsUpdatePresent":true,"UpdatesAvailable":4}' } })
 Invoke-ScenarioStep 'drain' { & ./scripts/ops/Invoke-AvdHostRotation.ps1 @p }
 Show-Rotation 'drain'
 Write-Host "RESULT gallery-key $($global:St.rotation.galleryKey)"

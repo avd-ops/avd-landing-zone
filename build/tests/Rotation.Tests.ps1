@@ -238,3 +238,40 @@ Describe 'Rollback' {
     { Get-AvdRotationRollback -State ([pscustomobject]@{ phase = 'Wait'; from = 'b'; to = 'a'; rollback = $true }) -Now $now } | Should -Throw '*already a rollback*'
   }
 }
+
+Describe 'Session host health check filtering (lesson 0060)' {
+  It 'treats HealthCheckSucceeded and 1 as passing' {
+    $checks = @(
+      [pscustomobject]@{ healthCheckName = 'DomainJoinedCheck'; healthCheckResult = 'HealthCheckSucceeded' },
+      [pscustomobject]@{ healthCheckName = '0'; healthCheckResult = '1' }
+    )
+    @(Get-AvdFailedHealthCheck -HealthCheckResults $checks).Count | Should -Be 0
+  }
+  It 'returns HealthCheckFailed, SessionHostShutdown, Unknown, and empty results as failures' {
+    $checks = @(
+      [pscustomobject]@{ healthCheckName = 'DomainJoinedCheck'; healthCheckResult = 'HealthCheckFailed' },
+      [pscustomobject]@{ healthCheckName = 'SxSStackListenerCheck'; healthCheckResult = 'SessionHostShutdown' },
+      [pscustomobject]@{ healthCheckName = 'MonitoringAgentCheck'; healthCheckResult = 'Unknown' },
+      [pscustomobject]@{ healthCheckName = 'UrlsAccessibleCheck'; healthCheckResult = '' }
+    )
+    @((Get-AvdFailedHealthCheck -HealthCheckResults $checks) | ForEach-Object healthCheckName) |
+      Should -Be @('DomainJoinedCheck', 'SxSStackListenerCheck', 'MonitoringAgentCheck', 'UrlsAccessibleCheck')
+  }
+  It 'skips advisory Windows Update checks (31 / WindowsUpdateCheck / AnyActiveWindowsUpdatePresent) when errorCode is 0 or absent' {
+    $checks = @(
+      [pscustomobject]@{ healthCheckName = '31'; healthCheckResult = '16'; additionalFailureDetails = [pscustomobject]@{ errorCode = 0; message = '{"AnyActiveWindowsUpdatePresent":true,"UpdatesAvailable":4}' } },
+      [pscustomobject]@{ healthCheckName = 'WindowsUpdateCheck'; healthCheckResult = 'HealthCheckWarning'; additionalFailureDetails = [pscustomobject]@{ errorCode = 0; message = '{"AnyActiveWindowsUpdatePresent":true}' } },
+      [pscustomobject]@{ healthCheckName = '31'; healthCheckResult = 'Unknown' }
+    )
+    @(Get-AvdFailedHealthCheck -HealthCheckResults $checks).Count | Should -Be 0
+  }
+  It 'skips non-failure advisory codes with errorCode 0, but flags non-zero errorCode' {
+    $checks = @(
+      [pscustomobject]@{ healthCheckName = '99'; healthCheckResult = '16'; additionalFailureDetails = [pscustomobject]@{ errorCode = 0; message = 'advisory' } },
+      [pscustomobject]@{ healthCheckName = '99'; healthCheckResult = '16'; additionalFailureDetails = [pscustomobject]@{ errorCode = 5; message = 'real error' } }
+    )
+    $res = @(Get-AvdFailedHealthCheck -HealthCheckResults $checks)
+    $res.Count | Should -Be 1
+    $res[0].additionalFailureDetails.errorCode | Should -Be 5
+  }
+}
