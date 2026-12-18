@@ -64,6 +64,7 @@ Add a lesson whenever a real run fails for a reason the tests didn't catch. The 
 | 0056 | [AIB post-Sysprep validation quirks (`0x80240007`, `NoAutoUpdate=0`, M365 SCA) and `Deploy-AvdDemo -SkipTenant`](0056-aib-post-sysprep-validation-and-demo-skip-tenant.md) | Image pipeline, Demo | — | Pester (`ImageScripts.Tests.ps1`) + Offline scenario (`PostDeployment`: `demo-skiptenant`) |
 | 0057 | [`Get-AvdLandingZone` and `Find-AvdLandingZone` swallowed `Get-AzResourceGroup` auth errors](0057-get-avdlz-swallowed-rg-auth-error.md) | Ops scripts, Demo | — | Pester (`AvdLandingZone.Tests.ps1`: `Find-AvdLandingZone and Get-AvdLandingZone error propagation`) |
 | 0058 | [Compute Gallery image definitions need `DiskControllerTypes` `SCSI, NVMe` for v6 session hosts](0058-gallery-disk-controller-types-nvme.md) | Bicep, Image pipeline | — | Pester (`Template.Tests.ps1`: `DiskControllerTypes` `SCSI, NVMe`) |
+| 0059 | [Host rotation `Remove` must delete removed VMs' Entra ID device objects to avoid `0x801c0083`](0059-rotation-entra-device-cleanup-0x801c0083.md) | Ops scripts, Rotation, Entra ID | — | Offline scenario (`Rotation`: `remove-with-graph` in `OfflineScenarios.Tests.ps1`) |
 
 ## Template
 
