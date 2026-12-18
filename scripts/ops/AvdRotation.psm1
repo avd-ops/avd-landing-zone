@@ -300,6 +300,34 @@ function Get-AvdRotationRollback {
   }
 }
 
+function Get-AvdFailedHealthCheck {
+  <#
+    Returns session host health check entries that indicate a real failure or unready state.
+    Skips HealthCheckSucceeded (1), advisory Windows Update checks (check 31 / AnyActiveWindowsUpdatePresent)
+    with errorCode 0 or absent, and other non-failure advisory codes when errorCode is 0.
+  #>
+  [CmdletBinding()]
+  param([object[]] $HealthCheckResults = @())
+  $failed = [System.Collections.Generic.List[object]]::new()
+  foreach ($c in @($HealthCheckResults | Where-Object { $_ })) {
+    $res = "$($c.healthCheckResult)".Trim()
+    if ($res -in 'HealthCheckSucceeded', '1') { continue }
+    $name = "$($c.healthCheckName)".Trim()
+    $details = if ($c.PSObject.Properties['additionalFailureDetails']) { $c.additionalFailureDetails } else { $null }
+    $msg = if ($details -and $details.PSObject.Properties['message']) { "$($details.message)" } else { '' }
+    $hasErr = $details -and $details.PSObject.Properties['errorCode'] -and $null -ne $details.errorCode
+    $errCode = if ($hasErr) { [int]$details.errorCode } else { $null }
+    if (($name -match '(?i)^(31|.*WindowsUpdate.*)$' -or $msg -match 'AnyActiveWindowsUpdatePresent') -and (-not $hasErr -or $errCode -eq 0)) { continue }
+    if ($res -in 'HealthCheckFailed', 'SessionHostShutdown', 'Unknown', '2', '3', '0', '') {
+      $failed.Add($c)
+      continue
+    }
+    if ($hasErr -and $errCode -eq 0) { continue }
+    $failed.Add($c)
+  }
+  $failed.ToArray()
+}
+
 Export-ModuleMember -Function Test-AvdRotationPause, Test-AvdRotationPastStop, Get-AvdImageLabel, Get-AvdNextHostGeneration, Get-AvdGenerationPrefix, Test-AvdGenerationNameClash,
   Get-AvdHostGeneration, ConvertTo-AvdRotationTag, ConvertFrom-AvdRotationTag, Get-AvdRotationDeployArgument, Get-AvdRotationEnvironment, Get-AvdRotationCheck,
-  Get-AvdRotationStep, Get-AvdRotationRollback
+  Get-AvdRotationStep, Get-AvdRotationRollback, Get-AvdFailedHealthCheck

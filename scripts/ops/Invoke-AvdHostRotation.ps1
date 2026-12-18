@@ -222,12 +222,15 @@ function Read-SessionHost {
       $vmId = "$($_.properties.resourceId)"
       $vm = ($vmId -split '/')[-1]
       $checks = @($_.properties.sessionHostHealthCheckResults | Where-Object { $_ })
+      $failedChecks = @(Get-AvdFailedHealthCheck -HealthCheckResults $checks)
       [pscustomobject]@{
         Path = "$($_.id)"; Name = ("$($_.name)" -split '/')[-1]; VmId = $vmId; VmName = $vm
         Generation = Get-AvdHostGeneration -VmName $vm -BasePrefix $basePrefix
+        Status = "$($_.properties.status)"
         Available = "$($_.properties.status)" -eq 'Available'
-        # Healthy means checks were reported and every one passed: no results is not a pass.
-        Healthy = $checks.Count -gt 0 -and -not @($checks | Where-Object { "$($_.healthCheckResult)" -ne 'HealthCheckSucceeded' }).Count
+        # Healthy means checks were reported and none failed (ignoring advisory check 31 / errorCode 0).
+        Healthy = $checks.Count -gt 0 -and -not $failedChecks.Count
+        FailedChecks = @($failedChecks | ForEach-Object { "$($_.healthCheckName):$($_.healthCheckResult)" })
         AllowNewSession = [bool]$_.properties.allowNewSession
         Sessions = [int]$_.properties.sessions
       }
@@ -428,6 +431,10 @@ for ($i = 0; $i -lt 20; $i++) {
       $deployed = $true
     }
     'wait-hosts' {
+      foreach ($nh in @($hosts | Where-Object { $_.Generation -eq "$($state.to)" -and -not ($_.Available -and $_.Healthy -and $_.AllowNewSession) })) {
+        $fc = if ($nh.FailedChecks -and $nh.FailedChecks.Count) { " failed=$($nh.FailedChecks -join ',')" } else { '' }
+        Write-Host "  Not ready: $($nh.VmName) status=$($nh.Status) allowNew=$($nh.AllowNewSession)$fc" -ForegroundColor DarkGray
+      }
       Add-AvdCheckResult 'Rotation' 'New hosts ready' 'Warn' -Id 'rotation-waiting' -Detail $step.Detail -Remediation 'Run this again in a few minutes.'
       Complete-Rotation 'waiting' 0
     }
