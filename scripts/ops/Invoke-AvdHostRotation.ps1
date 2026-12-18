@@ -75,6 +75,20 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 if (-not $ParameterFile) { $ParameterFile = "parameters/$Environment.bicepparam" }
 
 $ctx = Initialize-AvdAzContext -SubscriptionId $SubscriptionId
+# Pre-warm the MSGraph token while a federated OIDC assertion is still fresh; Deploy takes ~15m before Remove.
+$script:AppGraphToken = $null
+if (Test-AvdAppIdentity -Context $ctx) {
+  try {
+    $t = (Get-AzAccessToken -ResourceTypeName MSGraph -ErrorAction Stop).Token
+    if ($t -is [securestring]) { $script:AppGraphToken = $t }
+    elseif ($t) {
+      $s = [securestring]::new()
+      foreach ($c in "$t".ToCharArray()) { $s.AppendChar($c) }
+      $script:AppGraphToken = $s
+    }
+  }
+  catch { $script:AppGraphToken = $null }
+}
 Clear-AvdCheckResult
 $now = [datetime]::UtcNow
 $sub = "/subscriptions/$($ctx.Subscription.Id)"
@@ -150,11 +164,16 @@ function Remove-AvdRotatedHostDevice {
   $names = @($RemovedHosts | ForEach-Object { "$($_.VmName)" })
   $graphReady = $false; $graphReason = ''
   if (Test-AvdAppIdentity -Context $ctx) {
-    try { Connect-AvdGraph -Purpose Cleanup; $graphReady = $true }
+    $connectArgs = @{ Purpose = 'Cleanup' }
+    if ($script:AppGraphToken) { $connectArgs.AccessToken = $script:AppGraphToken }
+    try { Connect-AvdGraph @connectArgs; $graphReady = $true }
     catch { $graphReason = $_.Exception.Message }
   }
   elseif ((Get-Command Get-MgContext -ErrorAction SilentlyContinue) -and (Get-MgContext) -and (Test-AvdGraphToken)) {
     $graphReady = $true
+  }
+  elseif ($ctx -and $ctx.Account -and $ctx.Account.Type) {
+    $graphReason = "no Microsoft Graph sign-in for Az account type '$($ctx.Account.Type)'"
   }
   if (-not $graphReady) {
     $detail = "Entra ID and Intune still hold devices named $($names -join ', ')."

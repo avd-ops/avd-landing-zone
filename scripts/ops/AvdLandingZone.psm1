@@ -544,12 +544,13 @@ function Get-AvdGraphClientId {
 
 function Test-AvdAppIdentity {
   <#
-    True when Az is signed in as an app (a service principal or managed identity, such as a CI
-    runner's federated sign-in) rather than a person: such a caller cannot sign in to Microsoft
-    Graph interactively, so it uses its own token and its application permissions instead.
+    True when Az is signed in as an app (a service principal, managed identity, federated
+    ClientAssertion, or AccessToken sign-in such as a CI runner) rather than a person: such a
+    caller cannot sign in to Microsoft Graph interactively, so it uses its own token and its
+    application permissions instead.
   #>
   param($Context)
-  [bool]($Context -and $Context.Account -and $Context.Account.Type -in 'ServicePrincipal', 'ManagedService')
+  [bool]($Context -and $Context.Account -and $Context.Account.Type -in 'ServicePrincipal', 'ManagedService', 'ClientAssertion', 'AccessToken')
 }
 
 function Connect-AvdGraph {
@@ -558,7 +559,9 @@ function Connect-AvdGraph {
     # Defaults to $env:AVD_GRAPH_CLIENT_ID; without one, Microsoft's default app.
     [string] $ClientId,
     [ValidateSet('commercial', 'usgov')][string] $Cloud = $(if ($env:AVD_CLOUD -in @('commercial', 'usgov')) { $env:AVD_CLOUD } else { 'commercial' }),
-    [switch] $Fix
+    [switch] $Fix,
+    # Optional pre-acquired MSGraph access token fallback for long-running app-identity runs whose OIDC assertion may expire before Cleanup.
+    [securestring] $AccessToken
   )
   $cloudCfg = Resolve-AvdCloudEnvironment -Cloud $Cloud
   $scopes = Get-AvdGraphScope -Purpose $Purpose
@@ -571,7 +574,12 @@ function Connect-AvdGraph {
     # permissions granted to it (tenant-swarm's sandbox-run identity: Directory.Read.All, Device.ReadWrite.All).
     if ((Get-MgContext).AuthType -eq 'UserProvidedAccessToken' -and (Test-AvdGraphToken)) { return }
     Write-Host "  Signing in to Microsoft Graph for $($script:GraphPurposes[$Purpose]) as the signed-in app identity (no interactive sign-in)" -ForegroundColor DarkGray
-    $token = (Get-AzAccessToken -ResourceTypeName MSGraph -ErrorAction Stop).Token
+    try {
+      $token = (Get-AzAccessToken -ResourceTypeName MSGraph -ErrorAction Stop).Token
+    }
+    catch {
+      if ($AccessToken) { $token = $AccessToken } else { throw }
+    }
     if ($token -isnot [securestring]) {
       $plain = $token; $token = [securestring]::new()
       foreach ($c in $plain.ToCharArray()) { $token.AppendChar($c) }

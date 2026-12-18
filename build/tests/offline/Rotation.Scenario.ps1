@@ -198,6 +198,26 @@ $global:St.intuneForbidden = $true
 $global:Calls.Clear()
 Invoke-ScenarioStep 'remove-with-graph' { & ./scripts/ops/Invoke-AvdHostRotation.ps1 @p }
 Write-Host "RESULT remove-with-graph-deletes $(@($global:Calls | Where-Object { $_ -match '^GRAPH DELETE v1\.0/devices/' }) -join ',')"
+# Remove under a federated OIDC app identity (Account.Type = ClientAssertion, no pre-existing MgContext): connects Graph automatically via Get-AzAccessToken.
+$global:St.rotation.tags = @{
+  'avdlz-image'          = $v1
+  'avdlz-generation'     = 'a'
+  'avdlz-image-next'     = $v2
+  'avdlz-image-previous' = $v1
+  'avdlz-rotation'       = (ConvertTo-AvdRotationTag @{ phase = 'Wait'; from = 'b'; to = 'a'; version = 'rollback'; deadline = [datetime]::UtcNow.AddHours(1).ToString('yyyy-MM-ddTHH:mm:ssZ'); rollback = $true })
+}
+$global:St.rotation.hosts = @{
+  'avdlzdsha-001' = @{ status = 'Available'; sessions = 0; allowNew = $true }
+  'avdlzdshb-001' = @{ status = 'Available'; sessions = 0; allowNew = $false }
+  'avdlzdshb-002' = @{ status = 'Available'; sessions = 0; allowNew = $false; entraDeviceId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' }
+}
+$global:St.accountType = 'ClientAssertion'
+$global:MgCtx = $null
+$global:St.intuneForbidden = $true
+$global:Calls.Clear()
+Invoke-ScenarioStep 'remove-with-oidc-app' { & ./scripts/ops/Invoke-AvdHostRotation.ps1 @p }
+Write-Host "RESULT remove-with-oidc-app-deletes $(@($global:Calls | Where-Object { $_ -match '^GRAPH DELETE v1\.0/devices/' }) -join ',')"
+$global:St.accountType = $null
 $global:MgCtx = $null
 $global:St.intuneForbidden = $false
 $global:St.rotation = $null

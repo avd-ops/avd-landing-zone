@@ -66,6 +66,7 @@ Add a lesson whenever a real run fails for a reason the tests didn't catch. The 
 | 0058 | [Compute Gallery image definitions need `DiskControllerTypes` `SCSI, NVMe` for v6 session hosts](0058-gallery-disk-controller-types-nvme.md) | Bicep, Image pipeline | — | Pester (`Template.Tests.ps1`: `DiskControllerTypes` `SCSI, NVMe`) |
 | 0059 | [Host rotation `Remove` must delete removed VMs' Entra ID device objects to avoid `0x801c0083`](0059-rotation-entra-device-cleanup-0x801c0083.md) | Ops scripts, Rotation, Entra ID | — | Offline scenario (`Rotation`: `remove-with-graph` in `OfflineScenarios.Tests.ps1`) |
 | 0060 | [Host rotation must ignore advisory Windows Update health check (`31`)](0060-rotation-windows-update-healthcheck-31.md) | Ops scripts, Rotation | — | Pester (`Rotation.Tests.ps1`: `Get-AvdFailedHealthCheck`) + Offline scenario (`Rotation`: `extraChecks` `31`/`16`) |
+| 0061 | [Federated OIDC `Connect-AzAccount` sets `Account.Type = 'ClientAssertion'`, bypassing `Test-AvdAppIdentity`](0061-oidc-federated-account-type-client-assertion.md) | Ops scripts, Rotation | — | Pester (`AvdLandingZone.Tests.ps1`: `Test-AvdAppIdentity`, `Connect-AvdGraph app identity`) + Offline scenario (`Rotation`: `remove-with-oidc-app`) |
 
 ## Template
 

@@ -695,28 +695,33 @@ Describe 'Blue/green host rotation (image pipeline spec section 6.5)' {
     Get-RotationLine 'rollback' 'excluded' | Should -Be 'avdlzdsha-001,avdlzdsha-002'
     $out | Should -Match 'RESULT rollback-whatif-writes 0'
     # Not while an original host is stopped: the new ones keep serving.
-    $states[-4].status | Should -Be 'waiting'
-    $states[-4].warnings[0].detail | Should -Match 'Not Available with every health check passing: avdlzdsh-001\. The new hosts keep taking sessions'
+    $states[-5].status | Should -Be 'waiting'
+    $states[-5].warnings[0].detail | Should -Match 'Not Available with every health check passing: avdlzdsh-001\. The new hosts keep taking sessions'
     Get-RotationLine 'rollback-stopped' | Should -Match '^phase=Drain .* hosts=avdlzdsh-001:open,avdlzdsh-002:open,avdlzdsha-001:open,avdlzdsha-002:open '
     Get-RotationLine 'rollback' | Should -Match '^phase= image=2026\.1004\.1 gen= next= previous=2026\.1004\.1 hosts=avdlzdsh-001:open,avdlzdsh-002:open vmsGone=avdlzdsha-001,avdlzdsha-002 .*Delete 2026\.1101\.1$'
-    $states[-3].status | Should -Be 'done'
-    $states[-3].context.version | Should -Be 'rollback'
+    $states[-4].status | Should -Be 'done'
+    $states[-4].context.version | Should -Be 'rollback'
   }
   It 'does not roll back while the deployment still runs, nor to the version the pool runs again' {
     $states[21].status | Should -Be 'waiting'
     $states[21].warnings[0].detail | Should -Match 'avdlz-dev-rota-\d{8}-\d{6} of generation a is still running'
     Get-RotationLine 'rb-running' | Should -Match '^phase=Deploy image=2026\.1004\.1 gen= next=2026\.1101\.1 '
-    $states[-2].status | Should -Be 'refused'
-    @($states[-2].failures.id) | Should -Be @('rotation-image')
-    $states[-2].failures[0].remediation | Should -Match 'Nothing to roll back to'
+    $states[-3].status | Should -Be 'refused'
+    @($states[-3].failures.id) | Should -Be @('rotation-image')
+    $states[-3].failures[0].remediation | Should -Match 'Nothing to roll back to'
   }
   It 'deletes removed hosts'' Entra ID device objects during Remove when Graph auth is ready, without failing if Intune is denied' {
-    $states[-1].status | Should -Be 'done'
-    @($states[-1].warnings | Where-Object id -eq 'devices-left').Count | Should -Be 0
+    $states[-2].status | Should -Be 'done'
+    @($states[-2].warnings | Where-Object id -eq 'devices-left').Count | Should -Be 0
     $out | Should -Match 'RESULT remove-with-graph-deletes GRAPH DELETE v1\.0/devices/dev-avdlzdshb-001,GRAPH DELETE v1\.0/devices/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
   }
+  It 'connects Graph automatically and deletes removed hosts'' Entra ID devices under federated OIDC ClientAssertion identity (lesson 0061)' {
+    $states[-1].status | Should -Be 'done'
+    @($states[-1].warnings | Where-Object id -eq 'devices-left').Count | Should -Be 0
+    $out | Should -Match 'RESULT remove-with-oidc-app-deletes GRAPH DELETE v1\.0/devices/dev-avdlzdshb-001,GRAPH DELETE v1\.0/devices/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+  }
   It 'prints a portal state line for every run, with the parameter file' {
-    ($states | ForEach-Object status) -join ' ' | Should -Be 'refused refused refused refused waiting waiting waiting waiting waiting waiting refused waiting waiting waiting waiting waiting waiting done waiting done waiting waiting waiting waiting refused waiting waiting done refused done'
+    ($states | ForEach-Object status) -join ' ' | Should -Be 'refused refused refused refused waiting waiting waiting waiting waiting waiting refused waiting waiting waiting waiting waiting waiting done waiting done waiting waiting waiting waiting refused waiting waiting done refused done done'
     @($states | Where-Object { $_.context.parameterFile -ne 'parameters/dev.bicepparam' }).context.parameterFile | Should -Be 'parameters/test.bicepparam'
   }
 }
