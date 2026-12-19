@@ -381,4 +381,112 @@ Describe 'Deploy-AvdIntune and Remove-AvdIntune MgGraph Auth & Win365 Preflight 
         $deleteOrder[1] | Should -Match 'deviceCompliancePolicies'
         $deleteOrder[2] | Should -Match 'assignmentFilters'
     }
+
+    It 'retries assignmentFilter delete on Intune 5001 eventual consistency until it succeeds' {
+        $runFile = Join-Path $TestDrive 'remove-retry-5001.json'
+        $filterId = '00000000-0000-0000-0000-000000000801'
+        $retryManifest = [ordered]@{
+            schema            = 'avd-ops-intune-run-manifest/v1'
+            stampPrefix       = '[avd-ops-contoso-dev]'
+            environment       = 'dev'
+            cloud             = 'commercial'
+            complianceProfile = 'standard'
+            prefix            = 'contoso'
+            resources         = @(
+                [ordered]@{
+                    resourceType = 'assignmentFilter'
+                    id           = $filterId
+                    displayName  = '[avd-ops-contoso-dev] Filter Retry'
+                    created      = $true
+                }
+            )
+        }
+        ($retryManifest | ConvertTo-Json -Depth 10) | Set-Content -LiteralPath $runFile -Encoding UTF8
+
+        $state = @{ Attempts = 0 }
+        $invoker = {
+            param($Method, $Uri, $Body)
+            $state.Attempts++
+            if ($state.Attempts -lt 3) {
+                throw 'HTTP/2.0 400 Bad Request: 5001:An assignment filter is associated with existing assignments.'
+            }
+            return [pscustomobject]@{ status = 'deleted' }
+        }.GetNewClosure()
+
+        $res = & $script:RemoveScript -RunManifestPath $runFile -DiscardLastCopy -GraphInvoker $invoker -FilterDeleteMaxAttempts 4 -FilterDeleteRetryDelaySeconds 0 -Confirm:$false
+        $res.removedIds | Should -Be @($filterId)
+        $state.Attempts | Should -Be 3
+    }
+
+    It 'treats 404 NotFound during Remove-AvdIntune delete as already removed (idempotent teardown)' {
+        $runFile = Join-Path $TestDrive 'remove-404.json'
+        $policyId = '00000000-0000-0000-0000-000000000901'
+        $filterId = '00000000-0000-0000-0000-000000000902'
+        $idempotentManifest = [ordered]@{
+            schema            = 'avd-ops-intune-run-manifest/v1'
+            stampPrefix       = '[avd-ops-contoso-dev]'
+            environment       = 'dev'
+            cloud             = 'commercial'
+            complianceProfile = 'standard'
+            prefix            = 'contoso'
+            resources         = @(
+                [ordered]@{
+                    resourceType = 'configurationPolicy'
+                    id           = $policyId
+                    displayName  = '[avd-ops-contoso-dev] Policy Gone'
+                    created      = $true
+                },
+                [ordered]@{
+                    resourceType = 'assignmentFilter'
+                    id           = $filterId
+                    displayName  = '[avd-ops-contoso-dev] Filter Present'
+                    created      = $true
+                }
+            )
+        }
+        ($idempotentManifest | ConvertTo-Json -Depth 10) | Set-Content -LiteralPath $runFile -Encoding UTF8
+
+        $invoker = {
+            param($Method, $Uri, $Body)
+            if ([string]$Uri -like '*configurationPolicies*') {
+                throw 'HTTP/2.0 404 Not Found: {"error":{"code":"ResourceNotFound"}}'
+            }
+            return [pscustomobject]@{ status = 'deleted' }
+        }.GetNewClosure()
+
+        $res = & $script:RemoveScript -RunManifestPath $runFile -DiscardLastCopy -GraphInvoker $invoker -Confirm:$false
+        $res.skippedIds | Should -Contain $policyId
+        $res.removedIds | Should -Contain $filterId
+    }
+
+    It 'rethrows Intune 5001 when assignmentFilter delete exhausts FilterDeleteMaxAttempts' {
+        $runFile = Join-Path $TestDrive 'remove-exhaust-5001.json'
+        $filterId = '00000000-0000-0000-0000-000000000999'
+        $exhaustManifest = [ordered]@{
+            schema            = 'avd-ops-intune-run-manifest/v1'
+            stampPrefix       = '[avd-ops-contoso-dev]'
+            environment       = 'dev'
+            cloud             = 'commercial'
+            complianceProfile = 'standard'
+            prefix            = 'contoso'
+            resources         = @(
+                [ordered]@{
+                    resourceType = 'assignmentFilter'
+                    id           = $filterId
+                    displayName  = '[avd-ops-contoso-dev] Filter Stuck'
+                    created      = $true
+                }
+            )
+        }
+        ($exhaustManifest | ConvertTo-Json -Depth 10) | Set-Content -LiteralPath $runFile -Encoding UTF8
+
+        $invoker = {
+            param($Method, $Uri, $Body)
+            throw '5001:An assignment filter is associated with existing assignments.'
+        }.GetNewClosure()
+
+        {
+            & $script:RemoveScript -RunManifestPath $runFile -DiscardLastCopy -GraphInvoker $invoker -FilterDeleteMaxAttempts 2 -FilterDeleteRetryDelaySeconds 0 -Confirm:$false
+        } | Should -Throw '*5001*'
+    }
 }

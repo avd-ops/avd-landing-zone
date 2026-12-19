@@ -6,6 +6,8 @@ param(
     [Parameter()][ValidateSet('standard', 'itar-cui')][string]$ComplianceProfile = '',
     [Parameter()][switch]$DiscardLastCopy,
     [Parameter()][switch]$DryRun,
+    [Parameter()][ValidateRange(1, 30)][int]$FilterDeleteMaxAttempts = 6,
+    [Parameter()][ValidateRange(0, 60)][int]$FilterDeleteRetryDelaySeconds = 5,
     [Parameter()][scriptblock]$GraphInvoker
 )
 Set-StrictMode -Version Latest
@@ -121,6 +123,20 @@ function Initialize-IntuneGraphSession {
     }
 
     return [bool]($null -ne $mgCtx)
+}
+
+function Get-GraphErrorText {
+    param(
+        [Parameter(Mandatory)][System.Management.Automation.ErrorRecord]$ErrorRecord
+    )
+    $parts = @()
+    if ($null -ne $ErrorRecord.Exception -and -not [string]::IsNullOrWhiteSpace([string]$ErrorRecord.Exception.Message)) {
+        $parts += [string]$ErrorRecord.Exception.Message
+    }
+    if ($null -ne $ErrorRecord.ErrorDetails -and $null -ne $ErrorRecord.ErrorDetails.PSObject.Properties['Message'] -and -not [string]::IsNullOrWhiteSpace([string]$ErrorRecord.ErrorDetails.Message)) {
+        $parts += [string]$ErrorRecord.ErrorDetails.Message
+    }
+    return ($parts -join ' ')
 }
 
 function Invoke-GraphDeleteRequest {
@@ -244,8 +260,30 @@ foreach ($res in $orderedResources) {
     }
 
     if ($PSCmdlet.ShouldProcess("$displayName ($resId)", "DELETE $deleteUri")) {
-        $null = Invoke-GraphDeleteRequest -Uri $deleteUri -IsDryRun $isDryRun -CustomInvoker $GraphInvoker -GraphResource $graphBaseUri
-        $removedIds += $resId
+        $maxAttempts = if ($resType -eq 'assignmentFilter') { $FilterDeleteMaxAttempts } else { 1 }
+        for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            try {
+                $null = Invoke-GraphDeleteRequest -Uri $deleteUri -IsDryRun $isDryRun -CustomInvoker $GraphInvoker -GraphResource $graphBaseUri
+                $removedIds += $resId
+                break
+            } catch {
+                $errText = Get-GraphErrorText -ErrorRecord $_
+                if ($errText -match '(?i)\b404\b|ResourceNotFound|Request_ResourceNotFound|NotFound') {
+                    Write-Verbose "Skipping '$displayName' ($resId): already removed (404 NotFound)."
+                    $skippedIds += $resId
+                    break
+                } elseif ($resType -eq 'assignmentFilter' -and $attempt -lt $maxAttempts -and $errText -match '(?i)\b5001\b|associated with existing assignments') {
+                    $delaySeconds = $FilterDeleteRetryDelaySeconds * $attempt
+                    Write-Verbose "Assignment filter '$displayName' ($resId) still linked in Intune (5001); retrying delete ($attempt/$maxAttempts) in ${delaySeconds}s ..."
+                    if ($delaySeconds -gt 0) {
+                        Start-Sleep -Seconds $delaySeconds
+                    }
+                    continue
+                } else {
+                    throw
+                }
+            }
+        }
     }
 }
 
