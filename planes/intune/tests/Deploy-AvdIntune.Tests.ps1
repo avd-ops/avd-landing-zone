@@ -124,6 +124,11 @@ Describe 'Deploy-AvdIntune and Remove-AvdIntune MgGraph Auth & Win365 Preflight 
             $global:IntuneTestState.AzCalls | Should -Be 0
             ($global:IntuneTestState.MgCalls.Count -gt 0) | Should -BeTrue
             @($global:IntuneTestState.MgCalls | Where-Object { $_.OutputType -ne 'PSObject' }).Count | Should -Be 0
+            $compQueries = @($global:IntuneTestState.MgCalls | Where-Object { $_.Method -eq 'GET' -and $_.Uri -like '*/deviceCompliancePolicies?*' })
+            ($compQueries.Count -gt 0) | Should -BeTrue
+            foreach ($compQuery in $compQueries) {
+                $compQuery.Uri | Should -Not -Match '\s'
+            }
             (Test-Path -LiteralPath $runFile) | Should -BeTrue
         } finally {
             Remove-Variable -Name 'IntuneTestState' -Scope Global -ErrorAction SilentlyContinue
