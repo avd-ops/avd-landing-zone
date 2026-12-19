@@ -307,4 +307,28 @@ Describe 'Deploy-AvdIntune and Remove-AvdIntune MgGraph Auth & Win365 Preflight 
             Remove-Item -Path 'Function:\Get-MgContext', 'Function:\Connect-MgGraph', 'Function:\Invoke-MgGraphRequest' -Force -ErrorAction SilentlyContinue
         }
     }
+
+    It 'expands tilde-prefixed OutputPath and RunManifestPath before .NET WriteAllText (lesson 0065)' {
+        $entraFile = Join-Path $TestDrive 'entra-tilde.json'
+        ($script:SampleEntra | ConvertTo-Json -Depth 10) | Set-Content -LiteralPath $entraFile -Encoding UTF8
+
+        $relDir = "avd-intune-tilde-test-$([guid]::NewGuid().ToString('N'))"
+        $tildeOut = "~/$relDir/intune-manifest.json"
+        $tildeRun = "~/$relDir/intune-run-manifest.json"
+        $realDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath("~/$relDir")
+        try {
+            & $script:DeployScript `
+                -EntraManifestPath $entraFile `
+                -OutputPath $tildeOut `
+                -RunManifestPath $tildeRun `
+                -DryRun
+
+            (Test-Path -LiteralPath (Join-Path $realDir 'intune-manifest.json')) | Should -BeTrue
+            (Test-Path -LiteralPath (Join-Path $realDir 'intune-run-manifest.json')) | Should -BeTrue
+        } finally {
+            if (Test-Path -LiteralPath $realDir) {
+                Remove-Item -LiteralPath $realDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
 }

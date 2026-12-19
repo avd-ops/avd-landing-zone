@@ -155,6 +155,7 @@ if (-not $DiscardLastCopy.IsPresent) {
     throw 'Refusing to delete Intune policies or run-manifest state without -DiscardLastCopy. Verify a backup copy exists or pass -DiscardLastCopy explicitly.'
 }
 
+$RunManifestPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RunManifestPath)
 if (-not (Test-Path -LiteralPath $RunManifestPath)) {
     throw "Intune run manifest not found at '$RunManifestPath'."
 }

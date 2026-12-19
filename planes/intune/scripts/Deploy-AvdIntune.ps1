@@ -425,6 +425,9 @@ function Resolve-PythonExecutable {
 }
 
 $isDryRun = $DryRun.IsPresent -or ($env:AVD_OPS_DRY_RUN -eq '1')
+$EntraManifestPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($EntraManifestPath)
+$OutputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+$RunManifestPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RunManifestPath)
 
 if (-not (Test-Path -LiteralPath $EntraManifestPath)) {
     throw "Entra handoff manifest not found at '$EntraManifestPath'."
@@ -992,6 +995,10 @@ if ($IncludeWin365.IsPresent) {
             resources                       = $runManifestResources
         }
         $partialJson = $partialManifest | ConvertTo-Json -Depth 10
+        $partialParent = Split-Path -Parent $RunManifestPath
+        if ($partialParent -and -not (Test-Path -LiteralPath $partialParent)) {
+            $null = New-Item -ItemType Directory -Path $partialParent -Force
+        }
         [System.IO.File]::WriteAllText($RunManifestPath, $partialJson + "`n", [System.Text.UTF8Encoding]::new($false))
     }
 }
@@ -1013,6 +1020,10 @@ $runManifest = [ordered]@{
 }
 
 $runJson = $runManifest | ConvertTo-Json -Depth 10
+$runParent = Split-Path -Parent $RunManifestPath
+if ($runParent -and -not (Test-Path -LiteralPath $runParent)) {
+    $null = New-Item -ItemType Directory -Path $runParent -Force
+}
 [System.IO.File]::WriteAllText($RunManifestPath, $runJson + "`n", [System.Text.UTF8Encoding]::new($false))
 
 $handoffManifest = [ordered]@{
@@ -1038,6 +1049,10 @@ if ($IncludeWin365.IsPresent) {
 }
 
 $handoffJson = $handoffManifest | ConvertTo-Json -Depth 10
+$outputParent = Split-Path -Parent $OutputPath
+if ($outputParent -and -not (Test-Path -LiteralPath $outputParent)) {
+    $null = New-Item -ItemType Directory -Path $outputParent -Force
+}
 [System.IO.File]::WriteAllText($OutputPath, $handoffJson + "`n", [System.Text.UTF8Encoding]::new($false))
 
 $pythonExe = Resolve-PythonExecutable
