@@ -68,6 +68,7 @@ Add a lesson whenever a real run fails for a reason the tests didn't catch. The 
 | 0060 | [Host rotation must ignore advisory Windows Update health check (`31`)](0060-rotation-windows-update-healthcheck-31.md) | Ops scripts, Rotation | — | Pester (`Rotation.Tests.ps1`: `Get-AvdFailedHealthCheck`) + Offline scenario (`Rotation`: `extraChecks` `31`/`16`) |
 | 0061 | [Federated OIDC `Connect-AzAccount` sets `Account.Type = 'ClientAssertion'`, bypassing `Test-AvdAppIdentity`](0061-oidc-federated-account-type-client-assertion.md) | Ops scripts, Rotation | — | Pester (`AvdLandingZone.Tests.ps1`: `Test-AvdAppIdentity`, `Connect-AvdGraph app identity`) + Offline scenario (`Rotation`: `remove-with-oidc-app`) |
 | 0062 | [Entra dynamic device groups use `device.deviceModel`, and partial deploys need write-ahead manifests](0062-entra-dynamic-group-devicemodel-and-partial-teardown.md) | `planes/entra`, Teardown | — | Pester (`Deploy-AvdEntra.Tests.ps1`: `device.deviceModel` & partial manifest; `AvdLandingZone.Tests.ps1`: partial live teardown) |
+| 0063 | [Intune and Windows 365 Graph calls need `Microsoft.Graph.Authentication`, and `-IncludeWin365` must preflight before writes](0063-intune-graph-mggraph-auth-and-win365-preflight.md) | `planes/intune`, Auth | — | Pester (`Deploy-AvdIntune.Tests.ps1`: MgGraph routing, Win365 preflight fail-fast, scoped deletes; `AvdLandingZone.Tests.ps1`: `-DeployAssignmentFilters`) |
 
 ## Template
 

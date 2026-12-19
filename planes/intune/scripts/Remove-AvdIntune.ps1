@@ -10,6 +10,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$script:UseMgGraph = $false
 
 function Resolve-AvdCloudEnvironment {
     param(
@@ -67,12 +68,68 @@ function Assert-AvdCloudContextMatch {
     }
 }
 
+function Initialize-IntuneGraphSession {
+    param(
+        [Parameter(Mandatory)][object]$CloudEnv,
+        [Parameter()][bool]$IncludeWin365Scopes = $false
+    )
+    $requiredScopes = @(
+        'Organization.Read.All',
+        'DeviceManagementServiceConfig.ReadWrite.All',
+        'DeviceManagementConfiguration.ReadWrite.All'
+    )
+    if ($IncludeWin365Scopes) {
+        $requiredScopes += 'CloudPC.ReadWrite.All'
+    }
+
+    $invokeMgCmd = Get-Command -Name 'Invoke-MgGraphRequest' -ErrorAction SilentlyContinue
+    if ($null -eq $invokeMgCmd) {
+        $mod = Get-Module -ListAvailable -Name 'Microsoft.Graph.Authentication' | Select-Object -First 1
+        if ($null -ne $mod) {
+            Import-Module -Name 'Microsoft.Graph.Authentication' -ErrorAction Stop
+            $invokeMgCmd = Get-Command -Name 'Invoke-MgGraphRequest' -ErrorAction SilentlyContinue
+        }
+    }
+    if ($null -eq $invokeMgCmd) {
+        return $false
+    }
+
+    $getMgCtxCmd = Get-Command -Name 'Get-MgContext' -ErrorAction SilentlyContinue
+    $mgCtx = if ($null -ne $getMgCtxCmd) { & $getMgCtxCmd -ErrorAction SilentlyContinue } else { $null }
+
+    $needsConnect = ($null -eq $mgCtx)
+    if (-not $needsConnect) {
+        $grantedScopes = @()
+        if ($null -ne $mgCtx.PSObject.Properties['Scopes'] -and $null -ne $mgCtx.Scopes) {
+            $grantedScopes = @($mgCtx.Scopes | ForEach-Object { ([string]$_).ToLowerInvariant() })
+        }
+        foreach ($scope in $requiredScopes) {
+            if ($grantedScopes -notcontains $scope.ToLowerInvariant()) {
+                $needsConnect = $true
+                break
+            }
+        }
+    }
+
+    if ($needsConnect) {
+        $connectMgCmd = Get-Command -Name 'Connect-MgGraph' -ErrorAction SilentlyContinue
+        if ($null -eq $connectMgCmd) {
+            return $false
+        }
+        & $connectMgCmd -Environment ([string]$CloudEnv.entraEnvironment) -Scopes $requiredScopes -NoWelcome | Out-Null
+        $mgCtx = if ($null -ne $getMgCtxCmd) { & $getMgCtxCmd -ErrorAction SilentlyContinue } else { $null }
+    }
+
+    return [bool]($null -ne $mgCtx)
+}
+
 function Invoke-GraphDeleteRequest {
     param(
         [Parameter(Mandatory)][string]$Uri,
         [Parameter()][bool]$IsDryRun = $false,
         [Parameter()][scriptblock]$CustomInvoker = $null,
-        [Parameter()][string]$GraphResource = ''
+        [Parameter()][string]$GraphResource = '',
+        [Parameter()][bool]$UseMgGraph = $script:UseMgGraph
     )
     if ($null -ne $CustomInvoker) {
         return (& $CustomInvoker 'DELETE' $Uri $null)
@@ -80,13 +137,16 @@ function Invoke-GraphDeleteRequest {
     if ($IsDryRun) {
         return [pscustomobject]@{ status = 'deleted' }
     }
+    if ($UseMgGraph) {
+        return (Invoke-MgGraphRequest -Method 'DELETE' -Uri $Uri -OutputType 'PSObject' -ErrorAction 'Stop')
+    }
     $azArgs = @('rest', '--method', 'DELETE', '--uri', $Uri)
     if (-not [string]::IsNullOrWhiteSpace($GraphResource)) {
         $azArgs += @('--resource', $GraphResource)
     }
     $rawOut = & az @azArgs
     if ($LASTEXITCODE -ne 0) {
-        throw "az rest failed (DELETE $Uri) with exit code $LASTEXITCODE"
+        throw "az rest failed (DELETE $Uri) with exit code $LASTEXITCODE. Azure CLI tokens do not include Intune (DeviceManagement*) or Windows 365 (CloudPC*) Graph scopes; install Microsoft.Graph.Authentication and run Connect-MgGraph."
     }
     return $rawOut
 }
@@ -121,6 +181,11 @@ if (-not [string]::IsNullOrWhiteSpace($manifestCloud) -and $manifestCloud -ne $r
 $cloudEnv = Resolve-AvdCloudEnvironment -CloudName $resolvedCloud
 $graphBaseUri = ([string]$cloudEnv.graphEndpoint).TrimEnd('/')
 Assert-AvdCloudContextMatch -CloudEnv $cloudEnv -TargetCloud $resolvedCloud -SkipSessionCheck ($isDryRun -or $null -ne $GraphInvoker)
+
+if (-not $isDryRun -and $null -eq $GraphInvoker) {
+    $hasWin365Resources = @($runManifest.resources | Where-Object { [string]$_.resourceType -like 'cloudPc*' }).Count -gt 0
+    $script:UseMgGraph = Initialize-IntuneGraphSession -CloudEnv $cloudEnv -IncludeWin365Scopes $hasWin365Resources
+}
 
 $resolvedComplianceProfile = if ($PSBoundParameters.ContainsKey('ComplianceProfile') -and -not [string]::IsNullOrWhiteSpace($ComplianceProfile)) {
     $ComplianceProfile.Trim().ToLowerInvariant()
