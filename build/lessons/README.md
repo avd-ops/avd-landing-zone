@@ -67,6 +67,7 @@ Add a lesson whenever a real run fails for a reason the tests didn't catch. The 
 | 0059 | [Host rotation `Remove` must delete removed VMs' Entra ID device objects to avoid `0x801c0083`](0059-rotation-entra-device-cleanup-0x801c0083.md) | Ops scripts, Rotation, Entra ID | — | Offline scenario (`Rotation`: `remove-with-graph` in `OfflineScenarios.Tests.ps1`) |
 | 0060 | [Host rotation must ignore advisory Windows Update health check (`31`)](0060-rotation-windows-update-healthcheck-31.md) | Ops scripts, Rotation | — | Pester (`Rotation.Tests.ps1`: `Get-AvdFailedHealthCheck`) + Offline scenario (`Rotation`: `extraChecks` `31`/`16`) |
 | 0061 | [Federated OIDC `Connect-AzAccount` sets `Account.Type = 'ClientAssertion'`, bypassing `Test-AvdAppIdentity`](0061-oidc-federated-account-type-client-assertion.md) | Ops scripts, Rotation | — | Pester (`AvdLandingZone.Tests.ps1`: `Test-AvdAppIdentity`, `Connect-AvdGraph app identity`) + Offline scenario (`Rotation`: `remove-with-oidc-app`) |
+| 0062 | [Entra dynamic device groups use `device.deviceModel`, and partial deploys need write-ahead manifests](0062-entra-dynamic-group-devicemodel-and-partial-teardown.md) | `planes/entra`, Teardown | — | Pester (`Deploy-AvdEntra.Tests.ps1`: `device.deviceModel` & partial manifest; `AvdLandingZone.Tests.ps1`: partial live teardown) |
 
 ## Template
 

@@ -550,6 +550,7 @@ foreach ($planeId in $sequenceOrder) {
   $schemaPath = Join-Path $repoRoot $plane.schemaFile
 
   if ($Teardown) {
+    $stageStatus = if ($WhatIfPreference -and -not $DryRun) { 'WhatIf' } else { 'Removed' }
     Write-Host "  [Stage $($plane.stage)] Teardown $($plane.name)@$($plane.shortCommit)" -ForegroundColor Yellow
     $teardownScriptPath = if ($plane.teardownScript) { Join-Path $planeRepoDir $plane.teardownScript } else { $null }
 
@@ -574,8 +575,18 @@ foreach ($planeId in $sequenceOrder) {
       if (-not $DryRun -and (-not $teardownScriptPath -or -not (Test-Path -LiteralPath $teardownScriptPath))) {
         throw "Teardown script not found for $($plane.name): $teardownScriptPath"
       }
-      if ($DryRun -and (-not (Test-Path -LiteralPath $runManifestPath) -or -not $teardownScriptPath -or -not (Test-Path -LiteralPath $teardownScriptPath))) {
-        Write-Host "  [DRY-RUN] Run manifest '$runManifestPath' or script not present; skipping $($plane.name) teardown." -ForegroundColor DarkGray
+      if (-not (Test-Path -LiteralPath $runManifestPath)) {
+        if ($DryRun) {
+          Write-Host "  [DRY-RUN] Run manifest '$runManifestPath' not present; skipping $($plane.name) teardown." -ForegroundColor DarkGray
+        }
+        else {
+          Write-Warning "Run manifest '$runManifestPath' not found; skipping $($plane.name) teardown (stage did not emit a manifest)."
+        }
+        $stageStatus = 'Skipped'
+      }
+      elseif ($DryRun -and (-not $teardownScriptPath -or -not (Test-Path -LiteralPath $teardownScriptPath))) {
+        Write-Host "  [DRY-RUN] Teardown script not present; skipping $($plane.name) teardown." -ForegroundColor DarkGray
+        $stageStatus = 'Skipped'
       }
       elseif ($DryRun -or $PSCmdlet.ShouldProcess("$($plane.name) ($NamePrefix-$Environment)", 'Remove control plane resources')) {
         Push-Location $planeRepoDir
@@ -607,7 +618,7 @@ foreach ($planeId in $sequenceOrder) {
       Script         = $plane.teardownScript
       RepositoryPath = $planeRepoDir
       ManifestPath   = $runManifestPath
-      Status         = if ($WhatIfPreference -and -not $DryRun) { 'WhatIf' } else { 'Removed' }
+      Status         = $stageStatus
     }
     continue
   }

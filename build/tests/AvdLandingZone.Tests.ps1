@@ -1140,6 +1140,36 @@ Describe 'Five control planes orchestrator and pin manifest (decision 0009)' {
     }
   }
 
+  It 'skips missing run manifests during live -Teardown and continues to earlier planes (lesson 0062)' {
+    $outDir = Join-Path ([System.IO.Path]::GetTempPath()) "avdlz-cp-partial-td-$([guid]::NewGuid().ToString('N'))"
+    $null = New-Item -ItemType Directory -Path $outDir -Force
+    $prevDryEnv = $env:AVD_OPS_DRY_RUN
+    try {
+      $entraRm = [ordered]@{
+        schema            = 'avd-ops-entra-run-manifest/v1'
+        cloud             = 'commercial'
+        complianceProfile = 'standard'
+        environment       = 'dev'
+        prefix            = 'avd'
+        stamp             = '[avd-ops-avd-dev]'
+        generatedAt       = '2026-12-19T00:00:00Z'
+        poolGroups        = @{}
+        objects           = @()
+      }
+      $entraRm | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $outDir 'entra-run-manifest.json') -Encoding utf8NoBOM
+      $env:AVD_OPS_DRY_RUN = '1'
+      $td = & $script:orchestratorPath -Planes 'entra,intune' -ManifestDirectory $outDir -Teardown -DiscardLastCopy -SkipCheckout -Force -Confirm:$false 3>$null 6>$null
+      $td.status | Should -Be 'succeeded'
+      @($td.completedPlanes) | Should -Be @('intune', 'entra')
+      ($td.stages | Where-Object Plane -eq 'intune').Status | Should -Be 'Skipped'
+      ($td.stages | Where-Object Plane -eq 'entra').Status | Should -Be 'Removed'
+    }
+    finally {
+      if ($null -eq $prevDryEnv) { Remove-Item Env:AVD_OPS_DRY_RUN -ErrorAction SilentlyContinue } else { $env:AVD_OPS_DRY_RUN = $prevDryEnv }
+      if (Test-Path $outDir) { Remove-Item -Path $outDir -Recurse -Force }
+    }
+  }
+
   It 'wires --planes, --azure-outputs, --include-win365, --teardown, and --discard-last-copy in deploy.sh' {
     $sh = Get-Content -Raw -Path $script:deployShPath
     $sh | Should -Match '--planes\)'
