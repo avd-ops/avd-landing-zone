@@ -21,6 +21,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$script:UseMgGraph = $false
 
 function Resolve-AvdCloudEnvironment {
     param(
@@ -236,6 +237,61 @@ function Get-DeterministicDryRunId {
     return '{0}-{1}-{2}-{3}-{4}' -f $hex.Substring(0, 8), $hex.Substring(8, 4), $hex.Substring(12, 4), $hex.Substring(16, 4), $hex.Substring(20, 12)
 }
 
+function Initialize-IntuneGraphSession {
+    param(
+        [Parameter(Mandatory)][object]$CloudEnv,
+        [Parameter()][bool]$IncludeWin365Scopes = $false
+    )
+    $requiredScopes = @(
+        'Organization.Read.All',
+        'DeviceManagementServiceConfig.ReadWrite.All',
+        'DeviceManagementConfiguration.ReadWrite.All'
+    )
+    if ($IncludeWin365Scopes) {
+        $requiredScopes += 'CloudPC.ReadWrite.All'
+    }
+
+    $invokeMgCmd = Get-Command -Name 'Invoke-MgGraphRequest' -ErrorAction SilentlyContinue
+    if ($null -eq $invokeMgCmd) {
+        $mod = Get-Module -ListAvailable -Name 'Microsoft.Graph.Authentication' | Select-Object -First 1
+        if ($null -ne $mod) {
+            Import-Module -Name 'Microsoft.Graph.Authentication' -ErrorAction Stop
+            $invokeMgCmd = Get-Command -Name 'Invoke-MgGraphRequest' -ErrorAction SilentlyContinue
+        }
+    }
+    if ($null -eq $invokeMgCmd) {
+        return $false
+    }
+
+    $getMgCtxCmd = Get-Command -Name 'Get-MgContext' -ErrorAction SilentlyContinue
+    $mgCtx = if ($null -ne $getMgCtxCmd) { & $getMgCtxCmd -ErrorAction SilentlyContinue } else { $null }
+
+    $needsConnect = ($null -eq $mgCtx)
+    if (-not $needsConnect) {
+        $grantedScopes = @()
+        if ($null -ne $mgCtx.PSObject.Properties['Scopes'] -and $null -ne $mgCtx.Scopes) {
+            $grantedScopes = @($mgCtx.Scopes | ForEach-Object { ([string]$_).ToLowerInvariant() })
+        }
+        foreach ($scope in $requiredScopes) {
+            if ($grantedScopes -notcontains $scope.ToLowerInvariant()) {
+                $needsConnect = $true
+                break
+            }
+        }
+    }
+
+    if ($needsConnect) {
+        $connectMgCmd = Get-Command -Name 'Connect-MgGraph' -ErrorAction SilentlyContinue
+        if ($null -eq $connectMgCmd) {
+            return $false
+        }
+        & $connectMgCmd -Environment ([string]$CloudEnv.entraEnvironment) -Scopes $requiredScopes -NoWelcome | Out-Null
+        $mgCtx = if ($null -ne $getMgCtxCmd) { & $getMgCtxCmd -ErrorAction SilentlyContinue } else { $null }
+    }
+
+    return [bool]($null -ne $mgCtx)
+}
+
 function Invoke-GraphRequest {
     param(
         [Parameter(Mandatory)][ValidateSet('GET', 'POST', 'PATCH', 'DELETE')][string]$Method,
@@ -243,7 +299,8 @@ function Invoke-GraphRequest {
         [Parameter()][object]$Body = $null,
         [Parameter()][bool]$IsDryRun = $false,
         [Parameter()][scriptblock]$CustomInvoker = $null,
-        [Parameter()][string]$GraphResource = ''
+        [Parameter()][string]$GraphResource = '',
+        [Parameter()][bool]$UseMgGraph = $script:UseMgGraph
     )
     if ($null -ne $CustomInvoker) {
         return (& $CustomInvoker $Method $Uri $Body)
@@ -299,6 +356,24 @@ function Invoke-GraphRequest {
         return [pscustomobject]@{ status = 'ok' }
     }
 
+    if ($UseMgGraph) {
+        $mgParams = @{
+            Method      = $Method
+            Uri         = $Uri
+            OutputType  = 'PSObject'
+            ErrorAction = 'Stop'
+        }
+        if ($null -ne $Body) {
+            $mgParams['ContentType'] = 'application/json'
+            $mgParams['Body'] = ($Body | ConvertTo-Json -Depth 20 -Compress)
+        }
+        $resp = Invoke-MgGraphRequest @mgParams
+        if ($null -eq $resp) {
+            return [pscustomobject]@{}
+        }
+        return $resp
+    }
+
     $azArgs = @('rest', '--method', $Method, '--uri', $Uri)
     if (-not [string]::IsNullOrWhiteSpace($GraphResource)) {
         $azArgs += @('--resource', $GraphResource)
@@ -313,7 +388,7 @@ function Invoke-GraphRequest {
         }
         $rawOut = & az @azArgs
         if ($LASTEXITCODE -ne 0) {
-            throw "az rest failed ($Method $Uri) with exit code $LASTEXITCODE"
+            throw "az rest failed ($Method $Uri) with exit code $LASTEXITCODE. Azure CLI tokens do not include Intune (DeviceManagement*) or Windows 365 (CloudPC*) Graph scopes; install Microsoft.Graph.Authentication and run Connect-MgGraph."
         }
         if ([string]::IsNullOrWhiteSpace(($rawOut -join ''))) {
             return [pscustomobject]@{}
@@ -480,6 +555,10 @@ if (-not $PSCmdlet.ShouldProcess("Microsoft Intune ($stampPrefix, cloud=$resolve
     return
 }
 
+if (-not $isDryRun -and $null -eq $GraphInvoker) {
+    $script:UseMgGraph = Initialize-IntuneGraphSession -CloudEnv $cloudEnv -IncludeWin365Scopes $IncludeWin365.IsPresent
+}
+
 # 1. Preflight check: Intune licensing (read-only check; never purchases licenses)
 $skusResponse = Invoke-GraphRequest -Method 'GET' -Uri "$graphBaseUri/v1.0/subscribedSkus" -IsDryRun $isDryRun -CustomInvoker $GraphInvoker -GraphResource $graphBaseUri
 $hasIntunePlan = $false
@@ -510,6 +589,25 @@ if ($null -ne $enrollmentConfigs -and $null -ne $enrollmentConfigs.PSObject.Prop
         if ($null -ne $cfg.PSObject.Properties['windowsRestriction'] -and $null -ne $cfg.windowsRestriction) {
             if ($cfg.windowsRestriction.platformBlocked -eq $true) {
                 throw "MDM enrollment check failed: Windows device enrollment is blocked by configuration '$($cfg.displayName)' ($($cfg.id))."
+            }
+        }
+    }
+}
+
+# 2a. Preflight check: Windows 365 license/API access and ANC health (read-only; before any writes)
+if ($IncludeWin365.IsPresent) {
+    try {
+        $ancResp = Invoke-GraphRequest -Method 'GET' -Uri "$graphBaseUri/v1.0/deviceManagement/virtualEndpoint/onPremisesConnections" -IsDryRun $isDryRun -CustomInvoker $GraphInvoker -GraphResource $graphBaseUri
+    } catch {
+        if ($_.Exception.Message -match '403|Forbidden|accessDenied') {
+            throw "Windows 365 preflight failed (403 Forbidden on virtualEndpoint/onPremisesConnections): verify an active Windows 365 Enterprise or Frontline license and CloudPC.ReadWrite.All scope, or omit -IncludeWin365 and pass -DeployAssignmentFilters for Intune-only deployment. Underlying error: $($_.Exception.Message)"
+        }
+        throw
+    }
+    if ($null -ne $ancResp -and $null -ne $ancResp.PSObject.Properties['value']) {
+        foreach ($anc in $ancResp.value) {
+            if ($null -ne $anc.PSObject.Properties['healthCheckStatus'] -and $anc.healthCheckStatus -eq 'failed') {
+                throw "Windows 365 Azure Network Connection (ANC) '$($anc.displayName)' ($($anc.id)) has healthCheckStatus='failed'."
             }
         }
     }
@@ -761,7 +859,7 @@ foreach ($compFile in $complianceFiles) {
     }
 }
 
-# 4b. Optional Windows 365 Cloud PC Provisioning Policies, User Settings, and ANC Health Check (-IncludeWin365)
+# 4b. Optional Windows 365 Cloud PC Provisioning Policies and User Settings (-IncludeWin365)
 $win365ProvisioningPolicyIds = @()
 $win365UserSettingsIds = @()
 if ($IncludeWin365.IsPresent) {
@@ -769,15 +867,6 @@ if ($IncludeWin365.IsPresent) {
         [string]$entraManifest.groups.win365UsersGroupId
     } else {
         $avdUsersGroupId
-    }
-
-    $ancResp = Invoke-GraphRequest -Method 'GET' -Uri "$graphBaseUri/v1.0/deviceManagement/virtualEndpoint/onPremisesConnections" -IsDryRun $isDryRun -CustomInvoker $GraphInvoker -GraphResource $graphBaseUri
-    if ($null -ne $ancResp -and $null -ne $ancResp.PSObject.Properties['value']) {
-        foreach ($anc in $ancResp.value) {
-            if ($null -ne $anc.PSObject.Properties['healthCheckStatus'] -and $anc.healthCheckStatus -eq 'failed') {
-                throw "Windows 365 Azure Network Connection (ANC) '$($anc.displayName)' ($($anc.id)) has healthCheckStatus='failed'."
-            }
-        }
     }
 
     $win365Dir = Join-Path $resolvedProfilesDir 'win365'

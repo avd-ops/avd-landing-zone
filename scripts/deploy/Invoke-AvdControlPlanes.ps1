@@ -92,6 +92,9 @@ param(
   [switch] $IncludeWin365,
 
   [Parameter()]
+  [switch] $DeployAssignmentFilters,
+
+  [Parameter()]
   [switch] $DryRun,
 
   [Parameter()]
@@ -693,6 +696,7 @@ foreach ($planeId in $sequenceOrder) {
           }
           if ($entryCmd -and $entryCmd.Parameters.ContainsKey('Cloud')) { $intuneArgs['Cloud'] = $Cloud }
           if ($entryCmd -and $entryCmd.Parameters.ContainsKey('ComplianceProfile')) { $intuneArgs['ComplianceProfile'] = $ComplianceProfile }
+          if ($DeployAssignmentFilters -and $entryCmd -and $entryCmd.Parameters.ContainsKey('DeployAssignmentFilters')) { $intuneArgs['DeployAssignmentFilters'] = $true }
           & $entryScriptPath @intuneArgs | Out-Null
         }
         finally {

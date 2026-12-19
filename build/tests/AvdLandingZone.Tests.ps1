@@ -1170,6 +1170,39 @@ Describe 'Five control planes orchestrator and pin manifest (decision 0009)' {
     }
   }
 
+  It 'forwards -DeployAssignmentFilters to Deploy-AvdIntune.ps1 (lesson 0063)' {
+    $outDir = Join-Path ([System.IO.Path]::GetTempPath()) "avdlz-cp-filters-out-$([guid]::NewGuid().ToString('N'))"
+    $null = New-Item -ItemType Directory -Path $outDir -Force
+    try {
+      $entraManifest = [ordered]@{
+        schema             = 'avd-ops-entra-manifest/v1'
+        cloud              = 'commercial'
+        complianceProfile  = 'standard'
+        environment        = 'dev'
+        prefix             = 'avdlz'
+        groups             = [ordered]@{
+          avdUsersGroupId            = '00000000-0000-0000-0000-000000000010'
+          avdAdminsGroupId           = '00000000-0000-0000-0000-000000000011'
+          sessionHostsDynamicGroupId = '00000000-0000-0000-0000-000000000012'
+          breakGlassExcludeGroupId   = '00000000-0000-0000-0000-000000000013'
+        }
+        conditionalAccess  = @()
+        entraKerberosReady = $true
+      }
+      $entraManifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $outDir 'entra-manifest.json') -Encoding utf8NoBOM
+      $null = & $script:orchestratorPath -Planes 'intune' -ManifestDirectory $outDir -DeployAssignmentFilters -SkipCheckout -DryRun 6>$null
+      $intunePath = Join-Path $outDir 'intune-manifest.json'
+      (Test-Path -LiteralPath $intunePath) | Should -BeTrue
+      $intuneManifest = Get-Content -LiteralPath $intunePath -Raw | ConvertFrom-Json
+      ($null -ne $intuneManifest.PSObject.Properties['assignmentFilters']) | Should -BeTrue
+      ($null -ne $intuneManifest.assignmentFilters.PSObject.Properties['win365-cloudpc']) | Should -BeTrue
+      ($null -eq $intuneManifest.PSObject.Properties['win365']) | Should -BeTrue
+    }
+    finally {
+      if (Test-Path $outDir) { Remove-Item -Path $outDir -Recurse -Force }
+    }
+  }
+
   It 'wires --planes, --azure-outputs, --include-win365, --teardown, and --discard-last-copy in deploy.sh' {
     $sh = Get-Content -Raw -Path $script:deployShPath
     $sh | Should -Match '--planes\)'
