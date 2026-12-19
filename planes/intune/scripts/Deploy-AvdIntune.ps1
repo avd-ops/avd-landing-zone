@@ -822,7 +822,8 @@ foreach ($compFile in $complianceFiles) {
     $compPayload['displayName'] = $stampedDisplayName
 
     $escapedDisplayName = $stampedDisplayName.Replace("'", "''")
-    $filterUri = "$graphBaseUri/beta/deviceManagement/deviceCompliancePolicies?`$filter=displayName eq '$escapedDisplayName'"
+    $encodedCompFilter = [System.Uri]::EscapeDataString("displayName eq '$escapedDisplayName'")
+    $filterUri = "$graphBaseUri/beta/deviceManagement/deviceCompliancePolicies?`$filter=$encodedCompFilter"
     $existingResp = Invoke-GraphRequest -Method 'GET' -Uri $filterUri -IsDryRun $isDryRun -CustomInvoker $GraphInvoker -GraphResource $graphBaseUri
 
     $matchedComp = $null

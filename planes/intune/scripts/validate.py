@@ -13,6 +13,22 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+FILTER_DEVICE_PROP_RE = re.compile(r"\bdevice\.([A-Za-z][A-Za-z0-9]*)\b")
+INTUNE_WINDOWS_FILTER_DEVICE_PROPERTIES = frozenset(
+    {
+        "cpuArchitecture",
+        "deviceCategory",
+        "deviceName",
+        "deviceOwnership",
+        "deviceTrustType",
+        "enrollmentProfileName",
+        "manufacturer",
+        "model",
+        "operatingSystemSKU",
+        "operatingSystemVersion",
+        "osVersion",
+    }
+)
 SECRET_PATTERNS = (
     re.compile(r"-----BEGIN (?:RSA |EC )?PRIVATE KEY-----"),
     re.compile(r"(?i)\b(?:client_secret|api_key|access_token)\s*[:=]\s*['\"][A-Za-z0-9_\-~.]{16,}['\"]"),
@@ -209,6 +225,12 @@ def validate_assignment_filter(data: Any, rel_path: Path) -> list[str]:
     rule = data.get("rule")
     if not isinstance(rule, str) or not rule.strip():
         errs.append(f"{rel_path}: 'rule' must be a non-empty string")
+    else:
+        for prop in FILTER_DEVICE_PROP_RE.findall(rule):
+            if prop not in INTUNE_WINDOWS_FILTER_DEVICE_PROPERTIES:
+                errs.append(
+                    f"{rel_path}: unsupported Intune assignment filter property 'device.{prop}' in rule"
+                )
     return errs
 
 

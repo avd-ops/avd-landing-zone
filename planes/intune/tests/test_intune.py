@@ -956,6 +956,23 @@ $resolver = {{
         self.assertIsInstance(by_id["device_vendor_msft_policy_config_defender_allowrealtimemonitoring"], str)
         self.assertNotIn("device_vendor_msft_policy_config_defender_randomizescheduledtasktimes", by_id)
 
+    def test_assignment_filter_rejects_invalid_device_property(self) -> None:
+        bad = {
+            "displayName": "[avd-ops] Bad Filter",
+            "description": "Uses invalid osSku property",
+            "platform": "windows10AndLater",
+            "rule": '(device.osSku -ne "ServerRdsh")',
+        }
+        errs = validate.validate_assignment_filter(bad, Path("bad.json"))
+        self.assertTrue(any("device.osSku" in e for e in errs), f"Expected device.osSku error, got {errs}")
+
+        good = dict(bad, rule='(device.operatingSystemSKU -ne "ServerRdsh")')
+        self.assertEqual(validate.validate_assignment_filter(good, Path("good.json")), [])
+
+        isolated = json.loads((PROFILES_DIR / "filters" / "avd-isolated.json").read_text(encoding="utf-8"))
+        self.assertIn("device.operatingSystemSKU", isolated["rule"])
+        self.assertNotIn("device.osSku", isolated["rule"])
+
 
 if __name__ == "__main__":
     unittest.main()
