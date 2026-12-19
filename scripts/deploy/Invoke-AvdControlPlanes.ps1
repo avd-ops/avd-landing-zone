@@ -124,6 +124,10 @@ if ($Cloud -eq 'commercial' -and $Location -like 'usgov*') {
 
 if (-not $ParameterFile) { $ParameterFile = "parameters/$Environment.bicepparam" }
 if (-not $ManifestDirectory) { $ManifestDirectory = $repoRoot }
+$ManifestDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ManifestDirectory)
+if ($WorkspaceDirectory) {
+  $WorkspaceDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WorkspaceDirectory)
+}
 if (-not $PinsPath) { $PinsPath = Join-Path $repoRoot 'contracts/control-planes.json' }
 
 if (-not (Test-Path -LiteralPath $PinsPath)) {

@@ -1203,6 +1203,20 @@ Describe 'Five control planes orchestrator and pin manifest (decision 0009)' {
     }
   }
 
+  It 'expands tilde-prefixed -ManifestDirectory before invoking control planes (lesson 0065)' {
+    $relDir = "avdlz-tilde-test-$([guid]::NewGuid().ToString('N'))"
+    $tildeDir = "~/$relDir"
+    $realDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($tildeDir)
+    try {
+      $null = & $script:orchestratorPath -Planes 'entra,intune' -ManifestDirectory $tildeDir -SkipCheckout -DryRun 6>$null
+      (Test-Path -LiteralPath (Join-Path $realDir 'entra-manifest.json')) | Should -BeTrue
+      (Test-Path -LiteralPath (Join-Path $realDir 'intune-manifest.json')) | Should -BeTrue
+    }
+    finally {
+      if (Test-Path -LiteralPath $realDir) { Remove-Item -LiteralPath $realDir -Recurse -Force }
+    }
+  }
+
   It 'wires --planes, --azure-outputs, --include-win365, --teardown, and --discard-last-copy in deploy.sh' {
     $sh = Get-Content -Raw -Path $script:deployShPath
     $sh | Should -Match '--planes\)'
