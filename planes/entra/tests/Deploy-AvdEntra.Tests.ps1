@@ -134,5 +134,37 @@ Describe 'avd-entra Control Plane (Phase 4 Offline Suite)' {
         $roles = @($run.objects | ForEach-Object { $_.role })
         $roles | Should -Contain 'win365UsersGroupId'
         $roles | Should -Contain 'cloudPcDynamicGroupId'
+
+        $filterUri = Get-EntraGraphFilterUri -Collection 'groups' -Filter "displayName eq '[avd-ops-avd-dev] Windows 365 Cloud PCs'" -Select 'id,displayName,membershipRule' -Cloud commercial
+        $cloudPcGroup = @(Invoke-EntraGraph -Method GET -Uri $filterUri -Cloud commercial -DryRun) | Select-Object -First 1
+        $cloudPcGroup.membershipRule | Should -Be '(device.deviceModel -startsWith "Cloud PC")'
+        $cloudPcGroup.membershipRule | Should -Not -Match 'device\.model\b'
+    }
+
+    It 'Flushes entra-run-manifest.json on partial deploy failure so created groups can be torn down (lesson 0062)' {
+        InModuleScope AvdEntra {
+            $script:EntraGraphMock = {
+                param($Method, $Uri, $Body)
+                if ($Method -eq 'POST' -and $Body -and $Body['displayName'] -like '*Windows 365 Cloud PCs') {
+                    throw 'DynamicGroupQueryParseError: simulated mid-deploy failure'
+                }
+                return Invoke-EntraGraphDryRun -Uri $Uri -Method $Method -Body $Body
+            }
+        }
+
+        {
+            & $script:DeployScript `
+                -Prefix 'avd' `
+                -Environment 'dev' `
+                -IncludeWin365 `
+                -OutputPath $script:ManifestFile `
+                -RunManifestPath $script:RunManifestFile `
+                -DryRun
+        } | Should -Throw '*DynamicGroupQueryParseError*'
+
+        Test-Path -LiteralPath $script:RunManifestFile | Should -BeTrue
+        $partial = Get-Content -LiteralPath $script:RunManifestFile -Raw | ConvertFrom-Json -Depth 10
+        $partial.schema | Should -Be 'avd-ops-entra-run-manifest/v1'
+        @($partial.objects | Where-Object { $_.created -eq $true }).Count | Should -Be 6
     }
 }

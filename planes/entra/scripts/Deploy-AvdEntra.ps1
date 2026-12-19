@@ -35,7 +35,31 @@ $graphEndpoint = ([string]$cloudEnv.graphEndpoint).TrimEnd('/')
 
 $stamp = "[avd-ops-$Prefix-$Environment]"
 $runObjects = [System.Collections.Generic.List[object]]::new()
+$poolGroupMap = [ordered]@{}
+$script:runManifestSavedCount = -1
 $graphAppId = '00000003-0000-0000-c000-000000000000'
+
+function Save-EntraRunManifest {
+    param([Parameter(Mandatory)][string]$Path)
+    $rm = [ordered]@{
+        schema            = 'avd-ops-entra-run-manifest/v1'
+        cloud             = $Cloud
+        complianceProfile = $ComplianceProfile
+        environment       = $Environment
+        prefix            = $Prefix
+        stamp             = $stamp
+        generatedAt       = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        poolGroups        = $poolGroupMap
+        objects           = @($runObjects)
+    }
+    $rp = Split-Path -Parent $Path
+    if ($rp -and -not (Test-Path -LiteralPath $rp)) {
+        $null = New-Item -ItemType Directory -Path $rp -Force
+    }
+    $json = $rm | ConvertTo-Json -Depth 10
+    [System.IO.File]::WriteAllText(($PSCmdlet.GetUnresolvedProviderPathFromPSPath($Path)), $json + "`n", [System.Text.UTF8Encoding]::new($false))
+    $script:runManifestSavedCount = $runObjects.Count
+}
 $operatorScopes = @(
     'Application.ReadWrite.All',
     'DelegatedPermissionGrant.ReadWrite.All',
@@ -121,6 +145,7 @@ function Set-EntraGroupObject {
     return [pscustomobject]@{ id = $fallbackId; displayName = $DisplayName }
 }
 
+try {
 # ---- 1. Preflight SKU check (subscribedSkus) ----
 $subscribedSkus = @(Invoke-EntraGraph -Method GET -Uri "$graphEndpoint/v1.0/subscribedSkus" -Cloud $Cloud -DryRun:$isDryRun)
 $allPlans = @(foreach ($sku in $subscribedSkus) {
@@ -239,7 +264,6 @@ $usersGroup = Set-EntraGroupObject `
     -Description "AVD standard desktop users for $Prefix ($Environment)" `
     -RoleKey 'avdUsersGroupId'
 
-$poolGroupMap = [ordered]@{}
 foreach ($pool in $PoolNames) {
     if ([string]::IsNullOrWhiteSpace($pool)) { continue }
     $cleanPool = $pool.Trim()
@@ -276,7 +300,7 @@ if ($IncludeWin365) {
         -Description "Windows 365 Cloud PC users for $Prefix ($Environment)" `
         -RoleKey 'win365UsersGroupId'
 
-    $cloudPcRule = '(device.model -startsWith "Cloud PC")'
+    $cloudPcRule = '(device.deviceModel -startsWith "Cloud PC")'
     $cloudPcDynamicGroup = Set-EntraGroupObject `
         -DisplayName "$stamp Windows 365 Cloud PCs" `
         -Description "Dynamic device group for Windows 365 Enterprise and Frontline Cloud PCs ($Environment)" `
@@ -546,18 +570,6 @@ $manifest = [ordered]@{
     entraKerberosReady = [bool]$entraKerberosReady
 }
 
-$runManifest = [ordered]@{
-    schema            = 'avd-ops-entra-run-manifest/v1'
-    cloud             = $Cloud
-    complianceProfile = $ComplianceProfile
-    environment       = $Environment
-    prefix            = $Prefix
-    stamp             = $stamp
-    generatedAt       = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-    poolGroups        = $poolGroupMap
-    objects           = @($runObjects)
-}
-
 $outParent = Split-Path -Parent $OutputPath
 if ($outParent -and -not (Test-Path -LiteralPath $outParent)) {
     $null = New-Item -ItemType Directory -Path $outParent -Force
@@ -565,12 +577,7 @@ if ($outParent -and -not (Test-Path -LiteralPath $outParent)) {
 $manifestJson = $manifest | ConvertTo-Json -Depth 10
 [System.IO.File]::WriteAllText(($PSCmdlet.GetUnresolvedProviderPathFromPSPath($OutputPath)), $manifestJson + "`n", [System.Text.UTF8Encoding]::new($false))
 
-$runParent = Split-Path -Parent $RunManifestPath
-if ($runParent -and -not (Test-Path -LiteralPath $runParent)) {
-    $null = New-Item -ItemType Directory -Path $runParent -Force
-}
-$runManifestJson = $runManifest | ConvertTo-Json -Depth 10
-[System.IO.File]::WriteAllText(($PSCmdlet.GetUnresolvedProviderPathFromPSPath($RunManifestPath)), $runManifestJson + "`n", [System.Text.UTF8Encoding]::new($false))
+Save-EntraRunManifest -Path $RunManifestPath
 
 $pythonExe = Resolve-EntraPythonCommand
 $validateScript = Join-Path $PSScriptRoot 'validate.py'
@@ -580,3 +587,9 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 return [pscustomobject]$manifest
+}
+finally {
+    if (-not $WhatIfPreference -and $runObjects.Count -gt 0 -and $runObjects.Count -ne $script:runManifestSavedCount) {
+        Save-EntraRunManifest -Path $RunManifestPath
+    }
+}
