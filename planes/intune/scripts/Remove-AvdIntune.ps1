@@ -209,7 +209,13 @@ $stampPrefix = if ($null -ne $runManifest.PSObject.Properties['stampPrefix'] -an
 $removedIds = @()
 $skippedIds = @()
 
-foreach ($res in $runManifest.resources) {
+# Delete policy/profile resources before assignment filters; Intune rejects deleting
+# an assignment filter (5001) while any policy assignment still references it.
+$orderedResources = @(
+    @($runManifest.resources | Where-Object { [string]$_.resourceType -ne 'assignmentFilter' }) +
+    @($runManifest.resources | Where-Object { [string]$_.resourceType -eq 'assignmentFilter' })
+)
+foreach ($res in $orderedResources) {
     $resId = [string]$res.id
     $displayName = [string]$res.displayName
     $resType = [string]$res.resourceType

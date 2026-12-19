@@ -331,4 +331,54 @@ Describe 'Deploy-AvdIntune and Remove-AvdIntune MgGraph Auth & Win365 Preflight 
             }
         }
     }
+
+    It 'deletes policy resources before assignmentFilter entries during teardown (Intune 5001)' {
+        $runFile = Join-Path $TestDrive 'remove-order.json'
+        $orderManifest = [ordered]@{
+            schema            = 'avd-ops-intune-run-manifest/v1'
+            stampPrefix       = '[avd-ops-contoso-dev]'
+            environment       = 'dev'
+            cloud             = 'commercial'
+            complianceProfile = 'standard'
+            prefix            = 'contoso'
+            resources         = @(
+                [ordered]@{
+                    resourceType = 'assignmentFilter'
+                    id           = '00000000-0000-0000-0000-000000000701'
+                    displayName  = '[avd-ops-contoso-dev] Filter First'
+                    created      = $true
+                },
+                [ordered]@{
+                    resourceType = 'configurationPolicy'
+                    id           = '00000000-0000-0000-0000-000000000702'
+                    displayName  = '[avd-ops-contoso-dev] Config Policy'
+                    created      = $true
+                },
+                [ordered]@{
+                    resourceType = 'deviceCompliancePolicy'
+                    id           = '00000000-0000-0000-0000-000000000703'
+                    displayName  = '[avd-ops-contoso-dev] Compliance Policy'
+                    created      = $true
+                }
+            )
+        }
+        ($orderManifest | ConvertTo-Json -Depth 10) | Set-Content -LiteralPath $runFile -Encoding UTF8
+
+        $deleteOrder = [System.Collections.Generic.List[string]]::new()
+        $invoker = {
+            param($Method, $Uri, $Body)
+            $deleteOrder.Add([string]$Uri)
+            return [pscustomobject]@{ status = 'deleted' }
+        }.GetNewClosure()
+
+        $res = & $script:RemoveScript -RunManifestPath $runFile -DiscardLastCopy -GraphInvoker $invoker -Confirm:$false
+        $res.removedIds | Should -Be @(
+            '00000000-0000-0000-0000-000000000702',
+            '00000000-0000-0000-0000-000000000703',
+            '00000000-0000-0000-0000-000000000701'
+        )
+        $deleteOrder[0] | Should -Match 'configurationPolicies'
+        $deleteOrder[1] | Should -Match 'deviceCompliancePolicies'
+        $deleteOrder[2] | Should -Match 'assignmentFilters'
+    }
 }
