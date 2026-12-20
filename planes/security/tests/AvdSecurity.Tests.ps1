@@ -270,6 +270,23 @@ Describe 'Export-AvdSecurityOutputs.ps1' {
         $json | Should -Not -Match '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
     }
 
+    It 'emits optional defensibleArchitecture block matching avd-security-outputs schema' {
+        $scriptPath = Join-Path $repoRoot 'scripts/Export-AvdSecurityOutputs.ps1'
+        $schemaPath = Join-Path $repoRoot 'contracts/avd-security-outputs.schema.json'
+        $da = @{
+            egressDefaultDenyEnabled        = $true
+            eastWestIsolationEnabled        = $true
+            canaryEnabled                   = $true
+            preauthorizedContainmentEnabled = $true
+            containmentAutoRevertMinutes    = 15
+        }
+        $result = & $scriptPath -DefensibleArchitecture $da
+        $json = $result | ConvertTo-Json -Depth 6
+        Test-Json -Json $json -SchemaFile $schemaPath | Should -BeTrue
+        $result.defensibleArchitecture.eastWestIsolationEnabled | Should -BeTrue
+        $result.defensibleArchitecture.containmentAutoRevertMinutes | Should -Be 15
+    }
+
     It 'rejects invalid NamePrefix values' {
         $scriptPath = Join-Path $repoRoot 'scripts/Export-AvdSecurityOutputs.ps1'
         { & $scriptPath -NamePrefix 'Contoso_Prod!' } | Should -Throw
