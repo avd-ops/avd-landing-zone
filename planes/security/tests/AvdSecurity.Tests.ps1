@@ -279,12 +279,18 @@ Describe 'Export-AvdSecurityOutputs.ps1' {
             canaryEnabled                   = $true
             preauthorizedContainmentEnabled = $true
             containmentAutoRevertMinutes    = 15
+            honeyHostPoolEnabled            = $true
+            inSessionCanaryLureEnabled      = $true
+            ghostTrapEnabled                = $false
         }
         $result = & $scriptPath -DefensibleArchitecture $da
         $json = $result | ConvertTo-Json -Depth 6
         Test-Json -Json $json -SchemaFile $schemaPath | Should -BeTrue
         $result.defensibleArchitecture.eastWestIsolationEnabled | Should -BeTrue
         $result.defensibleArchitecture.containmentAutoRevertMinutes | Should -Be 15
+        $result.defensibleArchitecture.honeyHostPoolEnabled | Should -BeTrue
+        $result.defensibleArchitecture.inSessionCanaryLureEnabled | Should -BeTrue
+        $result.defensibleArchitecture.ghostTrapEnabled | Should -BeFalse
     }
 
     It 'rejects invalid NamePrefix values' {
@@ -679,6 +685,15 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
             $cRaw | Should -Match 'avd-security-canary'
             $cRaw | Should -Match 'enableRbacAuthorization'
             $cRaw | Should -Match 'Microsoft\.KeyVault/vaults/write'
+            $cRaw | Should -Match 'Microsoft\.DesktopVirtualization/hostPools'
+            $cRaw | Should -Match '"startVMOnConnect"\s*:\s*false'
+            $cRaw | Should -Match '"publicNetworkAccess"\s*:\s*"Disabled"'
+            $cRaw | Should -Match 'Microsoft\.DesktopVirtualization/hostPools/write'
+            $cRaw | Should -Match 'Microsoft\.DesktopVirtualization/hostPools/sessionHosts/write'
+            $cRaw | Should -Match 'Microsoft\.DesktopVirtualization/hostPools/delete'
+            $cRaw | Should -Match 'Microsoft\.DesktopVirtualization/hostPools/retrieveRegistrationToken/action'
+            $cRaw | Should -Match 'Microsoft\.Insights/dataCollectionRules'
+            $cRaw | Should -Match 'Security!\*\[System\[\(EventID=4663\)\]\]'
 
             $out2 = az bicep build --file (Join-Path $repoRoot 'bicep/modules/preauthorized-containment.bicep') --outfile $tmpContain 2>&1
             $LASTEXITCODE | Should -Be 0 -Because ($out2 -join "`n")
@@ -957,5 +972,84 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
         $rmScript = Join-Path $repoRoot 'scripts/Remove-AvdNearZeroSiem.ps1'
         { & $rmScript -DiscardLastCopy -ResourceManifest @{ hasQuarantineHold = $true; canaryKeyVaults = @('kv-cn') } -InvokeStep { } } | Should -Throw '*avd-quarantine-hold=true*'
         { & $rmScript -DiscardLastCopy -ResourceManifest @{ quarantineNsgAttached = $true; quarantineNsgs = @('nsg-q') } -InvokeStep { } } | Should -Throw '*Quarantine NSG*'
+    }
+
+    It 'removes canaryDcrs before canaryHostPools in Remove-AvdNearZeroSiem.ps1' {
+        $rmScript = Join-Path $repoRoot 'scripts/Remove-AvdNearZeroSiem.ps1'
+        $order = New-Object 'System.Collections.Generic.List[string]'
+        $res = & $rmScript -Confirm:$false -DiscardLastCopy -ResourceManifest @{
+            canaryDcrs      = @('/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Insights/dataCollectionRules/dcr-cn')
+            canaryHostPools = @('/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.DesktopVirtualization/hostPools/hp-cn')
+        } -InvokeStep {
+            param($Step, $Target)
+            $order.Add("$Step|$Target")
+        }
+        $res.status | Should -Be 'completed'
+        $order.Count | Should -Be 2
+        $order[0] | Should -BeLike 'Step2-Pipeline|*'
+        $order[1] | Should -BeLike 'Step3-Sink|*'
+    }
+
+    It 'validates paths and identifiers in Set-AvdInSessionCanaryLure.ps1' {
+        $lureScript = Join-Path $repoRoot 'scripts/Set-AvdInSessionCanaryLure.ps1'
+        $safeWinPath = 'C:\ProgramData\AvdOpsCanary'
+        { & $lureScript -CanaryDirectory '' } | Should -Throw '*empty*'
+        { & $lureScript -CanaryDirectory 'relative\canary' } | Should -Throw '*absolute*'
+        { & $lureScript -CanaryDirectory 'C:\ProgramData\..\AvdOpsCanary' } | Should -Throw '*traversal*'
+        { & $lureScript -CanaryDirectory 'C:\' } | Should -Throw '*drive root*'
+        { & $lureScript -CanaryDirectory 'C:\Windows\Temp\canary' } | Should -Throw '*Windows*'
+        { & $lureScript -CanaryDirectory 'C:\Users\alice\canary' } | Should -Throw '*user profile*'
+        { & $lureScript -CanaryDirectory $safeWinPath -HoneyKeyVaultName "kv-bad`n" } | Should -Throw '*HoneyKeyVaultName*'
+        { & $lureScript -CanaryDirectory $safeWinPath -DecoyEndpointUri "https://canary-internal.contoso.invalid/ok`n" } | Should -Throw '*DecoyEndpointUri*'
+    }
+
+    It 'creates NotContentIndexed decoy lures with Defender exclusion and cleans up in Set-AvdInSessionCanaryLure.ps1' -Skip:(-not $IsWindows -or ((Split-Path -Parent $PSScriptRoot) -match '^([a-zA-Z]:)\\(Users|Windows)(\\|$)')) {
+        $lureScript = Join-Path $repoRoot 'scripts/Set-AvdInSessionCanaryLure.ps1'
+        $tempDir = Join-Path $repoRoot ".tmp-avd-lure-$([guid]::NewGuid())"
+        $guidPattern = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+        $global:AvdTrackBLureCalls = @{ add = 0; remove = 0 }
+
+        function Add-MpPreference {
+            param([string]$ExclusionPath)
+            $null = $ExclusionPath
+            $global:AvdTrackBLureCalls.add++
+        }
+        function Remove-MpPreference {
+            param([string]$ExclusionPath)
+            $null = $ExclusionPath
+            $global:AvdTrackBLureCalls.remove++
+        }
+
+        try {
+            $created = & $lureScript -CanaryDirectory $tempDir -HoneyKeyVaultName 'kv-avd-cn-test' -ExcludeFromDefender
+            $created.status | Should -Be 'configured'
+            $created.searchExcluded | Should -BeTrue
+            $created.defenderExcluded | Should -BeTrue
+            $created.xpathQuery | Should -Be 'Security!*[System[(EventID=4663)]]'
+            $global:AvdTrackBLureCalls.add | Should -Be 1
+
+            $dirAttr = (Get-Item -LiteralPath $tempDir -Force).Attributes
+            (($dirAttr -band [System.IO.FileAttributes]::NotContentIndexed) -ne 0) | Should -BeTrue
+
+            foreach ($f in $created.lureFiles) {
+                Test-Path -LiteralPath $f -PathType Leaf | Should -BeTrue
+                $fAttr = (Get-Item -LiteralPath $f -Force).Attributes
+                (($fAttr -band [System.IO.FileAttributes]::ReadOnly) -ne 0) | Should -BeTrue
+                (($fAttr -band [System.IO.FileAttributes]::NotContentIndexed) -ne 0) | Should -BeTrue
+                (Get-Content -LiteralPath $f -Raw) | Should -Not -Match $guidPattern
+            }
+
+            $removed = & $lureScript -CanaryDirectory $tempDir -ExcludeFromDefender -Remove
+            $removed.status | Should -Be 'removed'
+            $global:AvdTrackBLureCalls.remove | Should -Be 1
+            Test-Path -LiteralPath $tempDir | Should -BeFalse
+        }
+        finally {
+            Remove-Variable -Name AvdTrackBLureCalls -Scope Global -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $tempDir) {
+                Get-ChildItem -LiteralPath $tempDir -Force | ForEach-Object { $_.Attributes = [System.IO.FileAttributes]::Normal }
+                Remove-Item -LiteralPath $tempDir -Force -Recurse
+            }
+        }
     }
 }

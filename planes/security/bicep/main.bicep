@@ -117,6 +117,12 @@ param actionGroupIds array = []
 @description('Deploy the opt-in Honey Key Vault canary deception module (ADR 0047 Gap D).')
 param enableCanaryDeception bool = false
 
+@description('Deploy an opt-in empty Honey Host Pool canary with 4 $0 Activity Log Alerts inside canaryDeception (ADR 0047 Gap D Tier 1 Shape 2).')
+param enableHoneyHostPool bool = false
+
+@description('Deploy an opt-in narrow AMA XPath Data Collection Rule collecting Security Event ID 4663 inside canaryDeception (ADR 0047 Gap D Tier 2 Shape 3).')
+param enableInSessionCanaryDcr bool = false
+
 @description('Deploy the opt-in deterministic, non-LLM L1 single-host containment module (ADR 0047 Gap A).')
 param enablePreauthorizedContainment bool = false
 
@@ -161,7 +167,7 @@ var deployNearZeroSiem = enableNearZeroSiem && !empty(siemResourceGroupName)
 var targetContainmentRg = !empty(containmentResourceGroupName) ? containmentResourceGroupName : siemResourceGroupName
 var deployCanaryDeception = enableCanaryDeception && !empty(targetContainmentRg)
 var deployPreauthorizedContainment = enablePreauthorizedContainment && !empty(targetContainmentRg)
-var plannedActivityLogAlerts = ((deployNearZeroSiem && enableActivityLogAlerts) ? 4 : 0) + (deployCanaryDeception ? 3 : 0)
+var plannedActivityLogAlerts = ((deployNearZeroSiem && enableActivityLogAlerts) ? 4 : 0) + (deployCanaryDeception ? 3 : 0) + ((deployCanaryDeception && enableHoneyHostPool) ? 4 : 0)
 var unsupportedCandidates = [
   'sentinel'
   'office-activity'
@@ -248,6 +254,9 @@ module canaryDeception 'modules/canary-deception.bicep' = if (deployCanaryDecept
     namePrefix: namePrefix
     enablePurgeProtection: costProfile == 'enterprise'
     actionGroupIds: actionGroupIds
+    enableHoneyHostPool: enableHoneyHostPool
+    enableInSessionCanaryDcr: enableInSessionCanaryDcr
+    inSessionCanaryLogAnalyticsWorkspaceId: deployNearZeroSiem ? nearZeroSiem!.outputs.workspaceId : logAnalyticsWorkspaceId
   }
 }
 
@@ -279,5 +288,7 @@ output nearZeroSiemRawLogsContainerName string = deployNearZeroSiem ? nearZeroSi
 output unsupportedInCloud array = unsupportedInCloud
 output canaryDeceptionEnabled bool = deployCanaryDeception
 output canaryVaultId string = deployCanaryDeception ? canaryDeception!.outputs.canaryVaultId : ''
+output honeyHostPoolId string = deployCanaryDeception ? canaryDeception!.outputs.honeyHostPoolId : ''
+output inSessionCanaryDcrId string = deployCanaryDeception ? canaryDeception!.outputs.inSessionCanaryDcrId : ''
 output preauthorizedContainmentEnabled bool = deployPreauthorizedContainment
 output quarantineNsgId string = deployPreauthorizedContainment ? preauthorizedContainment!.outputs.quarantineNsgId : ''
