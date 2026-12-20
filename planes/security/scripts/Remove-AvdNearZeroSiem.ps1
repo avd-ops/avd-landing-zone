@@ -221,7 +221,7 @@ if ($null -eq $ResourceManifest) {
 $laWorkspaces = @(Get-OptKey -Map $ResourceManifest -Key 'logAnalyticsWorkspaces' -Default @() | Where-Object { $null -ne $_ })
 $stAccounts = @(Get-OptKey -Map $ResourceManifest -Key 'storageAccounts' -Default @() | Where-Object { $null -ne $_ })
 $manifestResourceCount = $laWorkspaces.Count + $stAccounts.Count
-foreach ($k in @('diagnosticSettings', 'vnetFlowLogs', 'dcrAssociations', 'canaryDcrs', 'activityLogAlerts', 'scheduledQueryRules', 'actionGroups', 'automationSchedules', 'compactionJobs', 'containerRegistries', 'contentSafetyResources', 'budgets', 'temporaryIpRules', 'customRbacRoles', 'policyAssignments', 'federatedCredentials', 'canaryKeyVaults', 'canaryHostPools', 'quarantineNsgs')) {
+foreach ($k in @('diagnosticSettings', 'vnetFlowLogs', 'dcrAssociations', 'canaryDcrs', 'activityLogAlerts', 'scheduledQueryRules', 'actionGroups', 'automationSchedules', 'compactionJobs', 'containerRegistries', 'contentSafetyResources', 'budgets', 'temporaryIpRules', 'customRbacRoles', 'policyAssignments', 'federatedCredentials', 'canaryKeyVaults', 'canaryHostPools', 'quarantineNsgs', 'ghostTrapVms', 'ghostTrapNics', 'ghostTrapDisks', 'ghostTrapSnapshots', 'ghostTrapNsgs', 'ghostTrapHostPools', 'ghostTrapAppGroups', 'ghostTrapWorkspaces', 'ghostTrapVnets')) {
     $manifestResourceCount += @(Get-OptKey -Map $ResourceManifest -Key $k -Default @() | Where-Object { $null -ne $_ }).Count
 }
 if ($manifestResourceCount -eq 0 -and -not $AllowEmptyManifest) {
@@ -243,10 +243,11 @@ elseif (-not [string]::IsNullOrWhiteSpace($VerifiedBackupHash) -and -not $Discar
     throw 'Step (0) preflight aborted: -VerifiedBackupHash alone is insufficient; provide -VerifiedBackupPath so SHA-256 can be recomputed.'
 }
 
+$gtSnapshots = @(Get-OptKey -Map $ResourceManifest -Key 'ghostTrapSnapshots' -Default @() | Where-Object { $null -ne $_ })
 $hasCopyProof = $DiscardLastCopy -or $backupVerified
-$hasDataSinks = ($laWorkspaces.Count -gt 0) -or ($stAccounts.Count -gt 0)
+$hasDataSinks = ($laWorkspaces.Count -gt 0) -or ($stAccounts.Count -gt 0) -or ($gtSnapshots.Count -gt 0)
 if ($hasDataSinks -and -not $hasCopyProof) {
-    throw 'Step (0) preflight aborted: sole-copy data guard triggered. Provide -DiscardLastCopy or -VerifiedBackupPath covering LA-only hot tables and cold-lake blobs before modifying Diagnostic Settings.'
+    throw 'Step (0) preflight aborted: sole-copy data guard triggered. Provide -DiscardLastCopy or -VerifiedBackupPath covering LA-only hot tables, cold-lake blobs, and Ghost Trap forensic snapshots before modifying Diagnostic Settings.'
 }
 
 if ([bool](Get-OptKey -Map $ResourceManifest -Key 'hasLockedImmutability' -Default $false)) {
@@ -263,6 +264,9 @@ if ([bool](Get-OptKey -Map $ResourceManifest -Key 'hasQuarantineHold' -Default $
 }
 if ([bool](Get-OptKey -Map $ResourceManifest -Key 'quarantineNsgAttached' -Default $false)) {
     throw 'Step (0) preflight aborted: one or more NICs remain attached to the Quarantine NSG. Run Invoke-AvdHostContainment.ps1 -Action Revert first.'
+}
+if ([bool](Get-OptKey -Map $ResourceManifest -Key 'hasActiveGhostTrap' -Default $false)) {
+    throw 'Step (0) preflight aborted: one or more Ghost Trap VMs remain active/unsealed. Run Invoke-AvdGhostTrapSnapShut.ps1 before teardown.'
 }
 $rbacFlag = Get-OptKey -Map $ResourceManifest -Key 'operatorRbacVerified' -Default $null
 if ($null -ne $rbacFlag -and -not [bool]$rbacFlag) {
@@ -334,6 +338,22 @@ foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'canaryHostPools' -De
 }
 foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'quarantineNsgs' -Default @() | Where-Object { $null -ne $_ })) {
     Invoke-TeardownAction -Step 'Step3-Network' -Target ([string]$item) -Action 'Delete Quarantine NSG (verified zero attached NICs)' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
+}
+# Strict dependency order for optional Tier 3 Shape 1 Ghost Trap teardown (ADR 0047).
+foreach ($gtStage in @(
+        @{ Key = 'ghostTrapVms'; Action = 'Delete sealed Ghost Trap VM' },
+        @{ Key = 'ghostTrapNics'; Action = 'Delete Ghost Trap NIC' },
+        @{ Key = 'ghostTrapDisks'; Action = 'Delete Ghost Trap OS disk' },
+        @{ Key = 'ghostTrapSnapshots'; Action = 'Delete Ghost Trap forensic OS-disk snapshot (after Step 0 backup or -DiscardLastCopy)' },
+        @{ Key = 'ghostTrapNsgs'; Action = 'Delete Ghost Trap Open/Seal NSG' },
+        @{ Key = 'ghostTrapHostPools'; Action = 'Delete Ghost Trap Host Pool' },
+        @{ Key = 'ghostTrapAppGroups'; Action = 'Delete Ghost Trap Application Group' },
+        @{ Key = 'ghostTrapWorkspaces'; Action = 'Delete Ghost Trap AVD Workspace' },
+        @{ Key = 'ghostTrapVnets'; Action = 'Delete dedicated zero-peered Ghost Trap VNet' }
+    )) {
+    foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key $gtStage.Key -Default @() | Where-Object { $null -ne $_ })) {
+        Invoke-TeardownAction -Step 'Step3-GhostTrap' -Target ([string]$item) -Action $gtStage.Action -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
+    }
 }
 foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'customRbacRoles' -Default @() | Where-Object { $null -ne $_ })) {
     Invoke-TeardownAction -Step 'Step3-Identity' -Target ([string]$item) -Action 'Remove custom RBAC role/assignment' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName

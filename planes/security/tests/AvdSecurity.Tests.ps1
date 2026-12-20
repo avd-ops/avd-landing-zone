@@ -1053,3 +1053,265 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
         }
     }
 }
+
+Describe 'Ghost Trap canary fixture and Stage 3 Snap-Shut (ADR 0047 Track C)' {
+    BeforeAll {
+        $script:gtSub = '00000000-0000-0000-0000-000000000001'
+        $script:gtRg = 'rg-avd-ghost-trap'
+        $script:gtHpId = "/subscriptions/$($script:gtSub)/resourceGroups/$($script:gtRg)/providers/Microsoft.DesktopVirtualization/hostPools/hp-gt"
+        $script:gtAgId = "/subscriptions/$($script:gtSub)/resourceGroups/$($script:gtRg)/providers/Microsoft.DesktopVirtualization/applicationGroups/ag-gt"
+        $script:gtVmId = "/subscriptions/$($script:gtSub)/resourceGroups/$($script:gtRg)/providers/Microsoft.Compute/virtualMachines/vm-gt"
+        $script:gtNicId = "/subscriptions/$($script:gtSub)/resourceGroups/$($script:gtRg)/providers/Microsoft.Network/networkInterfaces/nic-gt"
+        $script:gtOpenNsgId = "/subscriptions/$($script:gtSub)/resourceGroups/$($script:gtRg)/providers/Microsoft.Network/networkSecurityGroups/nsg-open"
+        $script:gtSealNsgId = "/subscriptions/$($script:gtSub)/resourceGroups/$($script:gtRg)/providers/Microsoft.Network/networkSecurityGroups/nsg-seal"
+        $script:gtUserOid = '11111111-1111-1111-1111-111111111111'
+        $script:gtRaId = "$($script:gtAgId)/providers/Microsoft.Authorization/roleAssignments/22222222-2222-2222-2222-222222222222"
+        $script:gtScript = Join-Path $repoRoot 'scripts/Invoke-AvdGhostTrapSnapShut.ps1'
+
+        $global:AvdTrackCFake = @{
+            killSwitch   = $true
+            vmTags       = @{ 'avd-security-canary' = 'true'; 'avd-containment-exclude' = 'true' }
+            nicNsgId     = $script:gtOpenNsgId
+            nicEtag      = 'W/"etag-1"'
+            calls        = @()
+            raDeleted    = $false
+            deallocated  = $false
+            hpStartOnCon = $true
+            vmId         = $script:gtVmId
+            nicId        = $script:gtNicId
+            agId         = $script:gtAgId
+            raId         = $script:gtRaId
+            userOid      = $script:gtUserOid
+            sealNsgId    = $script:gtSealNsgId
+        }
+
+        function Get-AutomationVariable {
+            param([string]$Name)
+            if ($Name -eq 'SnapShutEnabled') { return $global:AvdTrackCFake.killSwitch }
+            return $null
+        }
+
+        function Invoke-AzRestMethod {
+            param(
+                [string]$Method,
+                [string]$Path,
+                [string]$Payload = '',
+                [hashtable]$Headers = $null
+            )
+            $null = $Payload
+            $null = $Headers
+            $f = $global:AvdTrackCFake
+            $f.calls += "$Method $Path"
+
+            if ($Method -eq 'GET' -and $Path -like '*virtualMachines/vm-gt*') {
+                $body = @{
+                    id         = $f.vmId
+                    tags       = $f.vmTags
+                    properties = @{
+                        networkProfile = @{
+                            networkInterfaces = @(
+                                @{ id = $f.nicId; properties = @{ primary = $true } }
+                            )
+                        }
+                    }
+                } | ConvertTo-Json -Depth 6 -Compress
+                return @{ StatusCode = 200; Content = $body }
+            }
+            if ($Method -eq 'PATCH' -and $Path -like '*hostPools/hp-gt*') {
+                $f.hpStartOnCon = $false
+                return @{ StatusCode = 200; Content = '{}' }
+            }
+            if ($Method -eq 'GET' -and $Path -like '*Microsoft.Authorization/roleAssignments*') {
+                $body = @{
+                    value = @(
+                        @{
+                            id         = $f.raId
+                            properties = @{
+                                scope         = $f.agId
+                                principalId   = $f.userOid
+                                principalType = 'User'
+                            }
+                        }
+                    )
+                } | ConvertTo-Json -Depth 6 -Compress
+                return @{ StatusCode = 200; Content = $body }
+            }
+            if ($Method -eq 'DELETE' -and $Path -like '*roleAssignments/*') {
+                $f.raDeleted = $true
+                return @{ StatusCode = 200; Content = '{}' }
+            }
+            if ($Method -eq 'GET' -and $Path -like '*networkInterfaces/nic-gt*') {
+                $body = @{
+                    location   = 'eastus'
+                    etag       = $f.nicEtag
+                    properties = @{
+                        networkSecurityGroup = @{ id = $f.nicNsgId }
+                        ipConfigurations     = @(@{ name = 'ipconfig1' })
+                    }
+                } | ConvertTo-Json -Depth 6 -Compress
+                return @{ StatusCode = 200; Content = $body }
+            }
+            if ($Method -eq 'PUT' -and $Path -like '*networkInterfaces/nic-gt*') {
+                $f.nicNsgId = $f.sealNsgId
+                return @{ StatusCode = 200; Content = '{}' }
+            }
+            if ($Method -eq 'PATCH' -and $Path -like '*virtualMachines/vm-gt*') {
+                return @{ StatusCode = 200; Content = '{}' }
+            }
+            if ($Method -eq 'POST' -and $Path -like '*virtualMachines/vm-gt/deallocate*') {
+                $f.deallocated = $true
+                return @{ StatusCode = 202; Content = '{}' }
+            }
+            return @{ StatusCode = 404; Content = '{}' }
+        }
+    }
+
+    BeforeEach {
+        $global:AvdTrackCFake.killSwitch = $true
+        $global:AvdTrackCFake.vmTags = @{ 'avd-security-canary' = 'true'; 'avd-containment-exclude' = 'true' }
+        $global:AvdTrackCFake.nicNsgId = $script:gtOpenNsgId
+        $global:AvdTrackCFake.calls = @()
+        $global:AvdTrackCFake.raDeleted = $false
+        $global:AvdTrackCFake.deallocated = $false
+        $global:AvdTrackCFake.hpStartOnCon = $true
+    }
+
+    AfterAll {
+        Remove-Variable -Name AvdTrackCFake -Scope Global -ErrorAction SilentlyContinue
+    }
+
+    It 'compiles canary-ghost-trap.bicep with zero peering, Open/Seal NSGs, isolated workspace/DCR, auto-shutdown, 3 alerts, and 2 least-privilege roles' {
+        $tmpGt = Join-Path ([System.IO.Path]::GetTempPath()) "avd-gt-$([guid]::NewGuid()).json"
+        try {
+            $out = az bicep build --file (Join-Path $repoRoot 'bicep/modules/canary-ghost-trap.bicep') --outfile $tmpGt 2>&1
+            $LASTEXITCODE | Should -Be 0 -Because ($out -join "`n")
+            $gtRaw = Get-Content -Path $tmpGt -Raw
+            $gtDoc = $gtRaw | ConvertFrom-Json
+
+            $gtRaw | Should -Match 'avd-security-canary'
+            $gtRaw | Should -Match 'avd-containment-exclude'
+            $gtRaw | Should -Match 'avd-scaling-exclude'
+            $gtRaw | Should -Not -Match 'virtualNetworkPeerings'
+            $gtRaw | Should -Match 'Allow-WVD-Outbound-443'
+            $gtRaw | Should -Match 'Allow-AAD-Outbound-443'
+            $gtRaw | Should -Match 'Allow-AzureMonitor-Outbound-443'
+            $gtRaw | Should -Match 'Allow-KMS-Outbound-1688'
+            $gtRaw | Should -Match 'Deny-Storage-Outbound'
+            $gtRaw | Should -Match 'Deny-AzureCloud-443-Outbound'
+            $gtRaw | Should -Match 'Deny-IMDS-Outbound'
+            $gtRaw | Should -Match 'Deny-WVD-Outbound'
+            $gtRaw | Should -Match '169\.254\.169\.254/32'
+            $gtRaw | Should -Match 'EventID=4688 or EventID=4663'
+            $gtRaw | Should -Match 'EventID=4104'
+            $gtRaw | Should -Match 'ComputeVmShutdownTask'
+            $gtRaw | Should -Match 'Microsoft\.Compute/virtualMachines/start/action'
+            $gtRaw | Should -Match 'Microsoft\.Compute/virtualMachines/runCommand/action'
+            $gtRaw | Should -Match 'Microsoft\.Compute/virtualMachines/extensions/write'
+
+            $roles = @($gtDoc.resources | Where-Object { $_.type -eq 'Microsoft.Authorization/roleDefinitions' })
+            $roles.Count | Should -Be 2
+            foreach ($role in $roles) {
+                $acts = @($role.properties.permissions[0].actions)
+                ($acts | Where-Object { $_ -eq 'Microsoft.Compute/virtualMachines/delete' -or $_ -eq 'Microsoft.Authorization/roleAssignments/write' }).Count | Should -Be 0
+            }
+            $ssActs = @($roles | Where-Object { $_.properties.roleName -like '*ghost-trap-snapshut*' }).properties.permissions[0].actions
+            $ssActs | Should -Contain 'Microsoft.Compute/virtualMachines/deallocate/action'
+            $ssActs | Should -Contain 'Microsoft.DesktopVirtualization/hostPools/write'
+            $agActs = @($roles | Where-Object { $_.properties.roleName -like '*ghost-trap-appgroup-unassign*' }).properties.permissions[0].actions
+            $agActs | Should -Contain 'Microsoft.Authorization/roleAssignments/read'
+            $agActs | Should -Contain 'Microsoft.Authorization/roleAssignments/delete'
+            $agActs.Count | Should -Be 2
+        }
+        finally {
+            if (Test-Path $tmpGt) { Remove-Item $tmpGt -Force }
+        }
+    }
+
+    It 'refuses Snap-Shut when kill switch is off, trigger is LLM/agentic, RG is out of scope, or VM lacks canary tags' {
+        $global:AvdTrackCFake.killSwitch = $false
+        $rOff = & $script:gtScript -HostPoolResourceId $script:gtHpId -ApplicationGroupResourceId $script:gtAgId `
+            -TargetVmResourceId $script:gtVmId -SealNsgId $script:gtSealNsgId -AllowedResourceGroupName $script:gtRg `
+            -TrapMode ModeB -SnapShutEnabled $true
+        $rOff.status | Should -Be 'refused'
+        $rOff.reason | Should -Be 'kill-switch-disabled'
+
+        $global:AvdTrackCFake.killSwitch = $true
+        $rLlm = & $script:gtScript -HostPoolResourceId $script:gtHpId -ApplicationGroupResourceId $script:gtAgId `
+            -TargetVmResourceId $script:gtVmId -SealNsgId $script:gtSealNsgId -AllowedResourceGroupName $script:gtRg `
+            -TrapMode ModeB -TriggerSource 'avd-swarm-llm' -SnapShutEnabled $true
+        $rLlm.status | Should -Be 'refused'
+        $rLlm.reason | Should -Be 'disallowed-trigger-source'
+
+        $rRg = & $script:gtScript -HostPoolResourceId $script:gtHpId -ApplicationGroupResourceId $script:gtAgId `
+            -TargetVmResourceId $script:gtVmId -SealNsgId $script:gtSealNsgId -AllowedResourceGroupName 'rg-other' `
+            -TrapMode ModeB -SnapShutEnabled $true
+        $rRg.status | Should -Be 'refused'
+        $rRg.reason | Should -Be 'out-of-scope-resource-group'
+
+        $global:AvdTrackCFake.vmTags = @{ 'avd-security-canary' = 'false' }
+        $rTag = & $script:gtScript -HostPoolResourceId $script:gtHpId -ApplicationGroupResourceId $script:gtAgId `
+            -TargetVmResourceId $script:gtVmId -SealNsgId $script:gtSealNsgId -AllowedResourceGroupName $script:gtRg `
+            -TrapMode ModeB -SnapShutEnabled $true
+        $rTag.status | Should -Be 'refused'
+        $rTag.reason | Should -Be 'not-a-ghost-trap-vm'
+    }
+
+    It 'executes ModeA 5-step Snap-Shut with L3 Entra checklist and ModeB 4-step Snap-Shut' {
+        $rA = & $script:gtScript -HostPoolResourceId $script:gtHpId -ApplicationGroupResourceId $script:gtAgId `
+            -TargetVmResourceId $script:gtVmId -SealNsgId $script:gtSealNsgId -AllowedResourceGroupName $script:gtRg `
+            -TrapMode ModeA -CanaryUserObjectId $script:gtUserOid -SnapShutEnabled $true
+        $rA.status | Should -Be 'sealed'
+        $rA.actionsCompleted.Count | Should -Be 5
+        $rA.actionsCompleted[0] | Should -Be 'host-pool-start-vm-on-connect-disabled'
+        $rA.actionsCompleted[1] | Should -Be 'appgroup-user-assignments-removed:1'
+        $rA.actionsCompleted[2] | Should -Be 'seal-nsg-attached'
+        $rA.actionsCompleted[3] | Should -Be 'vm-tagged-sealed'
+        $rA.actionsCompleted[4] | Should -Be 'vm-deallocated'
+        ($rA.l3OperatorChecklist -join "`n") | Should -Match 'Revoke-MgUserSignInSession'
+        $global:AvdTrackCFake.raDeleted | Should -BeTrue
+        $global:AvdTrackCFake.deallocated | Should -BeTrue
+
+        $global:AvdTrackCFake.raDeleted = $false
+        $global:AvdTrackCFake.deallocated = $false
+        $rB = & $script:gtScript -HostPoolResourceId $script:gtHpId -ApplicationGroupResourceId $script:gtAgId `
+            -TargetVmResourceId $script:gtVmId -SealNsgId $script:gtSealNsgId -AllowedResourceGroupName $script:gtRg `
+            -TrapMode ModeB -SnapShutEnabled $true
+        $rB.status | Should -Be 'sealed'
+        $rB.actionsCompleted.Count | Should -Be 4
+        $global:AvdTrackCFake.raDeleted | Should -BeFalse
+        $global:AvdTrackCFake.deallocated | Should -BeTrue
+    }
+
+    It 'enforces active-trap check, snapshot sole-copy guard, and 9-step Ghost Trap teardown order in Remove-AvdNearZeroSiem.ps1' {
+        $rmScript = Join-Path $repoRoot 'scripts/Remove-AvdNearZeroSiem.ps1'
+        { & $rmScript -Confirm:$false -DiscardLastCopy -ResourceManifest @{ hasActiveGhostTrap = $true; ghostTrapVms = @($script:gtVmId) } -InvokeStep { } } | Should -Throw '*Ghost Trap VMs remain active*'
+        { & $rmScript -Confirm:$false -ResourceManifest @{ ghostTrapSnapshots = @('/subscriptions/s/resourceGroups/rg/providers/Microsoft.Compute/snapshots/snap-gt') } -InvokeStep { } } | Should -Throw '*sole-copy*'
+
+        $order = New-Object 'System.Collections.Generic.List[string]'
+        $res = & $rmScript -Confirm:$false -DiscardLastCopy -ResourceManifest @{
+            ghostTrapVms        = @('/s/vm')
+            ghostTrapNics       = @('/s/nic')
+            ghostTrapDisks      = @('/s/disk')
+            ghostTrapSnapshots  = @('/s/snap')
+            ghostTrapNsgs       = @('/s/nsg')
+            ghostTrapHostPools  = @('/s/hp')
+            ghostTrapAppGroups  = @('/s/ag')
+            ghostTrapWorkspaces = @('/s/ws')
+            ghostTrapVnets      = @('/s/vnet')
+        } -InvokeStep {
+            param($Step, $Target)
+            $order.Add("$Step|$Target")
+        }
+        $res.status | Should -Be 'completed'
+        $order.Count | Should -Be 9
+        $order[0] | Should -Be 'Step3-GhostTrap|/s/vm'
+        $order[1] | Should -Be 'Step3-GhostTrap|/s/nic'
+        $order[2] | Should -Be 'Step3-GhostTrap|/s/disk'
+        $order[3] | Should -Be 'Step3-GhostTrap|/s/snap'
+        $order[4] | Should -Be 'Step3-GhostTrap|/s/nsg'
+        $order[5] | Should -Be 'Step3-GhostTrap|/s/hp'
+        $order[6] | Should -Be 'Step3-GhostTrap|/s/ag'
+        $order[7] | Should -Be 'Step3-GhostTrap|/s/ws'
+        $order[8] | Should -Be 'Step3-GhostTrap|/s/vnet'
+    }
+}
