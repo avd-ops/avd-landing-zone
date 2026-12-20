@@ -89,7 +89,10 @@
         "eastWestIsolationEnabled": { "type": "boolean" },
         "canaryEnabled": { "type": "boolean" },
         "preauthorizedContainmentEnabled": { "type": "boolean" },
-        "containmentAutoRevertMinutes": { "type": "integer", "minimum": 5, "maximum": 60 }
+        "containmentAutoRevertMinutes": { "type": "integer", "minimum": 5, "maximum": 60 },
+        "honeyHostPoolEnabled": { "type": "boolean" },
+        "inSessionCanaryLureEnabled": { "type": "boolean" },
+        "ghostTrapEnabled": { "type": "boolean" }
       }
     }
   }
