@@ -1,0 +1,281 @@
+// Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+// Opt-in deterministic, non-LLM L1 single-host containment module (ADR 0047 Gap A).
+// Deploy against a dedicated session-host resource group containing session-host VMs/NICs only.
+targetScope = 'resourceGroup'
+
+@description('Azure region for the Quarantine NSG and Automation Account.')
+param location string = resourceGroup().location
+
+@description('Prefix applied to containment resources (lowercase alphanumeric and hyphens, 3-16 chars).')
+@minLength(3)
+@maxLength(16)
+param namePrefix string = 'avd-sec'
+
+@description('Authoritative kill switch stored as an Automation Variable (defaults false = safe off).')
+param containmentEnabled bool = false
+
+@description('Minutes before automatic NSG revert (session host stays drained until L3 operator re-admission).')
+@minValue(5)
+@maxValue(60)
+param autoRevertMinutes int = 15
+
+@description('Minimum healthy available session hosts required before isolating one host.')
+@minValue(1)
+@maxValue(100)
+param minAvailableHosts int = 1
+
+@description('Monthly Automation Basic job-minute circuit breaker (reserves 100 of 500 free min/mo for reverts).')
+@minValue(50)
+@maxValue(450)
+param monthlyJobMinutesBudget int = 400
+
+@description('JSON array of resource group names in scope for L1 isolation and revert.')
+param allowedResourceGroupNames array = []
+
+@description('Canonical ARM resource ID of the target AVD host pool.')
+param hostPoolResourceId string = ''
+
+var uniqueSuffix = substring(uniqueString(subscription().subscriptionId, resourceGroup().id, namePrefix, 'containment'), 0, 8)
+var quarantineNsgName = 'nsg-${namePrefix}-quarantine'
+var automationAccountName = 'aa-${namePrefix}-contain-${uniqueSuffix}'
+var effectiveAllowedRgs = empty(allowedResourceGroupNames) ? [resourceGroup().name] : allowedResourceGroupNames
+
+resource quarantineNsg 'Microsoft.Network/networkSecurityGroups@2023-11-01' = {
+  name: quarantineNsgName
+  location: location
+  tags: {
+    'avd-siem-role': 'containment-quarantine'
+  }
+  properties: {
+    securityRules: [
+      {
+        name: 'Deny-All-Inbound'
+        properties: {
+          priority: 4000
+          direction: 'Inbound'
+          access: 'Deny'
+          protocol: '*'
+          sourceAddressPrefix: '*'
+          sourcePortRange: '*'
+          destinationAddressPrefix: '*'
+          destinationPortRange: '*'
+        }
+      }
+      {
+        name: 'Deny-IMDS-Outbound'
+        properties: {
+          priority: 3990
+          direction: 'Outbound'
+          access: 'Deny'
+          protocol: '*'
+          sourceAddressPrefix: '*'
+          sourcePortRange: '*'
+          destinationAddressPrefix: '169.254.169.254/32'
+          destinationPortRange: '*'
+        }
+      }
+      {
+        name: 'Deny-Internet-Outbound'
+        properties: {
+          priority: 4000
+          direction: 'Outbound'
+          access: 'Deny'
+          protocol: '*'
+          sourceAddressPrefix: '*'
+          sourcePortRange: '*'
+          destinationAddressPrefix: 'Internet'
+          destinationPortRange: '*'
+        }
+      }
+      {
+        name: 'Deny-VirtualNetwork-Outbound'
+        properties: {
+          priority: 4010
+          direction: 'Outbound'
+          access: 'Deny'
+          protocol: '*'
+          sourceAddressPrefix: '*'
+          sourcePortRange: '*'
+          destinationAddressPrefix: 'VirtualNetwork'
+          destinationPortRange: '*'
+        }
+      }
+    ]
+  }
+}
+
+resource containmentAutomation 'Microsoft.Automation/automationAccounts@2023-11-01' = {
+  name: automationAccountName
+  location: location
+  tags: {
+    'avd-siem-role': 'containment-automation'
+  }
+  identity: {
+    type: 'SystemAssigned'
+  }
+  properties: {
+    sku: {
+      name: 'Basic'
+    }
+    disableLocalAuth: true
+    publicNetworkAccess: true
+  }
+}
+
+resource varContainmentEnabled 'Microsoft.Automation/automationAccounts/variables@2023-11-01' = {
+  parent: containmentAutomation
+  name: 'ContainmentEnabled'
+  properties: {
+    description: 'Authoritative kill switch for L1 single-host containment (safe-off false).'
+    isEncrypted: false
+    value: string(containmentEnabled)
+  }
+}
+
+resource varQuarantineNsgId 'Microsoft.Automation/automationAccounts/variables@2023-11-01' = {
+  parent: containmentAutomation
+  name: 'QuarantineNsgId'
+  properties: {
+    description: 'Canonical ARM resource ID of the quarantine NSG.'
+    isEncrypted: false
+    value: '"${quarantineNsg.id}"'
+  }
+}
+
+resource varAutoRevertMinutes 'Microsoft.Automation/automationAccounts/variables@2023-11-01' = {
+  parent: containmentAutomation
+  name: 'QuarantineAutoRevertMinutes'
+  properties: {
+    description: 'Minutes before automatic NSG revert (host stays drained until L3 re-admission).'
+    isEncrypted: false
+    value: string(autoRevertMinutes)
+  }
+}
+
+resource varMinAvailableHosts 'Microsoft.Automation/automationAccounts/variables@2023-11-01' = {
+  parent: containmentAutomation
+  name: 'MinAvailableHosts'
+  properties: {
+    description: 'Minimum healthy available session hosts required before isolating one host.'
+    isEncrypted: false
+    value: string(minAvailableHosts)
+  }
+}
+
+resource varMonthlyBudget 'Microsoft.Automation/automationAccounts/variables@2023-11-01' = {
+  parent: containmentAutomation
+  name: 'MonthlyJobMinutesBudget'
+  properties: {
+    description: 'Monthly Automation Basic job-minute circuit breaker.'
+    isEncrypted: false
+    value: string(monthlyJobMinutesBudget)
+  }
+}
+
+resource varAllowedRgs 'Microsoft.Automation/automationAccounts/variables@2023-11-01' = {
+  parent: containmentAutomation
+  name: 'AllowedResourceGroupNames'
+  properties: {
+    description: 'JSON array of resource groups in scope for L1 isolation/revert.'
+    isEncrypted: false
+    value: string(effectiveAllowedRgs)
+  }
+}
+
+resource varHostPoolId 'Microsoft.Automation/automationAccounts/variables@2023-11-01' = {
+  parent: containmentAutomation
+  name: 'HostPoolResourceId'
+  properties: {
+    description: 'Canonical ARM resource ID of the target AVD host pool.'
+    isEncrypted: false
+    value: '"${hostPoolResourceId}"'
+  }
+}
+
+// Least-privilege custom role scoped strictly to this dedicated session-host resource group.
+// Zero Entra/Graph, Microsoft.Authorization/*, Key Vault, Storage data, or VM delete rights.
+resource containmentRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
+  name: guid(resourceGroup().id, '${namePrefix}-l1-host-containment')
+  properties: {
+    roleName: '${namePrefix}-l1-host-containment'
+    description: 'Least-privilege deterministic L1 single-host containment (session host drain, NIC NSG swap, VM tags only).'
+    type: 'CustomRole'
+    permissions: [
+      {
+        actions: [
+          'Microsoft.DesktopVirtualization/hostPools/read'
+          'Microsoft.DesktopVirtualization/hostPools/sessionHosts/read'
+          'Microsoft.DesktopVirtualization/hostPools/sessionHosts/write'
+          'Microsoft.Network/networkInterfaces/read'
+          'Microsoft.Network/networkInterfaces/write'
+          'Microsoft.Network/networkSecurityGroups/join/action'
+          'Microsoft.Compute/virtualMachines/read'
+          'Microsoft.Resources/tags/read'
+          'Microsoft.Resources/tags/write'
+        ]
+        notActions: []
+        dataActions: []
+        notDataActions: []
+      }
+    ]
+    assignableScopes: [
+      resourceGroup().id
+    ]
+  }
+}
+
+resource containmentRoleAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(resourceGroup().id, containmentAutomation.id, 'l1-host-containment')
+  scope: resourceGroup()
+  properties: {
+    roleDefinitionId: containmentRole.id
+    principalId: containmentAutomation.identity.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+// Separate scheduling-only role scoped strictly to this Automation Account (for one-shot auto-revert).
+resource containmentScheduleRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
+  name: guid(resourceGroup().id, '${namePrefix}-l1-containment-scheduler')
+  properties: {
+    roleName: '${namePrefix}-l1-containment-scheduler'
+    description: 'Allows L1 containment runbook to read variables and register one-shot auto-revert schedules on its own Automation Account.'
+    type: 'CustomRole'
+    permissions: [
+      {
+        actions: [
+          'Microsoft.Automation/automationAccounts/schedules/write'
+          'Microsoft.Automation/automationAccounts/schedules/delete'
+          'Microsoft.Automation/automationAccounts/jobSchedules/write'
+          'Microsoft.Automation/automationAccounts/jobs/read'
+          'Microsoft.Automation/automationAccounts/usages/read'
+          'Microsoft.Automation/automationAccounts/variables/read'
+        ]
+        notActions: []
+        dataActions: []
+        notDataActions: []
+      }
+    ]
+    assignableScopes: [
+      containmentAutomation.id
+    ]
+  }
+}
+
+resource containmentScheduleAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(containmentAutomation.id, 'l1-containment-scheduler')
+  scope: containmentAutomation
+  properties: {
+    roleDefinitionId: containmentScheduleRole.id
+    principalId: containmentAutomation.identity.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+output quarantineNsgId string = quarantineNsg.id
+output quarantineNsgName string = quarantineNsg.name
+output automationAccountId string = containmentAutomation.id
+output automationAccountName string = containmentAutomation.name
+output automationPrincipalId string = containmentAutomation.identity.principalId
+output containmentRoleDefinitionId string = containmentRole.id
+output containmentScheduleRoleDefinitionId string = containmentScheduleRole.id

@@ -917,3 +917,19 @@ Describe 'Detached sandbox runner guard, central run store, and target RBAC' {
     }
   }
 }
+
+Describe 'AOF session-host NSG isolation and egress restriction (ADR 0047)' {
+  It 'denies intra-subnet east-west session-host traffic by default and enables opt-in egress allowlist in Standalone' {
+    $netRaw = (& $script:bicep build bicep/modules/network.bicep --stdout) -join "`n"
+    $netRaw | Should -Match 'Deny-SessionHost-IntraSubnet-Inbound'
+    $netRaw | Should -Match 'Deny-SessionHost-IntraSubnet-Outbound'
+    $netRaw | Should -Match 'Allow-AVD-ControlPlane-Outbound'
+    $netRaw | Should -Match 'Allow-PrivateEndpoints-Outbound'
+    $netRaw | Should -Match 'Deny-Internet-Outbound'
+    $netRaw | Should -Match 'WindowsVirtualDesktop'
+
+    $mainRaw = (& $script:bicep build bicep/main.bicep --stdout) -join "`n"
+    $mainRaw | Should -Match 'denySessionHostEastWest'
+    $mainRaw | Should -Match 'restrictSessionHostEgress'
+  }
+}

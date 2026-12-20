@@ -48,6 +48,12 @@ param deployJumpboxSubnet bool = false
 @description('Jumpbox subnet (a /28 in the spoke\'s free range).')
 param jumpboxSubnetPrefix string = '10.100.2.32/28'
 
+@description('Deny intra-subnet east-west traffic between session hosts to block lateral probing (ADR 0047).')
+param denySessionHostEastWest bool = true
+
+@description('In Standalone mode, enforce default-deny outbound NSG rules allowing only required AVD service tags plus private-endpoint access (ADR 0047). HubPeered mode routes 0.0.0.0/0 via the hub firewall instead.')
+param restrictSessionHostEgress bool = false
+
 var isHub = connectivityMode == 'HubPeered'
 var useRouteTable = isHub && !empty(hubFirewallPrivateIp)
 var diagnostics = [
@@ -63,39 +69,195 @@ module sessionHostNsg 'br/public:avm/res/network/network-security-group:0.5.3' =
     name: 'nsg-${vnetName}-hosts'
     location: location
     tags: tags
-    // Session hosts accept no inbound connections (AVD uses reverse connect) and
-    // may not RDP/SSH to anything else in the network (no lateral movement).
-    securityRules: [
-      {
-        name: 'Deny-Internet-Inbound'
-        properties: {
-          priority: 4000
-          direction: 'Inbound'
-          access: 'Deny'
-          protocol: '*'
-          sourceAddressPrefix: 'Internet'
-          sourcePortRange: '*'
-          destinationAddressPrefix: '*'
-          destinationPortRange: '*'
+    // Session hosts accept no inbound connections (AVD uses reverse connect), may not
+    // RDP/SSH laterally, and optionally isolate east-west and outbound egress (ADR 0047).
+    securityRules: concat(
+      [
+        {
+          name: 'Deny-Internet-Inbound'
+          properties: {
+            priority: 4000
+            direction: 'Inbound'
+            access: 'Deny'
+            protocol: '*'
+            sourceAddressPrefix: 'Internet'
+            sourcePortRange: '*'
+            destinationAddressPrefix: '*'
+            destinationPortRange: '*'
+          }
         }
-      }
-      {
-        name: 'Deny-VirtualNetwork-RDP-SSH-Outbound'
-        properties: {
-          priority: 4000
-          direction: 'Outbound'
-          access: 'Deny'
-          protocol: 'Tcp'
-          sourceAddressPrefix: '*'
-          sourcePortRange: '*'
-          destinationAddressPrefix: 'VirtualNetwork'
-          destinationPortRanges: [
-            '22'
-            '3389'
+        {
+          name: 'Deny-VirtualNetwork-RDP-SSH-Outbound'
+          properties: {
+            priority: 4000
+            direction: 'Outbound'
+            access: 'Deny'
+            protocol: 'Tcp'
+            sourceAddressPrefix: '*'
+            sourcePortRange: '*'
+            destinationAddressPrefix: 'VirtualNetwork'
+            destinationPortRanges: [
+              '22'
+              '3389'
+            ]
+          }
+        }
+      ],
+      denySessionHostEastWest
+        ? [
+            {
+              name: 'Deny-SessionHost-IntraSubnet-Inbound'
+              properties: {
+                priority: 3900
+                direction: 'Inbound'
+                access: 'Deny'
+                protocol: '*'
+                sourceAddressPrefix: sessionHostSubnetPrefix
+                sourcePortRange: '*'
+                destinationAddressPrefix: sessionHostSubnetPrefix
+                destinationPortRange: '*'
+              }
+            }
+            {
+              name: 'Deny-SessionHost-IntraSubnet-Outbound'
+              properties: {
+                priority: 3900
+                direction: 'Outbound'
+                access: 'Deny'
+                protocol: '*'
+                sourceAddressPrefix: sessionHostSubnetPrefix
+                sourcePortRange: '*'
+                destinationAddressPrefix: sessionHostSubnetPrefix
+                destinationPortRange: '*'
+              }
+            }
           ]
-        }
-      }
-    ]
+        : [],
+      (restrictSessionHostEgress && !isHub)
+        ? [
+            {
+              name: 'Allow-AVD-ControlPlane-Outbound'
+              properties: {
+                priority: 3500
+                direction: 'Outbound'
+                access: 'Allow'
+                protocol: 'Tcp'
+                sourceAddressPrefix: sessionHostSubnetPrefix
+                sourcePortRange: '*'
+                destinationAddressPrefix: 'WindowsVirtualDesktop'
+                destinationPortRange: '443'
+              }
+            }
+            {
+              name: 'Allow-EntraID-Outbound'
+              properties: {
+                priority: 3510
+                direction: 'Outbound'
+                access: 'Allow'
+                protocol: 'Tcp'
+                sourceAddressPrefix: sessionHostSubnetPrefix
+                sourcePortRange: '*'
+                destinationAddressPrefix: 'AzureActiveDirectory'
+                destinationPortRange: '443'
+              }
+            }
+            {
+              name: 'Allow-AzureCloud-HTTPS-Outbound'
+              properties: {
+                priority: 3520
+                direction: 'Outbound'
+                access: 'Allow'
+                protocol: 'Tcp'
+                sourceAddressPrefix: sessionHostSubnetPrefix
+                sourcePortRange: '*'
+                destinationAddressPrefix: 'AzureCloud'
+                destinationPortRange: '443'
+              }
+            }
+            {
+              name: 'Allow-AzureMonitor-Outbound'
+              properties: {
+                priority: 3530
+                direction: 'Outbound'
+                access: 'Allow'
+                protocol: 'Tcp'
+                sourceAddressPrefix: sessionHostSubnetPrefix
+                sourcePortRange: '*'
+                destinationAddressPrefix: 'AzureMonitor'
+                destinationPortRange: '443'
+              }
+            }
+            {
+              name: 'Allow-AzureKeyVault-Outbound'
+              properties: {
+                priority: 3540
+                direction: 'Outbound'
+                access: 'Allow'
+                protocol: 'Tcp'
+                sourceAddressPrefix: sessionHostSubnetPrefix
+                sourcePortRange: '*'
+                destinationAddressPrefix: 'AzureKeyVault'
+                destinationPortRange: '443'
+              }
+            }
+            {
+              name: 'Allow-Storage-Outbound'
+              properties: {
+                priority: 3550
+                direction: 'Outbound'
+                access: 'Allow'
+                protocol: 'Tcp'
+                sourceAddressPrefix: sessionHostSubnetPrefix
+                sourcePortRange: '*'
+                destinationAddressPrefix: 'Storage'
+                destinationPortRange: '443'
+              }
+            }
+            {
+              name: 'Allow-KMS-Activation-Outbound'
+              properties: {
+                priority: 3560
+                direction: 'Outbound'
+                access: 'Allow'
+                protocol: 'Tcp'
+                sourceAddressPrefix: sessionHostSubnetPrefix
+                sourcePortRange: '*'
+                destinationAddressPrefix: 'AzureCloud'
+                destinationPortRange: '1688'
+              }
+            }
+            {
+              name: 'Allow-PrivateEndpoints-Outbound'
+              properties: {
+                priority: 3570
+                direction: 'Outbound'
+                access: 'Allow'
+                protocol: 'Tcp'
+                sourceAddressPrefix: sessionHostSubnetPrefix
+                sourcePortRange: '*'
+                destinationAddressPrefix: privateEndpointSubnetPrefix
+                destinationPortRanges: [
+                  '443'
+                  '445'
+                ]
+              }
+            }
+            {
+              name: 'Deny-Internet-Outbound'
+              properties: {
+                priority: 4090
+                direction: 'Outbound'
+                access: 'Deny'
+                protocol: '*'
+                sourceAddressPrefix: '*'
+                sourcePortRange: '*'
+                destinationAddressPrefix: 'Internet'
+                destinationPortRange: '*'
+              }
+            }
+          ]
+        : []
+    )
     diagnosticSettings: diagnostics
   }
 }

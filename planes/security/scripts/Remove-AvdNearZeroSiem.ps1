@@ -218,7 +218,7 @@ if ($null -eq $ResourceManifest) {
 $laWorkspaces = @(Get-OptKey -Map $ResourceManifest -Key 'logAnalyticsWorkspaces' -Default @() | Where-Object { $null -ne $_ })
 $stAccounts = @(Get-OptKey -Map $ResourceManifest -Key 'storageAccounts' -Default @() | Where-Object { $null -ne $_ })
 $manifestResourceCount = $laWorkspaces.Count + $stAccounts.Count
-foreach ($k in @('diagnosticSettings', 'vnetFlowLogs', 'dcrAssociations', 'activityLogAlerts', 'scheduledQueryRules', 'actionGroups', 'automationSchedules', 'compactionJobs', 'containerRegistries', 'contentSafetyResources', 'budgets', 'temporaryIpRules', 'customRbacRoles', 'policyAssignments', 'federatedCredentials')) {
+foreach ($k in @('diagnosticSettings', 'vnetFlowLogs', 'dcrAssociations', 'activityLogAlerts', 'scheduledQueryRules', 'actionGroups', 'automationSchedules', 'compactionJobs', 'containerRegistries', 'contentSafetyResources', 'budgets', 'temporaryIpRules', 'customRbacRoles', 'policyAssignments', 'federatedCredentials', 'canaryKeyVaults', 'quarantineNsgs')) {
     $manifestResourceCount += @(Get-OptKey -Map $ResourceManifest -Key $k -Default @() | Where-Object { $null -ne $_ }).Count
 }
 if ($manifestResourceCount -eq 0 -and -not $AllowEmptyManifest) {
@@ -254,6 +254,12 @@ if ([bool](Get-OptKey -Map $ResourceManifest -Key 'hasLegalHolds' -Default $fals
 }
 if ([bool](Get-OptKey -Map $ResourceManifest -Key 'sentinelOffboardLocked' -Default $false)) {
     throw 'Step (0) preflight aborted: Sentinel offboard lock or Data Lake support-request block is active.'
+}
+if ([bool](Get-OptKey -Map $ResourceManifest -Key 'hasQuarantineHold' -Default $false)) {
+    throw 'Step (0) preflight aborted: one or more session hosts carry avd-quarantine-hold=true. Resolve active investigation before teardown.'
+}
+if ([bool](Get-OptKey -Map $ResourceManifest -Key 'quarantineNsgAttached' -Default $false)) {
+    throw 'Step (0) preflight aborted: one or more NICs remain attached to the Quarantine NSG. Run Invoke-AvdHostContainment.ps1 -Action Revert first.'
 }
 $rbacFlag = Get-OptKey -Map $ResourceManifest -Key 'operatorRbacVerified' -Default $null
 if ($null -ne $rbacFlag -and -not [bool]$rbacFlag) {
@@ -313,6 +319,12 @@ foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'budgets' -Default @(
 }
 foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'temporaryIpRules' -Default @() | Where-Object { $null -ne $_ })) {
     Invoke-TeardownAction -Step 'Step3-Network' -Target ([string]$item) -Action 'Remove temporary storage IP rule' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
+}
+foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'canaryKeyVaults' -Default @() | Where-Object { $null -ne $_ })) {
+    Invoke-TeardownAction -Step 'Step3-Sink' -Target ([string]$item) -Action 'Delete Honey Key Vault canary (purge soft-deleted lab vault if deterministic redeploy needed)' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
+}
+foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'quarantineNsgs' -Default @() | Where-Object { $null -ne $_ })) {
+    Invoke-TeardownAction -Step 'Step3-Network' -Target ([string]$item) -Action 'Delete Quarantine NSG (verified zero attached NICs)' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'customRbacRoles' -Default @() | Where-Object { $null -ne $_ })) {
     Invoke-TeardownAction -Step 'Step3-Identity' -Target ([string]$item) -Action 'Remove custom RBAC role/assignment' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
