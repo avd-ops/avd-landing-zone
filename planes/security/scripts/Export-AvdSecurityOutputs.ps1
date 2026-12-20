@@ -29,6 +29,8 @@ param(
 
     [hashtable]$NearZeroSiem,
 
+    [hashtable]$DefensibleArchitecture,
+
     [string]$OutputPath
 )
 
@@ -80,6 +82,20 @@ if ($null -ne $NearZeroSiem) {
         }
     }
     $manifest.nearZeroSiem = $nzOut
+}
+
+if ($null -ne $DefensibleArchitecture) {
+    $daKeys = @(
+        'egressDefaultDenyEnabled', 'eastWestIsolationEnabled', 'canaryEnabled',
+        'preauthorizedContainmentEnabled', 'containmentAutoRevertMinutes'
+    )
+    $daOut = [ordered]@{}
+    foreach ($k in $daKeys) {
+        if ($DefensibleArchitecture.ContainsKey($k)) {
+            $daOut[$k] = $DefensibleArchitecture[$k]
+        }
+    }
+    $manifest.defensibleArchitecture = $daOut
 }
 
 if (-not [string]::IsNullOrWhiteSpace($OutputPath)) {

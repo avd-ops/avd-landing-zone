@@ -633,15 +633,30 @@ Describe 'Session host baseline: Trusted Launch, network rules, role assignments
     $demoSh['properties']['parameters']['hostPoolResourceId']['value'] | Should -Be "[reference('controlPlane').outputs.hostPoolResourceId.value]"
   }
 
-  It 'gives the host subnet an NSG with no allow rule that denies internet inbound and onward RDP and SSH' {
+  It 'gives the host subnet an NSG with no default allow rule that denies internet inbound, onward RDP and SSH, and east-west traffic' {
     $rules = $script:net['resources']['sessionHostNsg']['properties']['parameters']['securityRules']['value']
-    @($rules | Where-Object { $_['properties']['access'] -eq 'Allow' }).Count | Should -Be 0
-    ($rules | ForEach-Object { $_['name'] }) | Should -Be @('Deny-Internet-Inbound', 'Deny-VirtualNetwork-RDP-SSH-Outbound')
-    $in = $rules[0]['properties']
-    $in['direction'] | Should -Be 'Inbound'; $in['sourceAddressPrefix'] | Should -Be 'Internet'; $in['destinationPortRange'] | Should -Be '*'
-    $out = $rules[1]['properties']
-    $out['direction'] | Should -Be 'Outbound'; $out['destinationAddressPrefix'] | Should -Be 'VirtualNetwork'
-    $out['destinationPortRanges'] | Should -Be @('22', '3389')
+    if ($rules -is [string]) {
+      $rules | Should -Match '^\[concat\('
+      # Everything before the opt-in restrictSessionHostEgress branch must contain zero Allow rules.
+      $marker = "if(and(parameters('restrictSessionHostEgress')"
+      $idx = $rules.IndexOf($marker)
+      $idx | Should -BeGreaterThan 0
+      $defaultPart = $rules.Substring(0, $idx)
+      $defaultPart | Should -Not -Match "'Allow'"
+      $defaultPart | Should -Match "'name', 'Deny-Internet-Inbound'.*'direction', 'Inbound', 'access', 'Deny', 'protocol', '\*', 'sourceAddressPrefix', 'Internet', 'sourcePortRange', '\*', 'destinationAddressPrefix', '\*', 'destinationPortRange', '\*'"
+      $defaultPart | Should -Match "'name', 'Deny-VirtualNetwork-RDP-SSH-Outbound'.*'direction', 'Outbound', 'access', 'Deny', 'protocol', 'Tcp', 'sourceAddressPrefix', '\*', 'sourcePortRange', '\*', 'destinationAddressPrefix', 'VirtualNetwork', 'destinationPortRanges', createArray\('22', '3389'\)"
+      $defaultPart | Should -Match "'name', 'Deny-SessionHost-IntraSubnet-Inbound'"
+      $defaultPart | Should -Match "'name', 'Deny-SessionHost-IntraSubnet-Outbound'"
+    }
+    else {
+      @($rules | Where-Object { $_['properties']['access'] -eq 'Allow' }).Count | Should -Be 0
+      ($rules | ForEach-Object { $_['name'] }) | Should -Be @('Deny-Internet-Inbound', 'Deny-VirtualNetwork-RDP-SSH-Outbound')
+      $in = $rules[0]['properties']
+      $in['direction'] | Should -Be 'Inbound'; $in['sourceAddressPrefix'] | Should -Be 'Internet'; $in['destinationPortRange'] | Should -Be '*'
+      $out = $rules[1]['properties']
+      $out['direction'] | Should -Be 'Outbound'; $out['destinationAddressPrefix'] | Should -Be 'VirtualNetwork'
+      $out['destinationPortRanges'] | Should -Be @('22', '3389')
+    }
   }
 
   It 'grants exactly three roles on the hosts resource group: user login, admin login, power on/off for the AVD service principal' {
@@ -915,5 +930,21 @@ Describe 'Detached sandbox runner guard, central run store, and target RBAC' {
     foreach ($ex in $contract.excludedRoleIds) {
       $rtSrc | Should -Not -Match ("assignableRoleGuids\s*=.*$ex")
     }
+  }
+}
+
+Describe 'AOF session-host NSG isolation and egress restriction (ADR 0047)' {
+  It 'denies intra-subnet east-west session-host traffic by default and enables opt-in egress allowlist in Standalone' {
+    $netRaw = (& $script:bicep build bicep/modules/network.bicep --stdout) -join "`n"
+    $netRaw | Should -Match 'Deny-SessionHost-IntraSubnet-Inbound'
+    $netRaw | Should -Match 'Deny-SessionHost-IntraSubnet-Outbound'
+    $netRaw | Should -Match 'Allow-AVD-ControlPlane-Outbound'
+    $netRaw | Should -Match 'Allow-PrivateEndpoints-Outbound'
+    $netRaw | Should -Match 'Deny-Internet-Outbound'
+    $netRaw | Should -Match 'WindowsVirtualDesktop'
+
+    $mainRaw = (& $script:bicep build bicep/main.bicep --stdout) -join "`n"
+    $mainRaw | Should -Match 'denySessionHostEastWest'
+    $mainRaw | Should -Match 'restrictSessionHostEgress'
   }
 }

@@ -79,6 +79,18 @@
           "items": { "enum": ["sentinel", "office-activity", "auxiliary-logs", "prompt-shields"] }
         }
       }
+    },
+    "defensibleArchitecture": {
+      "type": "object",
+      "description": "Optional redacted summary of AOF-defensible architecture controls (ADR 0047).",
+      "additionalProperties": false,
+      "properties": {
+        "egressDefaultDenyEnabled": { "type": "boolean" },
+        "eastWestIsolationEnabled": { "type": "boolean" },
+        "canaryEnabled": { "type": "boolean" },
+        "preauthorizedContainmentEnabled": { "type": "boolean" },
+        "containmentAutoRevertMinutes": { "type": "integer", "minimum": 5, "maximum": 60 }
+      }
     }
   }
 }

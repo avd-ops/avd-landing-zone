@@ -225,6 +225,12 @@ param alertEmailAddresses string[] = []
 @description('Monthly budget for the subscription in billing currency. 0 = no budget.')
 param monthlyBudgetAmount int = 0
 
+@description('Deny intra-subnet east-west traffic between session hosts (ADR 0047).')
+param denySessionHostEastWest bool = true
+
+@description('In Standalone mode, enforce default-deny outbound NSG rules allowing required AVD service tags and private endpoints only (ADR 0047).')
+param restrictSessionHostEgress bool = false
+
 @description('Budget start date (first of a month, yyyy-MM-01). Required when monthlyBudgetAmount > 0. Keep it fixed across deployments.')
 param budgetStartDate string = ''
 
@@ -628,6 +634,8 @@ module network 'modules/network.bicep' = {
     imageBuildAciSubnetPrefix: imageBuildAciSubnetPrefix
     deployJumpboxSubnet: deployJumpbox
     jumpboxSubnetPrefix: jumpboxSubnetPrefix
+    denySessionHostEastWest: denySessionHostEastWest
+    restrictSessionHostEgress: restrictSessionHostEgress
   }
 }
 

@@ -114,6 +114,34 @@ param usgovSupportedCapabilities array = []
 @description('Optional Action Group resource IDs for Activity Log Alerts.')
 param actionGroupIds array = []
 
+@description('Deploy the opt-in Honey Key Vault canary deception module (ADR 0047 Gap D).')
+param enableCanaryDeception bool = false
+
+@description('Deploy the opt-in deterministic, non-LLM L1 single-host containment module (ADR 0047 Gap A).')
+param enablePreauthorizedContainment bool = false
+
+@description('Dedicated session-host resource group name for opt-in canary and L1 containment resources.')
+param containmentResourceGroupName string = ''
+
+@description('Authoritative kill switch for L1 containment stored in Automation Variable (safe-off false).')
+param containmentEnabled bool = false
+
+@description('Minutes before automatic NSG revert (host stays drained until L3 operator re-admission).')
+@minValue(5)
+@maxValue(60)
+param containmentAutoRevertMinutes int = 15
+
+@description('Minimum healthy available session hosts required before isolating one host.')
+@minValue(1)
+@maxValue(100)
+param containmentMinAvailableHosts int = 1
+
+@description('Resource group names allowed in scope for L1 single-host containment.')
+param containmentAllowedResourceGroups array = []
+
+@description('Canonical ARM resource ID of the target AVD host pool for L1 containment.')
+param containmentHostPoolResourceId string = ''
+
 // In lab, Auto never writes to Microsoft.Security/pricings (avoids downgrading existing paid plans).
 // Standard is never allowed in lab; only enterprise (or explicit Free) writes Defender plans.
 var deployDefenderPlans = costProfile == 'enterprise'
@@ -130,7 +158,10 @@ var sentinelResourceGroupName = (!empty(logAnalyticsWorkspaceId) && length(split
   ? split(logAnalyticsWorkspaceId, '/')[4]
   : ''
 var deployNearZeroSiem = enableNearZeroSiem && !empty(siemResourceGroupName)
-var plannedActivityLogAlerts = (deployNearZeroSiem && enableActivityLogAlerts) ? 4 : 0
+var targetContainmentRg = !empty(containmentResourceGroupName) ? containmentResourceGroupName : siemResourceGroupName
+var deployCanaryDeception = enableCanaryDeception && !empty(targetContainmentRg)
+var deployPreauthorizedContainment = enablePreauthorizedContainment && !empty(targetContainmentRg)
+var plannedActivityLogAlerts = ((deployNearZeroSiem && enableActivityLogAlerts) ? 4 : 0) + (deployCanaryDeception ? 3 : 0)
 var unsupportedCandidates = [
   'sentinel'
   'office-activity'
@@ -209,6 +240,31 @@ module activityDiagnostics 'modules/activity-diagnostics.bicep' = if (deployNear
   }
 }
 
+module canaryDeception 'modules/canary-deception.bicep' = if (deployCanaryDeception) {
+  name: '${namePrefix}-canary-deception'
+  scope: resourceGroup(targetContainmentRg)
+  params: {
+    location: location
+    namePrefix: namePrefix
+    enablePurgeProtection: costProfile == 'enterprise'
+    actionGroupIds: actionGroupIds
+  }
+}
+
+module preauthorizedContainment 'modules/preauthorized-containment.bicep' = if (deployPreauthorizedContainment) {
+  name: '${namePrefix}-preauth-containment'
+  scope: resourceGroup(targetContainmentRg)
+  params: {
+    location: location
+    namePrefix: namePrefix
+    containmentEnabled: containmentEnabled
+    autoRevertMinutes: containmentAutoRevertMinutes
+    minAvailableHosts: containmentMinAvailableHosts
+    allowedResourceGroupNames: containmentAllowedResourceGroups
+    hostPoolResourceId: containmentHostPoolResourceId
+  }
+}
+
 output costProfile string = costProfile
 output cloudProfile string = cloudProfile
 output defenderPlansDeployed bool = deployDefenderPlans
@@ -221,3 +277,7 @@ output nearZeroSiemWorkspaceId string = deployNearZeroSiem ? nearZeroSiem!.outpu
 output nearZeroSiemStorageAccountId string = deployNearZeroSiem ? nearZeroSiem!.outputs.storageAccountId : ''
 output nearZeroSiemRawLogsContainerName string = deployNearZeroSiem ? nearZeroSiem!.outputs.rawLogsContainerName : ''
 output unsupportedInCloud array = unsupportedInCloud
+output canaryDeceptionEnabled bool = deployCanaryDeception
+output canaryVaultId string = deployCanaryDeception ? canaryDeception!.outputs.canaryVaultId : ''
+output preauthorizedContainmentEnabled bool = deployPreauthorizedContainment
+output quarantineNsgId string = deployPreauthorizedContainment ? preauthorizedContainment!.outputs.quarantineNsgId : ''
