@@ -481,8 +481,31 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
         $script:nic1Id = "/subscriptions/$script:subId/resourceGroups/rg-avd-hosts/providers/Microsoft.Network/networkInterfaces/nic-sh-01"
         $script:origNsgId = "/subscriptions/$script:subId/resourceGroups/rg-avd-hosts/providers/Microsoft.Network/networkSecurityGroups/nsg-hosts"
         $script:qNsgId = "/subscriptions/$script:subId/resourceGroups/rg-avd-hosts/providers/Microsoft.Network/networkSecurityGroups/nsg-avd-sec-quarantine"
+        $script:aaId = "/subscriptions/$script:subId/resourceGroups/rg-avd-hosts/providers/Microsoft.Automation/automationAccounts/aa-avd-sec-contain"
+        $script:stateAaId = "/subscriptions/$script:subId/resourceGroups/rg-avd-hosts/providers/Microsoft.Automation/automationAccounts/aa-avd-sec-state"
+        $script:alert1Id = "/subscriptions/$script:subId/resourceGroups/rg-avd-hosts/providers/Microsoft.AlertsManagement/alerts/11111111-1111-1111-1111-111111111111"
+        $script:alert2Id = "/subscriptions/$script:subId/resourceGroups/rg-avd-hosts/providers/Microsoft.AlertsManagement/alerts/22222222-2222-2222-2222-222222222222"
         $script:containmentScript = Join-Path $repoRoot 'scripts/Invoke-AvdHostContainment.ps1'
         $script:now = [datetime]::Parse('2026-12-20T12:00:00Z').ToUniversalTime()
+        $global:AvdTrackAIds = @{
+            hpId      = $script:hpId
+            vm1Id     = $script:vm1Id
+            vm2Id     = $script:vm2Id
+            nic1Id    = $script:nic1Id
+            aaId      = $script:aaId
+            stateAaId = $script:stateAaId
+        }
+
+        $script:createdAzTokenStub = $false
+        if (-not (Get-Command -Name 'Get-AzAccessToken' -ErrorAction SilentlyContinue)) {
+            function global:Get-AzAccessToken { param([string] $ResourceUrl, [string] $ErrorAction) return @{ Token = 'fake-token' } }
+            $script:createdAzTokenStub = $true
+        }
+        $script:createdAutoVarStub = $false
+        if (-not (Get-Command -Name 'Get-AutomationVariable' -ErrorAction SilentlyContinue)) {
+            function global:Get-AutomationVariable { param([string] $Name) return $null }
+            $script:createdAutoVarStub = $true
+        }
 
         function script:New-FakeArmState {
             param(
@@ -491,7 +514,13 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
                 [bool] $Vm1Allow = $true,
                 [string] $Nic1NsgId = $script:origNsgId,
                 [int] $NicCount = 1,
-                [string] $FailOnMethod = ''
+                [string] $Vm1Etag = '',
+                [string] $FailOnMethod = '',
+                [string] $RollbackFailOn = '',
+                [int] $UsedJobMinutes = 0,
+                [hashtable] $AlertResponses = @{},
+                [hashtable] $StateVars = @{},
+                [bool] $Throw412OnFirstTagPut = $false
             )
             $nics = @(
                 @{ id = $script:nic1Id; properties = @{ primary = $true } }
@@ -499,58 +528,115 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
             if ($NicCount -gt 1) {
                 $nics += @{ id = "$script:nic1Id-2"; properties = @{ primary = $false } }
             }
-            $hpIdLocal = $script:hpId
-            $vm1IdLocal = $script:vm1Id
-            $vm2IdLocal = $script:vm2Id
-            $nic1IdLocal = $script:nic1Id
             $state = @{
                 vm1Tags    = $Vm1Tags.Clone()
                 vm2Tags    = $Vm2Tags.Clone()
                 vm1Allow   = $Vm1Allow
                 nic1NsgId  = $Nic1NsgId
+                vm1Etag    = $Vm1Etag
+                stateVars  = $StateVars.Clone()
+                tagPutHits = 0
                 writes     = [System.Collections.Generic.List[string]]::new()
             }
-            $arm = {
-                param($Method, $Path, $Body)
-                if ($Method -eq 'GET' -and $Path -like "$vm1IdLocal`?*") {
-                    return @{ id = $vm1IdLocal; tags = $state.vm1Tags; properties = @{ networkProfile = @{ networkInterfaces = $nics } } }
+            $global:AvdTrackAFake = @{
+                state = $state
+                cfg   = @{
+                    nics               = $nics
+                    failOnMethod       = $FailOnMethod
+                    rollbackFailOn     = $RollbackFailOn
+                    usedJobMinutes     = $UsedJobMinutes
+                    alertResponses     = $AlertResponses
+                    throw412OnFirstPut = $Throw412OnFirstTagPut
                 }
-                if ($Method -eq 'GET' -and $Path -like "$vm2IdLocal`?*") {
-                    return @{ id = $vm2IdLocal; tags = $state.vm2Tags; properties = @{ networkProfile = @{ networkInterfaces = @() } } }
+            }
+            return $state
+        }
+
+        function script:Invoke-FakeRestHandler {
+            param($Uri, $Method, $Headers, $ContentType, $Body)
+            $cfg = $global:AvdTrackAFake.cfg
+            $state = $global:AvdTrackAFake.state
+            $ids = $global:AvdTrackAIds
+            $pathAndQuery = ([uri]$Uri).PathAndQuery
+            $bodyObj = if ($Body) { $Body | ConvertFrom-Json } else { $null }
+
+            if ($Method -eq 'GET' -and $pathAndQuery -like "$($ids.vm1Id)`?*") {
+                $res = @{ id = $ids.vm1Id; tags = $state.vm1Tags; properties = @{ networkProfile = @{ networkInterfaces = $cfg.nics } } }
+                if ($state.vm1Etag) { $res['etag'] = $state.vm1Etag }
+                return $res
+            }
+            if ($Method -eq 'GET' -and $pathAndQuery -like "$($ids.vm2Id)`?*") {
+                return @{ id = $ids.vm2Id; tags = $state.vm2Tags; properties = @{ networkProfile = @{ networkInterfaces = @() } } }
+            }
+            if ($Method -eq 'GET' -and $pathAndQuery -like "$($ids.hpId)/sessionHosts`?*") {
+                return @{
+                    value = @(
+                        @{ name = 'hp-avd-01/vm-sh-01.contoso.com'; properties = @{ resourceId = $ids.vm1Id; status = 'Available'; allowNewSession = $state.vm1Allow } },
+                        @{ name = 'hp-avd-01/vm-sh-02.contoso.com'; properties = @{ resourceId = $ids.vm2Id; status = 'Available'; allowNewSession = $true } }
+                    )
                 }
-                if ($Method -eq 'GET' -and $Path -like "$hpIdLocal/sessionHosts`?*") {
-                    return @{
-                        value = @(
-                            @{ name = 'hp-avd-01/vm-sh-01.contoso.com'; properties = @{ resourceId = $vm1IdLocal; status = 'Available'; allowNewSession = $state.vm1Allow } },
-                            @{ name = 'hp-avd-01/vm-sh-02.contoso.com'; properties = @{ resourceId = $vm2IdLocal; status = 'Available'; allowNewSession = $true } }
-                        )
-                    }
+            }
+            if ($Method -eq 'GET' -and $pathAndQuery -like "$($ids.nic1Id)`?*") {
+                $props = @{}
+                if ($state.nic1NsgId) { $props['networkSecurityGroup'] = @{ id = $state.nic1NsgId } }
+                return @{ id = $ids.nic1Id; properties = $props }
+            }
+            if ($Method -eq 'GET' -and $pathAndQuery -like "$($ids.aaId)/usages`?*") {
+                return @{ value = @(@{ name = @{ value = 'SubscriptionBasicJobRuntime' }; currentValue = $cfg.usedJobMinutes }) }
+            }
+            if ($Method -eq 'GET' -and $pathAndQuery -like "*/providers/Microsoft.AlertsManagement/alerts/*") {
+                $alertKey = ($pathAndQuery -split '\?')[0]
+                if ($cfg.alertResponses.ContainsKey($alertKey)) {
+                    return $cfg.alertResponses[$alertKey]
                 }
-                if ($Method -eq 'GET' -and $Path -like "$nic1IdLocal`?*") {
-                    $props = @{}
-                    if ($state.nic1NsgId) { $props['networkSecurityGroup'] = @{ id = $state.nic1NsgId } }
-                    return @{ id = $nic1IdLocal; properties = $props }
+                throw "Alert not found: $alertKey"
+            }
+            if ($Method -eq 'GET' -and $pathAndQuery -like "$($ids.stateAaId)/variables/*") {
+                $vName = (($pathAndQuery -split '\?')[0] -split '/')[-1]
+                if ($state.stateVars.ContainsKey($vName)) {
+                    return @{ name = $vName; properties = @{ value = $state.stateVars[$vName] } }
                 }
-                if ($FailOnMethod -and "$Method $Path" -like "*$FailOnMethod*") {
-                    throw "Injected ARM failure on $Method $Path"
+                $ex = [System.InvalidOperationException]::new('Not Found')
+                $ex.Data['StatusCode'] = 404
+                throw $ex
+            }
+            if ($cfg.failOnMethod -and "$Method $pathAndQuery" -like "*$($cfg.failOnMethod)*") {
+                throw "Injected ARM failure on $Method $pathAndQuery"
+            }
+            if ($cfg.rollbackFailOn -and "$Method $pathAndQuery" -like "*$($cfg.rollbackFailOn)*" -and $state.writes.Count -gt 1) {
+                throw "Injected rollback failure on $Method $pathAndQuery"
+            }
+            if ($Method -eq 'PUT' -and $pathAndQuery -like "$($ids.vm1Id)/providers/Microsoft.Resources/tags/default*") {
+                $state.tagPutHits++
+                if ($cfg.throw412OnFirstPut -and $state.tagPutHits -eq 1) {
+                    $ex = [System.InvalidOperationException]::new('PreconditionFailed (412)')
+                    $ex.Data['StatusCode'] = 412
+                    throw $ex
                 }
-                $state.writes.Add("$Method $Path")
-                if ($Method -eq 'PUT' -and $Path -like "$vm1IdLocal/providers/Microsoft.Resources/tags/default*") {
-                    $state.vm1Tags = $Body.properties.tags.Clone()
-                    return @{}
-                }
-                if ($Method -eq 'PATCH' -and $Path -like "$hpIdLocal/sessionHosts/*") {
-                    $state.vm1Allow = [bool]$Body.properties.allowNewSession
-                    return @{}
-                }
-                if ($Method -eq 'PUT' -and $Path -like "$nic1IdLocal`?*") {
-                    $nsgRef = $Body.properties['networkSecurityGroup']
-                    $state.nic1NsgId = if ($null -ne $nsgRef) { $nsgRef.id } else { '' }
-                    return @{}
-                }
-                throw "Unexpected ARM call: $Method $Path"
-            }.GetNewClosure()
-            return @{ State = $state; Arm = $arm }
+                $state.writes.Add("$Method $pathAndQuery")
+                $newMap = @{}
+                foreach ($p in $bodyObj.properties.tags.PSObject.Properties) { $newMap[$p.Name] = [string]$p.Value }
+                $state.vm1Tags = $newMap
+                return @{}
+            }
+            if ($Method -eq 'PUT' -and $pathAndQuery -like "$($ids.stateAaId)/variables/*") {
+                $vName = (($pathAndQuery -split '\?')[0] -split '/')[-1]
+                $state.writes.Add("$Method $pathAndQuery")
+                $state.stateVars[$vName] = [string]$bodyObj.properties.value
+                return @{}
+            }
+            if ($Method -eq 'PATCH' -and $pathAndQuery -like "$($ids.hpId)/sessionHosts/*") {
+                $state.writes.Add("$Method $pathAndQuery")
+                $state.vm1Allow = [bool]$bodyObj.properties.allowNewSession
+                return @{}
+            }
+            if ($Method -eq 'PUT' -and $pathAndQuery -like "$($ids.nic1Id)`?*") {
+                $state.writes.Add("$Method $pathAndQuery")
+                $nsgProp = $bodyObj.properties.PSObject.Properties['networkSecurityGroup']
+                $state.nic1NsgId = if ($null -ne $nsgProp -and $null -ne $nsgProp.Value) { [string]$nsgProp.Value.id } else { '' }
+                return @{}
+            }
+            throw "Unexpected ARM call: $Method $pathAndQuery"
         }
 
         function script:New-ValidSignals {
@@ -570,7 +656,20 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
         }
     }
 
-    It 'compiles canary-deception.bicep and preauthorized-containment.bicep with IMDS deny and least privilege' {
+    BeforeEach {
+        Mock Get-AzAccessToken { return @{ Token = 'fake-token' } }
+        Mock Get-AutomationVariable { return $true }
+        Mock Invoke-RestMethod { Invoke-FakeRestHandler -Uri $Uri -Method $Method -Headers $Headers -ContentType $ContentType -Body $Body }
+    }
+
+    AfterAll {
+        Remove-Variable -Name 'AvdTrackAFake' -Scope Global -ErrorAction SilentlyContinue
+        Remove-Variable -Name 'AvdTrackAIds' -Scope Global -ErrorAction SilentlyContinue
+        if ($script:createdAzTokenStub) { Remove-Item Function:\Get-AzAccessToken -ErrorAction SilentlyContinue }
+        if ($script:createdAutoVarStub) { Remove-Item Function:\Get-AutomationVariable -ErrorAction SilentlyContinue }
+    }
+
+    It 'compiles canary-deception.bicep and preauthorized-containment.bicep with IMDS deny, state account, and 3 least-privilege roles' {
         $tmpCanary = Join-Path ([System.IO.Path]::GetTempPath()) "avd-canary-$([guid]::NewGuid()).json"
         $tmpContain = Join-Path ([System.IO.Path]::GetTempPath()) "avd-contain-$([guid]::NewGuid()).json"
         try {
@@ -589,17 +688,27 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
             $pRaw | Should -Match 'MonthlyJobMinutesBudget'
             $pRaw | Should -Match 'ContainmentEnabled'
             $pRaw | Should -Match 'networkSecurityGroups/join/action'
+            $pRaw | Should -Match 'containment-state'
             $pDoc = Get-Content -Path $tmpContain -Raw | ConvertFrom-Json
             $roles = @($pDoc.resources | Where-Object { $_.type -eq 'Microsoft.Authorization/roleDefinitions' })
-            $roles.Count | Should -Be 2
+            $roles.Count | Should -Be 3
             foreach ($role in $roles) {
                 $acts = @($role.properties.permissions[0].actions)
-                ($acts | Where-Object { $_ -like 'Microsoft.Authorization/*' -or $_ -eq 'Microsoft.Compute/virtualMachines/delete' }).Count | Should -Be 0
+                ($acts | Where-Object { $_ -like 'Microsoft.Authorization/*' -or $_ -eq 'Microsoft.Compute/virtualMachines/delete' -or $_ -eq 'Microsoft.Compute/virtualMachines/deallocate/action' }).Count | Should -Be 0
             }
+            $hostActs = @($roles | Where-Object { $_.properties.roleName -like '*l1-host-containment*' }).properties.permissions[0].actions
+            $hostActs | Should -Contain 'Microsoft.AlertsManagement/alerts/read'
             $schedActs = @($roles | Where-Object { $_.properties.roleName -like '*scheduler*' }).properties.permissions[0].actions
             $schedActs | Should -Contain 'Microsoft.Automation/automationAccounts/jobs/read'
             $schedActs | Should -Contain 'Microsoft.Automation/automationAccounts/usages/read'
             $schedActs | Should -Contain 'Microsoft.Automation/automationAccounts/schedules/delete'
+            $schedActs | Should -Contain 'Microsoft.Automation/automationAccounts/variables/read'
+            $schedActs | Should -Not -Contain 'Microsoft.Automation/automationAccounts/variables/write'
+            $stateActs = @($roles | Where-Object { $_.properties.roleName -like '*l1-containment-state*' }).properties.permissions[0].actions
+            $stateActs | Should -Contain 'Microsoft.Automation/automationAccounts/variables/read'
+            $stateActs | Should -Contain 'Microsoft.Automation/automationAccounts/variables/write'
+            $stateActs | Should -Contain 'Microsoft.Automation/automationAccounts/variables/delete'
+            $stateActs.Count | Should -Be 3
         }
         finally {
             if (Test-Path $tmpCanary) { Remove-Item $tmpCanary -Force }
@@ -610,119 +719,155 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
     It 'refuses Isolate when authoritative Automation kill switch is false even if parameter is true' {
         $fake = New-FakeArmState
         $sigs = New-ValidSignals
+        Mock Get-AutomationVariable { return $false }
         $res = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
             -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary `
-            -ContainmentEnabled $true -ReadAutomationVariable { param($n) return $false } `
-            -NowUtc $script:now -InvokeArmScript $fake.Arm
+            -ContainmentEnabled $true -NowUtc $script:now
         $res.status | Should -Be 'refused'
         $res.reason | Should -Be 'kill-switch-disabled'
-        $fake.State.writes.Count | Should -Be 0
+        $fake.writes.Count | Should -Be 0
     }
 
-    It 'refuses Isolate on job-minute breaker, LLM trigger, single signal, duplicate category, mismatch, stale signal, and invalid ID' {
+    It 'refuses Isolate on job-minute breaker, LLM trigger, single signal, duplicate category, mismatch, stale signal, and invalid IDs (including newline and dot segments)' {
         $fake = New-FakeArmState
         $sigs = New-ValidSignals
 
         $rBudget = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
             -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true `
-            -UsedMonthlyJobMinutes 400 -MonthlyJobMinutesBudget 400 -NowUtc $script:now -InvokeArmScript $fake.Arm
+            -UsedMonthlyJobMinutes 400 -MonthlyJobMinutesBudget 400 -NowUtc $script:now
         $rBudget.reason | Should -Be 'job-minute-budget-exhausted'
 
         $llmSigs = New-ValidSignals -Trigger1 'LlmAgent'
         $rLlm = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
-            -PrimarySignal $llmSigs.Primary -SecondarySignal $llmSigs.Secondary -ContainmentEnabled $true `
-            -NowUtc $script:now -InvokeArmScript $fake.Arm
+            -PrimarySignal $llmSigs.Primary -SecondarySignal $llmSigs.Secondary -ContainmentEnabled $true -NowUtc $script:now
         $rLlm.reason | Should -Be 'llm-trigger-forbidden'
 
         $rSingle = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
-            -PrimarySignal $sigs.Primary -ContainmentEnabled $true -NowUtc $script:now -InvokeArmScript $fake.Arm
+            -PrimarySignal $sigs.Primary -ContainmentEnabled $true -NowUtc $script:now
         $rSingle.reason | Should -Be 'single-signal'
 
         $dupSigs = New-ValidSignals -Cat1 'Host' -Cat2 'Host'
         $rDup = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
-            -PrimarySignal $dupSigs.Primary -SecondarySignal $dupSigs.Secondary -ContainmentEnabled $true `
-            -NowUtc $script:now -InvokeArmScript $fake.Arm
+            -PrimarySignal $dupSigs.Primary -SecondarySignal $dupSigs.Secondary -ContainmentEnabled $true -NowUtc $script:now
         $rDup.reason | Should -Be 'duplicate-source-category'
 
         $misSigs = New-ValidSignals -VmId $script:vm2Id
         $rMis = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
-            -PrimarySignal $misSigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true `
-            -NowUtc $script:now -InvokeArmScript $fake.Arm
+            -PrimarySignal $misSigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true -NowUtc $script:now
         $rMis.reason | Should -Be 'signal-target-mismatch'
 
         $staleSigs = New-ValidSignals -Ts1 ($script:now.AddMinutes(-30))
         $rStale = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
-            -PrimarySignal $staleSigs.Primary -SecondarySignal $staleSigs.Secondary -ContainmentEnabled $true `
-            -NowUtc $script:now -InvokeArmScript $fake.Arm
+            -PrimarySignal $staleSigs.Primary -SecondarySignal $staleSigs.Secondary -ContainmentEnabled $true -NowUtc $script:now
         $rStale.reason | Should -Be 'stale-signal'
 
-        $rBadId = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId "$script:vm1Id;whoami" `
-            -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
-            -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true `
-            -NowUtc $script:now -InvokeArmScript $fake.Arm
-        $rBadId.reason | Should -Be 'invalid-resource-id'
+        foreach ($badId in @(
+                "$script:vm1Id;whoami",
+                "$script:vm1Id`n",
+                "/subscriptions/$script:subId/resourceGroups/../providers/Microsoft.Compute/virtualMachines/vm-sh-01",
+                "/subscriptions/$script:subId/resourceGroups/./providers/Microsoft.Compute/virtualMachines/vm-sh-01",
+                "/subscriptions/$script:subId/resourceGroups/rg-bad./providers/Microsoft.Compute/virtualMachines/vm-sh-01"
+            )) {
+            $rBadId = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $badId `
+                -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
+                -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true -NowUtc $script:now
+            $rBadId.reason | Should -Be 'invalid-resource-id' -Because "badId=[$badId]"
+        }
     }
 
-    It 'refuses Isolate on out-of-scope RG, exclusion tag, already-isolated, concurrency cap, and availability floor' {
+    It 'verifies server-side alert provenance and server-side Automation job-minute usage' {
+        $sigs = New-ValidSignals
+        $null = New-FakeArmState -UsedJobMinutes 420
+        $rSrvBudget = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
+            -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
+            -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true `
+            -AutomationAccountResourceId $script:aaId -MonthlyJobMinutesBudget 400 -NowUtc $script:now
+        $rSrvBudget.reason | Should -Be 'job-minute-budget-exhausted'
+
+        $badAlert = @{ properties = @{ essentials = @{ targetResource = $script:vm1Id; monitorService = 'UntrustedBot'; startDateTime = $script:now.AddMinutes(-2).ToString('o') } } }
+        $goodAlert1 = @{ properties = @{ essentials = @{ targetResource = $script:vm1Id; monitorService = 'Log Alerts V2'; startDateTime = $script:now.AddMinutes(-2).ToString('o') } } }
+        $goodAlert2 = @{ properties = @{ essentials = @{ targetResource = $script:vm1Id; monitorService = 'ActivityLog Administrative'; startDateTime = $script:now.AddMinutes(-1).ToString('o') } } }
+
+        $null = New-FakeArmState -AlertResponses @{ $script:alert1Id = $badAlert; $script:alert2Id = $goodAlert2 }
+        $rUnv = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
+            -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
+            -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true `
+            -VerifyAlertProvenance -PrimaryAlertId $script:alert1Id -SecondaryAlertId $script:alert2Id -NowUtc $script:now
+        $rUnv.reason | Should -Be 'unverified-alert-provenance'
+
+        $null = New-FakeArmState -AlertResponses @{ $script:alert1Id = $goodAlert1; $script:alert2Id = $goodAlert2 }
+        $rVer = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
+            -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
+            -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true `
+            -VerifyAlertProvenance -PrimaryAlertId $script:alert1Id -SecondaryAlertId $script:alert2Id -NowUtc $script:now
+        $rVer.status | Should -Be 'isolated'
+    }
+
+    It 'refuses Isolate on out-of-scope RG, exclusion tag, already-isolated, concurrency cap, availability floor, and HTTP 412 ETag race' {
         $sigs = New-ValidSignals
 
-        $fakeRg = New-FakeArmState
+        $null = New-FakeArmState
         $rRg = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-other') `
-            -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true `
-            -NowUtc $script:now -InvokeArmScript $fakeRg.Arm
+            -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true -NowUtc $script:now
         $rRg.reason | Should -Be 'out-of-scope-rg'
 
-        $fakeEx = New-FakeArmState -Vm1Tags @{ 'avd-containment-exclude' = 'true' }
+        $null = New-FakeArmState -Vm1Tags @{ 'avd-containment-exclude' = 'true' }
         $rEx = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
-            -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true `
-            -NowUtc $script:now -InvokeArmScript $fakeEx.Arm
+            -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true -NowUtc $script:now
         $rEx.reason | Should -Be 'target-excluded'
 
-        $fakeIso = New-FakeArmState -Vm1Tags @{ 'avd-quarantine-state' = 'isolated' }
+        $null = New-FakeArmState -Vm1Tags @{ 'avd-quarantine-state' = 'isolated' }
         $rIso = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
-            -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true `
-            -NowUtc $script:now -InvokeArmScript $fakeIso.Arm
+            -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true -NowUtc $script:now
         $rIso.reason | Should -Be 'already-isolated'
 
-        $fakeCon = New-FakeArmState -Vm2Tags @{ 'avd-quarantine-state' = 'isolated' }
+        $null = New-FakeArmState -Vm2Tags @{ 'avd-quarantine-state' = 'isolated' }
         $rCon = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
             -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true `
-            -MaxConcurrentQuarantined 1 -NowUtc $script:now -InvokeArmScript $fakeCon.Arm
+            -MaxConcurrentQuarantined 1 -NowUtc $script:now
         $rCon.reason | Should -Be 'concurrency-limit-reached'
 
-        $fakeFloor = New-FakeArmState
+        $null = New-FakeArmState
         $rFloor = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
             -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true `
-            -MinAvailableHosts 2 -NowUtc $script:now -InvokeArmScript $fakeFloor.Arm
+            -MinAvailableHosts 2 -NowUtc $script:now
         $rFloor.reason | Should -Be 'availability-floor-breach'
+
+        $null = New-FakeArmState -Vm1Etag 'W/"etag-1"' -Throw412OnFirstTagPut $true
+        $rRace = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
+            -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
+            -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true -NowUtc $script:now
+        $rRace.status | Should -Be 'refused'
+        $rRace.reason | Should -Be 'concurrency-race-detected'
     }
 
-    It 'isolates a single host on valid dual signals, emits L3 handoff, rolls back on partial failure, and safely reverts without re-admitting' {
-        # Happy-path Isolate
+    It 'isolates via dedicated state store, enforces hold expiry <= 7d, reports rollback failures, and warns on Autoscale drain during revert' {
         $fake = New-FakeArmState
         $sigs = New-ValidSignals
         $iso = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
             -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true `
-            -AutoRevertMinutes 15 -MinAvailableHosts 1 -NowUtc $script:now -InvokeArmScript $fake.Arm
+            -StateAutomationAccountId $script:stateAaId -AutoRevertMinutes 15 -MinAvailableHosts 1 -NowUtc $script:now
         $iso.status | Should -Be 'isolated'
-        $fake.State.vm1Allow | Should -BeFalse
-        $fake.State.vm1Tags['avd-scaling-exclude'] | Should -Be 'true'
-        $fake.State.vm1Tags['avd-quarantine-state'] | Should -Be 'isolated'
-        $fake.State.nic1NsgId | Should -Be $script:qNsgId
-        $fake.State.vm1Tags['avd-quarantine-prev-nsg'] | Should -Be $script:origNsgId
+        $iso.details.stateSource | Should -Be 'state-automation-account'
+        $fake.stateVars.ContainsKey('avd-q-vm-sh-01') | Should -BeTrue
+        $fake.vm1Allow | Should -BeFalse
+        $fake.vm1Tags['avd-scaling-exclude'] | Should -Be 'true'
+        $fake.vm1Tags['avd-quarantine-state'] | Should -Be 'isolated'
+        $fake.nic1NsgId | Should -Be $script:qNsgId
+        $fake.vm1Tags['avd-quarantine-prev-nsg'] | Should -Be $script:origNsgId
         $iso.l3Handoff.requiresHumanL3 | Should -BeTrue
         $iso.l3Handoff.cloudShellBlock | Should -Match 'Revoke-MgUserSignInSession'
         $iso.l3Handoff.cloudShellBlock | Should -Match 'New-AzWvdRegistrationInfo'
@@ -730,63 +875,81 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
         # SSRF ArmEndpoint refused
         $rSsrf = & $script:containmentScript -Action Status -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
-            -ArmEndpoint 'https://evil.example' -NowUtc $script:now -InvokeArmScript $fake.Arm
+            -ArmEndpoint 'https://evil.example' -NowUtc $script:now
         $rSsrf.reason | Should -Be 'invalid-arm-endpoint'
 
         # Compensating rollback on partial failure during NIC PUT
         $fakeFail = New-FakeArmState -FailOnMethod "PUT $script:nic1Id"
         $rb = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
-            -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true `
-            -NowUtc $script:now -InvokeArmScript $fakeFail.Arm
+            -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true -NowUtc $script:now
         $rb.status | Should -Be 'rolled-back-on-error'
-        $fakeFail.State.vm1Allow | Should -BeTrue
-        $fakeFail.State.vm1Tags.ContainsKey('avd-quarantine-state') | Should -BeFalse
+        $fakeFail.vm1Allow | Should -BeTrue
+        $fakeFail.vm1Tags.ContainsKey('avd-quarantine-state') | Should -BeFalse
+
+        # Compensating rollback failure surfaces explicit rollback-failed status
+        $null = New-FakeArmState -FailOnMethod "PUT $script:nic1Id" -RollbackFailOn "PATCH $script:hpId/sessionHosts/"
+        $rbFail = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
+            -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
+            -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true -NowUtc $script:now
+        $rbFail.status | Should -Be 'rollback-failed'
+        $rbFail.reason | Should -Be 'manual-recovery-required'
 
         # Revert refused before expiry
+        $global:AvdTrackAFake = @{
+            state = $fake
+            cfg   = @{ nics = @(@{ id = $script:nic1Id; properties = @{ primary = $true } }); failOnMethod = ''; rollbackFailOn = ''; usedJobMinutes = 0; alertResponses = @{}; throw412OnFirstPut = $false }
+        }
         $rEarly = & $script:containmentScript -Action Revert -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
-            -ContainmentEnabled $false -NowUtc ($script:now.AddMinutes(5)) -InvokeArmScript $fake.Arm
+            -StateAutomationAccountId $script:stateAaId -ContainmentEnabled $false -NowUtc ($script:now.AddMinutes(5))
         $rEarly.reason | Should -Be 'not-expired'
 
-        # Hold preserves quarantine and warns when hold has no expiry
-        $fake.State.vm1Tags['avd-quarantine-hold'] = 'true'
-        $rHold = & $script:containmentScript -Action Revert -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
+        # Hold expiry validation: missing -> hold-expiry-invalid; >7d -> hold-expiry-invalid; valid <=7d -> held; past due -> hold-expired
+        $fake.vm1Tags['avd-quarantine-hold'] = 'true'
+        $rHoldMissing = & $script:containmentScript -Action Revert -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
-            -ContainmentEnabled $false -NowUtc ($script:now.AddMinutes(20)) -InvokeArmScript $fake.Arm
-        $rHold.status | Should -Be 'held'
-        $rHold.warnings.Count | Should -BeGreaterThan 0
+            -ContainmentEnabled $false -NowUtc ($script:now.AddMinutes(20))
+        $rHoldMissing.status | Should -Be 'hold-expiry-invalid'
 
-        # Invalid prev-nsg tag refused (both malformed and equal to QuarantineNsgId)
-        $fakeBadPrev = New-FakeArmState -Vm1Tags @{ 'avd-quarantine-state' = 'isolated'; 'avd-quarantine-prev-nsg' = '/subscriptions/bad/nsg'; 'avd-quarantine-expires-utc' = $script:now.AddMinutes(-1).ToString('o') }
-        $rBadPrev = & $script:containmentScript -Action Revert -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
+        $fake.vm1Tags['avd-quarantine-hold-expires-utc'] = $script:now.AddDays(10).ToString('o')
+        $rHoldTooLong = & $script:containmentScript -Action Revert -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
-            -ContainmentEnabled $false -NowUtc $script:now -InvokeArmScript $fakeBadPrev.Arm
-        $rBadPrev.reason | Should -Be 'invalid-prev-nsg'
+            -ContainmentEnabled $false -NowUtc ($script:now.AddMinutes(20))
+        $rHoldTooLong.status | Should -Be 'hold-expiry-invalid'
 
-        $fakeSelfPrev = New-FakeArmState -Vm1Tags @{ 'avd-quarantine-state' = 'isolated'; 'avd-quarantine-prev-nsg' = $script:qNsgId; 'avd-quarantine-expires-utc' = $script:now.AddMinutes(-1).ToString('o') }
-        $rSelfPrev = & $script:containmentScript -Action Revert -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
+        $fake.vm1Tags['avd-quarantine-hold-expires-utc'] = $script:now.AddDays(3).ToString('o')
+        $rHoldValid = & $script:containmentScript -Action Revert -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
-            -ContainmentEnabled $false -NowUtc $script:now -InvokeArmScript $fakeSelfPrev.Arm
-        $rSelfPrev.reason | Should -Be 'invalid-prev-nsg'
+            -ContainmentEnabled $false -NowUtc ($script:now.AddMinutes(20))
+        $rHoldValid.status | Should -Be 'held'
 
-        # Revert succeeds AFTER expiry even with kill switch FALSE, keeping allowNewSession = false and setting cooldown latch
-        $fake.State.vm1Tags.Remove('avd-quarantine-hold')
+        $fake.vm1Tags['avd-quarantine-hold-expires-utc'] = $script:now.AddMinutes(10).ToString('o')
+        $rHoldExpired = & $script:containmentScript -Action Revert -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
+            -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
+            -ContainmentEnabled $false -NowUtc ($script:now.AddMinutes(20))
+        $rHoldExpired.status | Should -Be 'hold-expired'
+
+        # Revert succeeds AFTER expiry even with kill switch FALSE, keeping allowNewSession = false, warning about Autoscale, and reading prev-nsg from state store
+        $fake.vm1Tags.Remove('avd-quarantine-hold')
+        $fake.vm1Tags.Remove('avd-quarantine-hold-expires-utc')
+        $fake.vm1Tags.Remove('avd-quarantine-prev-nsg')
         $rRev = & $script:containmentScript -Action Revert -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
-            -ContainmentEnabled $false -NowUtc ($script:now.AddMinutes(20)) -InvokeArmScript $fake.Arm
+            -StateAutomationAccountId $script:stateAaId -ContainmentEnabled $false -NowUtc ($script:now.AddMinutes(20))
         $rRev.status | Should -Be 'reverted'
-        $fake.State.nic1NsgId | Should -Be $script:origNsgId
-        $fake.State.vm1Allow | Should -BeFalse
+        $fake.nic1NsgId | Should -Be $script:origNsgId
+        $fake.vm1Allow | Should -BeFalse
         $rRev.details.allowNewSessionRestored | Should -BeFalse
-        $fake.State.vm1Tags.ContainsKey('avd-quarantine-reverted-utc') | Should -BeTrue
+        ($rRev.warnings -join ' ') | Should -Match 'Autoscale'
+        $fake.vm1Tags.ContainsKey('avd-quarantine-reverted-utc') | Should -BeTrue
 
         # Post-revert cooldown prevents immediate re-isolation ping-pong
         $coolSigs = New-ValidSignals -Ts1 ($script:now.AddMinutes(21)) -Ts2 ($script:now.AddMinutes(22))
         $rCool = & $script:containmentScript -Action Isolate -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
             -PrimarySignal $coolSigs.Primary -SecondarySignal $coolSigs.Secondary -ContainmentEnabled $true `
-            -NowUtc ($script:now.AddMinutes(23)) -InvokeArmScript $fake.Arm
+            -StateAutomationAccountId $script:stateAaId -NowUtc ($script:now.AddMinutes(23))
         $rCool.reason | Should -Be 'post-revert-cooldown'
     }
 

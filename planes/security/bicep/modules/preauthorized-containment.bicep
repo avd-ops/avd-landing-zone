@@ -38,6 +38,7 @@ param hostPoolResourceId string = ''
 var uniqueSuffix = substring(uniqueString(subscription().subscriptionId, resourceGroup().id, namePrefix, 'containment'), 0, 8)
 var quarantineNsgName = 'nsg-${namePrefix}-quarantine'
 var automationAccountName = 'aa-${namePrefix}-contain-${uniqueSuffix}'
+var stateAutomationAccountName = 'aa-${namePrefix}-state-${uniqueSuffix}'
 var effectiveAllowedRgs = empty(allowedResourceGroupNames) ? [resourceGroup().name] : allowedResourceGroupNames
 
 resource quarantineNsg 'Microsoft.Network/networkSecurityGroups@2023-11-01' = {
@@ -192,13 +193,30 @@ resource varHostPoolId 'Microsoft.Automation/automationAccounts/variables@2023-1
   }
 }
 
+// Separate, zero-runbook state-only Automation Account holding mutable quarantine state
+// outside VM tags/write and isolated from config variables (Azure Automation lacks per-variable RBAC).
+resource containmentStateAutomation 'Microsoft.Automation/automationAccounts@2023-11-01' = {
+  name: stateAutomationAccountName
+  location: location
+  tags: {
+    'avd-siem-role': 'containment-state'
+  }
+  properties: {
+    sku: {
+      name: 'Basic'
+    }
+    disableLocalAuth: true
+    publicNetworkAccess: true
+  }
+}
+
 // Least-privilege custom role scoped strictly to this dedicated session-host resource group.
-// Zero Entra/Graph, Microsoft.Authorization/*, Key Vault, Storage data, or VM delete rights.
+// Zero Entra/Graph, Microsoft.Authorization/*, Key Vault, Storage data, or VM delete/deallocate rights.
 resource containmentRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
   name: guid(resourceGroup().id, '${namePrefix}-l1-host-containment')
   properties: {
     roleName: '${namePrefix}-l1-host-containment'
-    description: 'Least-privilege deterministic L1 single-host containment (session host drain, NIC NSG swap, VM tags only).'
+    description: 'Least-privilege deterministic L1 single-host containment (session host drain, NIC NSG swap, VM tags, RG-scoped alert verification only).'
     type: 'CustomRole'
     permissions: [
       {
@@ -212,6 +230,7 @@ resource containmentRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = 
           'Microsoft.Compute/virtualMachines/read'
           'Microsoft.Resources/tags/read'
           'Microsoft.Resources/tags/write'
+          'Microsoft.AlertsManagement/alerts/read'
         ]
         notActions: []
         dataActions: []
@@ -272,10 +291,48 @@ resource containmentScheduleAssignment 'Microsoft.Authorization/roleAssignments@
   }
 }
 
+// Separate state-only role scoped strictly to the dedicated state Automation Account.
+resource containmentStateRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
+  name: guid(resourceGroup().id, '${namePrefix}-l1-containment-state')
+  properties: {
+    roleName: '${namePrefix}-l1-containment-state'
+    description: 'Allows L1 containment runbook to manage mutable quarantine state variables strictly inside the isolated state Automation Account.'
+    type: 'CustomRole'
+    permissions: [
+      {
+        actions: [
+          'Microsoft.Automation/automationAccounts/variables/read'
+          'Microsoft.Automation/automationAccounts/variables/write'
+          'Microsoft.Automation/automationAccounts/variables/delete'
+        ]
+        notActions: []
+        dataActions: []
+        notDataActions: []
+      }
+    ]
+    assignableScopes: [
+      containmentStateAutomation.id
+    ]
+  }
+}
+
+resource containmentStateAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(containmentStateAutomation.id, containmentAutomation.id, 'l1-containment-state')
+  scope: containmentStateAutomation
+  properties: {
+    roleDefinitionId: containmentStateRole.id
+    principalId: containmentAutomation.identity.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
 output quarantineNsgId string = quarantineNsg.id
 output quarantineNsgName string = quarantineNsg.name
 output automationAccountId string = containmentAutomation.id
 output automationAccountName string = containmentAutomation.name
 output automationPrincipalId string = containmentAutomation.identity.principalId
+output stateAutomationAccountId string = containmentStateAutomation.id
+output stateAutomationAccountName string = containmentStateAutomation.name
 output containmentRoleDefinitionId string = containmentRole.id
 output containmentScheduleRoleDefinitionId string = containmentScheduleRole.id
+output containmentStateRoleDefinitionId string = containmentStateRole.id

@@ -11,9 +11,11 @@ permissions: {}
 
 jobs:
   hygiene:
-    uses: avd-ops/avd-ops/.github/workflows/reusable-hygiene.yml@092eab38c9e42717e128bb6f720d32d607284e7b # main
+    uses: avd-ops/avd-ops/.github/workflows/reusable-hygiene.yml@dc589bae1ae97928c455fc922657fc04c8f20715 # main
     permissions:
       contents: read
     with:
       check-encoding: true
+      check-agent-safety: true
       check-ps-help: true
+      tools-ref: 'dc589bae1ae97928c455fc922657fc04c8f20715'
