@@ -23,7 +23,7 @@ Platform Connectivity control plane (`avd-networking`), orchestrated by [avd-lan
 
 ## What it does
 
-- Deploys an enterprise Hub VNet (`GatewaySubnet`, `AzureFirewallSubnet`, `AzureBastionSubnet`, DNS Private Resolver subnets, optional NVA untrusted/trusted subnets, and `additionalSubnets` for 3rd-party appliances) with `defaultOutboundAccess: false` â€” or wraps an existing/3rd-party hub VNet via `existingHubVnetResourceId`.
+- Deploys an enterprise Hub VNet (`GatewaySubnet`, `AzureFirewallSubnet`, `AzureBastionSubnet`, DNS Private Resolver subnets, optional NVA untrusted/trusted subnets, and `additionalSubnets` for 3rd-party appliances) with `defaultOutboundAccess: false` — or wraps an existing/3rd-party hub VNet via `existingHubVnetResourceId`.
 - Supports `firewallMode`: `'azure-firewall'` (`Basic` in `lab`, `Standard`/`Premium` with multi-PIP SNAT scaling in `enterprise`, aligned with [avd-assess](https://github.com/avd-ops/avd-assess#readme) required endpoints and optional RDP Shortpath UDP 3478), `'nva'` (3rd-party NVA/firewall private IP emitted as `hubFirewallPrivateIp` in C31), or `'none'`.
 - Deploys central Private DNS zones (`file`, `keyVault`, `avd`, `avdGlobal`) for `commercial` and `usgov`, optional Azure DNS Private Resolver, and `customDnsServers` override for 3rd-party/on-prem DNS.
 - Supports optional Standard Azure Bastion, VNet Flow Logs, and full VPN / ExpressRoute / coexistence (`Both`) gateway configurations (Active-Active VPN, BGP, Local Network Gateways, IPsec S2S connections, ExpressRoute circuits with FastPath and `ErGwScale`), off by default.
