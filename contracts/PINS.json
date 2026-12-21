@@ -3,7 +3,7 @@
   "sources": {
     "avd-assess": {
       "url": "https://github.com/avd-ops/avd-assess",
-      "commit": "51697f1fb1e7d51c5a222edf6a1d996ac2d4e04d",
+      "commit": "b829c534b50197bed9a24eb11999e7a4bee5fa1f",
       "files": [
         "cloud-environments.json",
         "fact-register.json",
