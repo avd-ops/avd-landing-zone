@@ -71,6 +71,19 @@ param adminPassword string = ''
 @description('Optional Action Group resource IDs attached to Ghost Trap Activity Log Alerts.')
 param actionGroupIds array = []
 
+@description('Install Microsoft Entra ID join extension (AADLoginForWindows) when deployTrapVm is true.')
+param enableEntraJoinExtension bool = true
+
+@description('Register the optional trap VM as an AVD session host via DSC when deployTrapVm is true.')
+param enableAvdHostRegistration bool = false
+
+@description('AVD host pool registration token required when deployTrapVm and enableAvdHostRegistration are true.')
+@secure()
+param hostPoolRegistrationToken string = ''
+
+@description('Optional gallery artifact URI override for the AVD session-host registration DSC configuration package (defaults to the active cloud storage endpoint).')
+param avdArtifactsLocation string = ''
+
 var uniqueSuffix = substring(uniqueString(subscription().subscriptionId, resourceGroup().id, namePrefix, 'ghost-trap'), 0, 8)
 var commonTags = {
   'avd-security-canary': 'true'
@@ -94,6 +107,12 @@ var ghostTrapAlertOps = [
 var adminPasswordGuard = (!deployTrapVm || !empty(adminPassword))
   ? true
   : fail('deployTrapVm=true requires a non-empty secure adminPassword.')
+var avdRegTokenGuard = (!deployTrapVm || !enableAvdHostRegistration || !empty(hostPoolRegistrationToken))
+  ? true
+  : fail('enableAvdHostRegistration=true with deployTrapVm=true requires a non-empty secure hostPoolRegistrationToken.')
+var effectiveAvdArtifactsLocation = !empty(avdArtifactsLocation)
+  ? avdArtifactsLocation
+  : 'https://wvdportalstorageblob.blob.${environment().suffixes.storage}/galleryartifacts/Configuration_1.0.02714.342.zip'
 
 // Born-quarantined Open NSG: allows only AVD reverse-connect, Entra, Azure Monitor, and KMS.
 resource openNsg 'Microsoft.Network/networkSecurityGroups@2023-11-01' = {
@@ -548,6 +567,71 @@ resource ghostTrapAutoShutdown 'Microsoft.DevTestLab/schedules@2018-09-15' = if 
   }
 }
 
+resource ghostTrapAadJoin 'Microsoft.Compute/virtualMachines/extensions@2024-07-01' = if (deployTrapVm && adminPasswordGuard && enableEntraJoinExtension) {
+  parent: ghostTrapVm
+  name: 'AADLoginForWindows'
+  location: location
+  tags: commonTags
+  properties: {
+    publisher: 'Microsoft.Azure.ActiveDirectory'
+    type: 'AADLoginForWindows'
+    typeHandlerVersion: '2.0'
+    autoUpgradeMinorVersion: true
+  }
+}
+
+resource ghostTrapAmaExtension 'Microsoft.Compute/virtualMachines/extensions@2024-07-01' = if (deployTrapVm && adminPasswordGuard && deployDedicatedWorkspace) {
+  parent: ghostTrapVm
+  name: 'AzureMonitorWindowsAgent'
+  location: location
+  tags: commonTags
+  properties: {
+    publisher: 'Microsoft.Azure.Monitor'
+    type: 'AzureMonitorWindowsAgent'
+    typeHandlerVersion: '1.0'
+    autoUpgradeMinorVersion: true
+    enableAutomaticUpgrade: true
+  }
+}
+
+resource ghostTrapDcrAssociation 'Microsoft.Insights/dataCollectionRuleAssociations@2022-06-01' = if (deployTrapVm && adminPasswordGuard && deployDedicatedWorkspace) {
+  name: '${namePrefix}-gt-dcr-assoc'
+  scope: ghostTrapVm
+  properties: {
+    description: 'Associates the Ghost Trap VM with the isolated AMA XPath DCR (4688, 4663, 4104).'
+    dataCollectionRuleId: ghostTrapDcr.id
+  }
+}
+
+resource ghostTrapAvdDsc 'Microsoft.Compute/virtualMachines/extensions@2024-07-01' = if (deployTrapVm && adminPasswordGuard && enableAvdHostRegistration && avdRegTokenGuard) {
+  parent: ghostTrapVm
+  name: 'Microsoft.PowerShell.DSC'
+  location: location
+  tags: commonTags
+  dependsOn: [
+    ghostTrapAadJoin
+  ]
+  properties: {
+    publisher: 'Microsoft.Powershell'
+    type: 'DSC'
+    typeHandlerVersion: '2.77'
+    autoUpgradeMinorVersion: true
+    settings: {
+      modulesUrl: effectiveAvdArtifactsLocation
+      configurationFunction: 'Configuration.ps1\\AddSessionHost'
+      properties: {
+        hostPoolName: ghostTrapHostPool.name
+        aadJoin: enableEntraJoinExtension
+      }
+    }
+    protectedSettings: {
+      properties: {
+        registrationInfoToken: hostPoolRegistrationToken
+      }
+    }
+  }
+}
+
 // Dedicated Ghost Trap Automation Account for deterministic Stage 3 Snap-Shut.
 resource ghostTrapAutomation 'Microsoft.Automation/automationAccounts@2023-11-01' = {
   name: 'aa-${namePrefix}-gt-${uniqueSuffix}'
@@ -622,6 +706,67 @@ resource varApplicationGroupResourceId 'Microsoft.Automation/automationAccounts/
     description: 'Canonical ARM resource ID of the Ghost Trap application group.'
     isEncrypted: false
     value: '"${ghostTrapAppGroup.id}"'
+  }
+}
+
+resource ghostTrapRunbook 'Microsoft.Automation/automationAccounts/runbooks@2023-11-01' = {
+  parent: ghostTrapAutomation
+  name: 'rb-${namePrefix}-gt-snapshut'
+  location: location
+  tags: commonTags
+  properties: {
+    runbookType: 'PowerShell'
+    logVerbose: false
+    logProgress: false
+    description: 'Deterministic Stage 3 Ghost Trap Snap-Shut runbook (ADR 0047 Gap D Tier 3).'
+    draft: {}
+  }
+}
+
+resource varSnapShutRunbookName 'Microsoft.Automation/automationAccounts/variables@2023-11-01' = {
+  parent: ghostTrapAutomation
+  name: 'SnapShutRunbookName'
+  properties: {
+    description: 'Runbook name scheduled for deterministic Stage 3 Ghost Trap Snap-Shut timers.'
+    isEncrypted: false
+    value: '"${ghostTrapRunbook.name}"'
+  }
+}
+
+// Scoped scheduling role strictly limited to this Ghost Trap Automation Account.
+resource ghostTrapScheduleRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
+  name: guid(ghostTrapAutomation.id, '${namePrefix}-ghost-trap-scheduler')
+  properties: {
+    roleName: '${namePrefix}-ghost-trap-scheduler'
+    description: 'Allows Ghost Trap Automation to schedule and inspect its own Stage 3 Snap-Shut timers.'
+    type: 'CustomRole'
+    permissions: [
+      {
+        actions: [
+          'Microsoft.Automation/automationAccounts/schedules/write'
+          'Microsoft.Automation/automationAccounts/schedules/delete'
+          'Microsoft.Automation/automationAccounts/jobSchedules/write'
+          'Microsoft.Automation/automationAccounts/jobs/read'
+          'Microsoft.Automation/automationAccounts/variables/read'
+        ]
+        notActions: []
+        dataActions: []
+        notDataActions: []
+      }
+    ]
+    assignableScopes: [
+      ghostTrapAutomation.id
+    ]
+  }
+}
+
+resource ghostTrapScheduleAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(ghostTrapAutomation.id, 'ghost-trap-scheduler')
+  scope: ghostTrapAutomation
+  properties: {
+    roleDefinitionId: ghostTrapScheduleRole.id
+    principalId: ghostTrapAutomation.identity.principalId
+    principalType: 'ServicePrincipal'
   }
 }
 
@@ -744,4 +889,17 @@ output ghostTrapLogAnalyticsWorkspaceId string = deployDedicatedWorkspace ? ghos
 output ghostTrapDcrId string = deployDedicatedWorkspace ? ghostTrapDcr.id : ''
 output ghostTrapAutomationAccountId string = ghostTrapAutomation.id
 output ghostTrapVmId string = deployTrapVm ? ghostTrapVm.id : ''
+output ghostTrapNicId string = deployTrapVm ? ghostTrapNic.id : ''
+output ghostTrapOsDiskId string = deployTrapVm ? resourceId('Microsoft.Compute/disks', 'osdisk-${namePrefix}-gt') : ''
+output ghostTrapRunbookName string = ghostTrapRunbook.name
+output ghostTrapRoleAssignmentIds array = [
+  ghostTrapSnapShutRoleAssignment.id
+  ghostTrapAppGroupUnassignAssignment.id
+  ghostTrapScheduleAssignment.id
+]
+output ghostTrapRoleDefinitionIds array = [
+  ghostTrapSnapShutRole.id
+  ghostTrapAppGroupUnassignRole.id
+  ghostTrapScheduleRole.id
+]
 output ghostTrapAlertIds array = ghostTrapAlertIdList

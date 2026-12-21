@@ -141,6 +141,36 @@ param ghostTrapMode string = 'ModeB'
 @maxValue(30)
 param ghostTrapSnapShutMinutes int = 15
 
+@description('Deploy the optional Ghost Trap NIC and VM inside the isolated Ghost Trap resource group.')
+param deployGhostTrapVm bool = false
+
+@description('VM SKU used when deployGhostTrapVm is true.')
+param ghostTrapVmSize string = 'Standard_D2s_v5'
+
+@description('OS disk storage account type used when deployGhostTrapVm is true.')
+@allowed([
+  'Standard_LRS'
+  'StandardSSD_LRS'
+])
+param ghostTrapOsDiskType string = 'Standard_LRS'
+
+@description('Local administrator username used when deployGhostTrapVm is true.')
+param ghostTrapAdminUsername string = 'gtadmin'
+
+@description('Local administrator password required only when deployGhostTrapVm is true.')
+@secure()
+param ghostTrapAdminPassword string = ''
+
+@description('Install Entra ID join extension (AADLoginForWindows) when deployGhostTrapVm is true.')
+param enableGhostTrapEntraJoin bool = true
+
+@description('Register the optional Ghost Trap VM as an AVD session host via DSC when deployGhostTrapVm is true.')
+param enableGhostTrapAvdRegistration bool = false
+
+@description('AVD host pool registration token required when deployGhostTrapVm and enableGhostTrapAvdRegistration are true.')
+@secure()
+param ghostTrapHostPoolRegistrationToken string = ''
+
 @description('Deploy the opt-in deterministic, non-LLM L1 single-host containment module (ADR 0047 Gap A).')
 param enablePreauthorizedContainment bool = false
 
@@ -305,6 +335,14 @@ module canaryGhostTrap 'modules/canary-ghost-trap.bicep' = if (deployCanaryGhost
     namePrefix: namePrefix
     trapMode: ghostTrapMode
     snapShutMinutes: ghostTrapSnapShutMinutes
+    deployTrapVm: deployGhostTrapVm
+    vmSize: ghostTrapVmSize
+    osDiskStorageAccountType: ghostTrapOsDiskType
+    adminUsername: ghostTrapAdminUsername
+    adminPassword: ghostTrapAdminPassword
+    enableEntraJoinExtension: enableGhostTrapEntraJoin
+    enableAvdHostRegistration: enableGhostTrapAvdRegistration
+    hostPoolRegistrationToken: ghostTrapHostPoolRegistrationToken
     actionGroupIds: actionGroupIds
   }
 }
@@ -329,3 +367,44 @@ output preauthorizedContainmentEnabled bool = deployPreauthorizedContainment
 output quarantineNsgId string = deployPreauthorizedContainment ? preauthorizedContainment!.outputs.quarantineNsgId : ''
 output canaryGhostTrapEnabled bool = deployCanaryGhostTrap
 output ghostTrapHostPoolId string = deployCanaryGhostTrap ? canaryGhostTrap!.outputs.ghostTrapHostPoolId : ''
+output containmentRunbookName string = deployPreauthorizedContainment ? preauthorizedContainment!.outputs.containmentRunbookName : ''
+output ghostTrapRunbookName string = deployCanaryGhostTrap ? canaryGhostTrap!.outputs.ghostTrapRunbookName : ''
+output teardownManifest object = {
+  logAnalyticsWorkspaces: concat(
+    deployNearZeroSiem ? [nearZeroSiem!.outputs.workspaceId] : [],
+    (deployCanaryGhostTrap && !empty(canaryGhostTrap!.outputs.ghostTrapLogAnalyticsWorkspaceId)) ? [canaryGhostTrap!.outputs.ghostTrapLogAnalyticsWorkspaceId] : []
+  )
+  storageAccounts: (deployNearZeroSiem && !empty(nearZeroSiem!.outputs.storageAccountId)) ? [nearZeroSiem!.outputs.storageAccountId] : []
+  policyAssignments: policyAssignments.outputs.assignmentIds
+  canaryKeyVaults: deployCanaryDeception ? [canaryDeception!.outputs.canaryVaultId] : []
+  canaryHostPools: (deployCanaryDeception && !empty(canaryDeception!.outputs.honeyHostPoolId)) ? [canaryDeception!.outputs.honeyHostPoolId] : []
+  canaryDcrs: concat(
+    (deployCanaryDeception && !empty(canaryDeception!.outputs.inSessionCanaryDcrId)) ? [canaryDeception!.outputs.inSessionCanaryDcrId] : [],
+    (deployCanaryGhostTrap && !empty(canaryGhostTrap!.outputs.ghostTrapDcrId)) ? [canaryGhostTrap!.outputs.ghostTrapDcrId] : []
+  )
+  activityLogAlerts: concat(
+    deployNearZeroSiem ? nearZeroSiem!.outputs.activityLogAlertIds : [],
+    deployCanaryDeception ? canaryDeception!.outputs.canaryAlertIds : [],
+    deployCanaryDeception ? canaryDeception!.outputs.honeyHostPoolAlertIds : [],
+    deployCanaryGhostTrap ? canaryGhostTrap!.outputs.ghostTrapAlertIds : []
+  )
+  quarantineNsgs: deployPreauthorizedContainment ? [preauthorizedContainment!.outputs.quarantineNsgId] : []
+  automationSchedules: concat(
+    deployPreauthorizedContainment ? [preauthorizedContainment!.outputs.automationAccountId, preauthorizedContainment!.outputs.stateAutomationAccountId] : [],
+    deployCanaryGhostTrap ? [canaryGhostTrap!.outputs.ghostTrapAutomationAccountId] : []
+  )
+  ghostTrapVms: (deployCanaryGhostTrap && !empty(canaryGhostTrap!.outputs.ghostTrapVmId)) ? [canaryGhostTrap!.outputs.ghostTrapVmId] : []
+  ghostTrapNics: (deployCanaryGhostTrap && !empty(canaryGhostTrap!.outputs.ghostTrapNicId)) ? [canaryGhostTrap!.outputs.ghostTrapNicId] : []
+  ghostTrapDisks: (deployCanaryGhostTrap && !empty(canaryGhostTrap!.outputs.ghostTrapOsDiskId)) ? [canaryGhostTrap!.outputs.ghostTrapOsDiskId] : []
+  ghostTrapHostPools: deployCanaryGhostTrap ? [canaryGhostTrap!.outputs.ghostTrapHostPoolId] : []
+  ghostTrapAppGroups: deployCanaryGhostTrap ? [canaryGhostTrap!.outputs.ghostTrapAppGroupId] : []
+  ghostTrapWorkspaces: deployCanaryGhostTrap ? [canaryGhostTrap!.outputs.ghostTrapWorkspaceId] : []
+  ghostTrapVnets: deployCanaryGhostTrap ? [canaryGhostTrap!.outputs.ghostTrapVnetId] : []
+  ghostTrapNsgs: deployCanaryGhostTrap ? [canaryGhostTrap!.outputs.openNsgId, canaryGhostTrap!.outputs.sealNsgId] : []
+  customRbacRoles: concat(
+    deployPreauthorizedContainment ? preauthorizedContainment!.outputs.roleAssignmentIds : [],
+    deployCanaryGhostTrap ? canaryGhostTrap!.outputs.ghostTrapRoleAssignmentIds : [],
+    deployPreauthorizedContainment ? preauthorizedContainment!.outputs.roleDefinitionIds : [],
+    deployCanaryGhostTrap ? canaryGhostTrap!.outputs.ghostTrapRoleDefinitionIds : []
+  )
+}

@@ -208,18 +208,39 @@ if ($null -eq $ResourceManifest) {
     }
     $dep = $depJson | ConvertFrom-Json -AsHashtable
     $outputs = if ($dep.properties -and $dep.properties.outputs) { $dep.properties.outputs } else { @{} }
-    $wsId = if ($outputs.ContainsKey('nearZeroSiemWorkspaceId')) { [string]$outputs.nearZeroSiemWorkspaceId.value } else { '' }
-    $stId = if ($outputs.ContainsKey('nearZeroSiemStorageAccountId')) { [string]$outputs.nearZeroSiemStorageAccountId.value } else { '' }
-    $polIds = if ($outputs.ContainsKey('policyAssignmentIds') -and $null -ne $outputs.policyAssignmentIds.value) { @($outputs.policyAssignmentIds.value) } else { @() }
     $diagList = @()
     if (-not [string]::IsNullOrWhiteSpace($NamePrefix)) {
         $diagList = @("$NamePrefix-sub-activity")
     }
-    $ResourceManifest = @{
-        diagnosticSettings     = $diagList
-        logAnalyticsWorkspaces = if (-not [string]::IsNullOrWhiteSpace($wsId)) { @($wsId) } else { @() }
-        storageAccounts        = if (-not [string]::IsNullOrWhiteSpace($stId)) { @($stId) } else { @() }
-        policyAssignments      = $polIds
+    if ($outputs.ContainsKey('teardownManifest') -and $null -ne $outputs.teardownManifest.value) {
+        $ResourceManifest = @{}
+        $rawManifest = $outputs.teardownManifest.value
+        foreach ($mk in $rawManifest.Keys) {
+            $val = $rawManifest[$mk]
+            $ResourceManifest[$mk] = if ($null -eq $val) { @() } elseif ($val -is [System.Array]) { @($val) } else { @($val) }
+        }
+        $ResourceManifest['diagnosticSettings'] = $diagList
+    }
+    else {
+        $wsId = if ($outputs.ContainsKey('nearZeroSiemWorkspaceId')) { [string]$outputs.nearZeroSiemWorkspaceId.value } else { '' }
+        $stId = if ($outputs.ContainsKey('nearZeroSiemStorageAccountId')) { [string]$outputs.nearZeroSiemStorageAccountId.value } else { '' }
+        $kvId = if ($outputs.ContainsKey('canaryVaultId')) { [string]$outputs.canaryVaultId.value } else { '' }
+        $hpId = if ($outputs.ContainsKey('honeyHostPoolId')) { [string]$outputs.honeyHostPoolId.value } else { '' }
+        $dcrId = if ($outputs.ContainsKey('inSessionCanaryDcrId')) { [string]$outputs.inSessionCanaryDcrId.value } else { '' }
+        $qNsgId = if ($outputs.ContainsKey('quarantineNsgId')) { [string]$outputs.quarantineNsgId.value } else { '' }
+        $gtHpId = if ($outputs.ContainsKey('ghostTrapHostPoolId')) { [string]$outputs.ghostTrapHostPoolId.value } else { '' }
+        $polIds = if ($outputs.ContainsKey('policyAssignmentIds') -and $null -ne $outputs.policyAssignmentIds.value) { @($outputs.policyAssignmentIds.value) } else { @() }
+        $ResourceManifest = @{
+            diagnosticSettings     = $diagList
+            logAnalyticsWorkspaces = if (-not [string]::IsNullOrWhiteSpace($wsId)) { @($wsId) } else { @() }
+            storageAccounts        = if (-not [string]::IsNullOrWhiteSpace($stId)) { @($stId) } else { @() }
+            canaryKeyVaults        = if (-not [string]::IsNullOrWhiteSpace($kvId)) { @($kvId) } else { @() }
+            canaryHostPools        = if (-not [string]::IsNullOrWhiteSpace($hpId)) { @($hpId) } else { @() }
+            canaryDcrs             = if (-not [string]::IsNullOrWhiteSpace($dcrId)) { @($dcrId) } else { @() }
+            quarantineNsgs         = if (-not [string]::IsNullOrWhiteSpace($qNsgId)) { @($qNsgId) } else { @() }
+            ghostTrapHostPools     = if (-not [string]::IsNullOrWhiteSpace($gtHpId)) { @($gtHpId) } else { @() }
+            policyAssignments      = $polIds
+        }
     }
 }
 
