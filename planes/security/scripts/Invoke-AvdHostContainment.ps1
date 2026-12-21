@@ -56,6 +56,9 @@
 .PARAMETER StateAutomationAccountId
     Optional canonical ARM resource ID of the dedicated, zero-runbook state Automation Account holding mutable quarantine state outside VM tags.
 
+.PARAMETER RevertRunbookName
+    Optional Automation runbook name used to register a one-shot auto-revert schedule during -Action Isolate when -AutomationAccountResourceId is also supplied.
+
 .PARAMETER ContainmentEnabled
     Local fallback kill-switch value used only when running outside Azure Automation.
     An Automation Account variable returning false always overrides this parameter.
@@ -122,6 +125,8 @@ param(
 
     [string] $StateAutomationAccountId = '',
 
+    [string] $RevertRunbookName = '',
+
     [bool] $ContainmentEnabled = $false,
 
     [ValidateRange(5, 60)]
@@ -184,6 +189,7 @@ $script:TagScalingExclude = 'avd-scaling-exclude'
 $script:TagReverted = 'avd-quarantine-reverted-utc'
 $script:TagHold = 'avd-quarantine-hold'
 $script:TagHoldExpires = 'avd-quarantine-hold-expires-utc'
+$script:TagRevertSchedule = 'avd-quarantine-revert-schedule'
 $script:TagExclude = 'avd-containment-exclude'
 $script:TagCanary = 'avd-security-canary'
 
@@ -731,8 +737,19 @@ if ($Action -eq 'Revert') {
 
     $cleanTags = @{}
     foreach ($k in $vmTags.Keys) {
-        if ($k -notin @($script:TagState, $script:TagSince, $script:TagExpires, $script:TagPrevNsg, $script:TagPrevAllow, $script:TagPrevScaling, $script:TagHold, $script:TagHoldExpires)) {
+        if ($k -notin @($script:TagState, $script:TagSince, $script:TagExpires, $script:TagPrevNsg, $script:TagPrevAllow, $script:TagPrevScaling, $script:TagHold, $script:TagHoldExpires, $script:TagRevertSchedule)) {
             $cleanTags[$k] = $vmTags[$k]
+        }
+    }
+    $pendingSched = if ($stateMap.ContainsKey($script:TagRevertSchedule)) { [string]$stateMap[$script:TagRevertSchedule] } else { '' }
+    if (-not [string]::IsNullOrWhiteSpace($pendingSched) -and -not [string]::IsNullOrWhiteSpace($AutomationAccountResourceId)) {
+        try {
+            $null = Invoke-ArmCall -Method 'DELETE' -Path "$AutomationAccountResourceId/schedules/$pendingSched`?api-version=$apiAutomation"
+        }
+        catch {
+            if ((Get-HttpStatusCode -ErrorRecord $_) -ne 404) {
+                $warnings.Add("Failed to delete pending auto-revert schedule '$pendingSched': $($_.Exception.Message)")
+            }
         }
     }
     $cleanTags[$script:TagReverted] = $now.ToString('o')
@@ -964,11 +981,19 @@ foreach ($k in $vmTags.Keys) { $newTags[$k] = $vmTags[$k] }
 foreach ($k in $newStateFields.Keys) { $newTags[$k] = $newStateFields[$k] }
 $newTags[$script:TagScalingExclude] = 'true'
 
+# Validate optional RevertRunbookName strictly when supplied.
+if (-not [string]::IsNullOrWhiteSpace($RevertRunbookName) -and ($RevertRunbookName -notmatch '^[a-zA-Z][a-zA-Z0-9_-]{0,62}\z')) {
+    return (Get-ContainmentResult -Status 'refused' -Reason 'invalid-revert-runbook-name')
+}
+
 # Persist pre-swap state, apply ETag concurrency guard on initial tag write,
-# and promote 'isolating' -> 'isolated' only after NIC NSG swap succeeds.
+# and promote 'isolating' -> 'isolated' only after NIC NSG swap (and optional revert schedule) succeed.
 $tagsWritten = $false
 $drained = $false
 $stateWritten = $false
+$nicSwapped = $false
+$scheduleCreated = $false
+$revertScheduleName = ''
 try {
     if (-not [string]::IsNullOrWhiteSpace($StateAutomationAccountId)) {
         Write-ExternalState -StateAccountId $StateAutomationAccountId -VmName $targetVmName -StateMap $newStateFields
@@ -1010,6 +1035,42 @@ try {
         $nicProps | Add-Member -MemberType NoteProperty -Name 'networkSecurityGroup' -Value $nsgRef -Force
     }
     $null = Invoke-ArmCall -Method 'PUT' -Path "$nicId`?api-version=$apiNetwork" -Body $nicObj
+    $nicSwapped = $true
+
+    if (-not [string]::IsNullOrWhiteSpace($AutomationAccountResourceId) -and -not [string]::IsNullOrWhiteSpace($RevertRunbookName)) {
+        $rawSched = "revert-$($targetVmName.ToLowerInvariant())-$($now.ToString('yyyyMMddHHmmss'))"
+        $schedName = if ($rawSched.Length -gt 128) { $rawSched.Substring(0, 128) } else { $rawSched }
+        $jobSchedId = [guid]::NewGuid().ToString()
+        $null = Invoke-ArmCall -Method 'PUT' -Path "$AutomationAccountResourceId/schedules/$schedName`?api-version=$apiAutomation" -Body @{
+            properties = @{
+                description = 'One-shot L1 quarantine auto-revert'
+                startTime   = $expiresUtc.ToString('o')
+                frequency   = 'OneTime'
+                timeZone    = 'Etc/UTC'
+            }
+        }
+        $scheduleCreated = $true
+        $revertScheduleName = $schedName
+
+        $null = Invoke-ArmCall -Method 'PUT' -Path "$AutomationAccountResourceId/jobSchedules/$jobSchedId`?api-version=$apiAutomation" -Body @{
+            properties = @{
+                runbook    = @{ name = $RevertRunbookName }
+                schedule   = @{ name = $schedName }
+                parameters = @{
+                    Action                      = 'Revert'
+                    HostPoolResourceId          = $HostPoolResourceId
+                    TargetVmResourceId          = $TargetVmResourceId
+                    QuarantineNsgId             = $QuarantineNsgId
+                    AllowedResourceGroupNames   = ($AllowedResourceGroupNames | ConvertTo-Json -Compress)
+                    AutomationAccountResourceId = $AutomationAccountResourceId
+                    StateAutomationAccountId    = $StateAutomationAccountId
+                    RevertRunbookName           = $RevertRunbookName
+                }
+            }
+        }
+        $newStateFields[$script:TagRevertSchedule] = $schedName
+        $newTags[$script:TagRevertSchedule] = $schedName
+    }
 
     $newStateFields[$script:TagState] = 'isolated'
     $newTags[$script:TagState] = 'isolated'
@@ -1023,6 +1084,39 @@ try {
 catch {
     $isolateErr = $_.Exception.Message
     $rollbackErrors = [System.Collections.Generic.List[string]]::new()
+    if ($scheduleCreated -and -not [string]::IsNullOrWhiteSpace($revertScheduleName)) {
+        try {
+            $null = Invoke-ArmCall -Method 'DELETE' -Path "$AutomationAccountResourceId/schedules/$revertScheduleName`?api-version=$apiAutomation"
+        }
+        catch {
+            $rollbackErrors.Add("Orphaned auto-revert schedule delete failed: $($_.Exception.Message)")
+        }
+    }
+    if ($nicSwapped) {
+        try {
+            if ($prevNsgId -eq 'none') {
+                if ($nicProps -is [System.Collections.IDictionary]) {
+                    if ($nicProps.Contains('networkSecurityGroup')) { $nicProps.Remove('networkSecurityGroup') }
+                }
+                elseif ($null -ne $nicProps.PSObject.Properties['networkSecurityGroup']) {
+                    $nicProps.PSObject.Properties.Remove('networkSecurityGroup')
+                }
+            }
+            else {
+                $restoreRef = @{ id = $prevNsgId }
+                if ($nicProps -is [System.Collections.IDictionary]) {
+                    $nicProps['networkSecurityGroup'] = $restoreRef
+                }
+                else {
+                    $nicProps | Add-Member -MemberType NoteProperty -Name 'networkSecurityGroup' -Value $restoreRef -Force
+                }
+            }
+            $null = Invoke-ArmCall -Method 'PUT' -Path "$nicId`?api-version=$apiNetwork" -Body $nicObj
+        }
+        catch {
+            $rollbackErrors.Add("NIC NSG restore failed: $($_.Exception.Message)")
+        }
+    }
     if ($drained) {
         try {
             $null = Invoke-ArmCall -Method 'PATCH' -Path "$HostPoolResourceId/sessionHosts/$shName`?api-version=$apiAvd" -Body @{
@@ -1061,7 +1155,8 @@ catch {
 return (Get-ContainmentResult -Status 'isolated' -Reason 'dual-signal-quarantine-applied' -L3Handoff $handoff -Details @{
         vmName            = $targetVmName
         quarantineNsgId   = $QuarantineNsgId
-        expiresUtc        = $expiresUtc.ToString('o')
-        autoRevertMinutes = $AutoRevertMinutes
-        stateSource       = if (-not [string]::IsNullOrWhiteSpace($StateAutomationAccountId)) { 'state-automation-account' } else { 'vm-tags' }
+        expiresUtc         = $expiresUtc.ToString('o')
+        autoRevertMinutes  = $AutoRevertMinutes
+        revertScheduleName = $revertScheduleName
+        stateSource        = if (-not [string]::IsNullOrWhiteSpace($StateAutomationAccountId)) { 'state-automation-account' } else { 'vm-tags' }
     })

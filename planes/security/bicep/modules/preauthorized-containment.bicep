@@ -195,6 +195,32 @@ resource varHostPoolId 'Microsoft.Automation/automationAccounts/variables@2023-1
 
 // Separate, zero-runbook state-only Automation Account holding mutable quarantine state
 // outside VM tags/write and isolated from config variables (Azure Automation lacks per-variable RBAC).
+resource containmentRunbook 'Microsoft.Automation/automationAccounts/runbooks@2023-11-01' = {
+  parent: containmentAutomation
+  name: 'rb-${namePrefix}-host-containment'
+  location: location
+  tags: {
+    'avd-siem-role': 'containment-automation'
+  }
+  properties: {
+    runbookType: 'PowerShell'
+    logVerbose: false
+    logProgress: false
+    description: 'Deterministic non-LLM L1 single-host containment and auto-revert runbook (ADR 0047).'
+    draft: {}
+  }
+}
+
+resource varContainmentRunbookName 'Microsoft.Automation/automationAccounts/variables@2023-11-01' = {
+  parent: containmentAutomation
+  name: 'ContainmentRunbookName'
+  properties: {
+    description: 'Runbook name scheduled for one-shot auto-revert jobs.'
+    isEncrypted: false
+    value: '"${containmentRunbook.name}"'
+  }
+}
+
 resource containmentStateAutomation 'Microsoft.Automation/automationAccounts@2023-11-01' = {
   name: stateAutomationAccountName
   location: location
@@ -336,3 +362,14 @@ output stateAutomationAccountName string = containmentStateAutomation.name
 output containmentRoleDefinitionId string = containmentRole.id
 output containmentScheduleRoleDefinitionId string = containmentScheduleRole.id
 output containmentStateRoleDefinitionId string = containmentStateRole.id
+output containmentRunbookName string = containmentRunbook.name
+output roleAssignmentIds array = [
+  containmentRoleAssignment.id
+  containmentScheduleAssignment.id
+  containmentStateAssignment.id
+]
+output roleDefinitionIds array = [
+  containmentRole.id
+  containmentScheduleRole.id
+  containmentStateRole.id
+]

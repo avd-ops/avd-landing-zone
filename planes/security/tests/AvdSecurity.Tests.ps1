@@ -13,6 +13,7 @@ Describe 'avd-security Bicep control plane' {
             $compiled | Should -Match 'fe83a0eb-a853-422d-aac2-1bffd182c5d0'
             $compiled | Should -Match '0b60c0b2-2dc2-4e1c-b5c9-abbed971de53'
             $compiled | Should -Match 'c95b54ad-0614-4633-ab29-104b01235cbf'
+            $compiled | Should -Match '"teardownManifest"\s*:'
             $compiled | Should -Not -Match '404c3081-a854-4457-ae30-26a93ef943f9'
         }
         finally {
@@ -658,6 +659,18 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
                 $state.nic1NsgId = if ($null -ne $nsgProp -and $null -ne $nsgProp.Value) { [string]$nsgProp.Value.id } else { '' }
                 return @{}
             }
+            if ($Method -eq 'PUT' -and $pathAndQuery -like "$($ids.aaId)/schedules/*") {
+                $state.writes.Add("$Method $pathAndQuery")
+                return @{}
+            }
+            if ($Method -eq 'PUT' -and $pathAndQuery -like "$($ids.aaId)/jobSchedules/*") {
+                $state.writes.Add("$Method $pathAndQuery")
+                return @{}
+            }
+            if ($Method -eq 'DELETE' -and $pathAndQuery -like "$($ids.aaId)/schedules/*") {
+                $state.writes.Add("$Method $pathAndQuery")
+                return @{}
+            }
             throw "Unexpected ARM call: $Method $pathAndQuery"
         }
 
@@ -718,6 +731,8 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
             $pRaw | Should -Match '169\.254\.169\.254/32'
             $pRaw | Should -Match 'MonthlyJobMinutesBudget'
             $pRaw | Should -Match 'ContainmentEnabled'
+            $pRaw | Should -Match 'ContainmentRunbookName'
+            $pRaw | Should -Match 'Microsoft\.Automation/automationAccounts/runbooks'
             $pRaw | Should -Match 'networkSecurityGroups/join/action'
             $pRaw | Should -Match 'containment-state'
             $pDoc = Get-Content -Path $tmpContain -Raw | ConvertFrom-Json
@@ -1259,9 +1274,15 @@ Describe 'Ghost Trap canary fixture and Stage 3 Snap-Shut (ADR 0047 Track C)' {
             $gtRaw | Should -Match 'Microsoft\.Compute/virtualMachines/start/action'
             $gtRaw | Should -Match 'Microsoft\.Compute/virtualMachines/runCommand/action'
             $gtRaw | Should -Match 'Microsoft\.Compute/virtualMachines/extensions/write'
+            $gtRaw | Should -Match 'Microsoft\.Automation/automationAccounts/runbooks'
+            $gtRaw | Should -Match 'SnapShutRunbookName'
+            $gtRaw | Should -Match 'AADLoginForWindows'
+            $gtRaw | Should -Match 'AzureMonitorWindowsAgent'
+            $gtRaw | Should -Match 'Microsoft\.Insights/dataCollectionRuleAssociations'
+            $gtRaw | Should -Match 'Microsoft\.Powershell'
 
             $roles = @($gtDoc.resources | Where-Object { $_.type -eq 'Microsoft.Authorization/roleDefinitions' })
-            $roles.Count | Should -Be 2
+            $roles.Count | Should -Be 3
             foreach ($role in $roles) {
                 $acts = @($role.properties.permissions[0].actions)
                 ($acts | Where-Object { $_ -eq 'Microsoft.Compute/virtualMachines/delete' -or $_ -eq 'Microsoft.Authorization/roleAssignments/write' }).Count | Should -Be 0
@@ -1273,6 +1294,10 @@ Describe 'Ghost Trap canary fixture and Stage 3 Snap-Shut (ADR 0047 Track C)' {
             $agActs | Should -Contain 'Microsoft.Authorization/roleAssignments/read'
             $agActs | Should -Contain 'Microsoft.Authorization/roleAssignments/delete'
             $agActs.Count | Should -Be 2
+            $gtSchedActs = @($roles | Where-Object { $_.properties.roleName -like '*ghost-trap-scheduler*' }).properties.permissions[0].actions
+            $gtSchedActs | Should -Contain 'Microsoft.Automation/automationAccounts/schedules/write'
+            $gtSchedActs | Should -Contain 'Microsoft.Automation/automationAccounts/schedules/delete'
+            $gtSchedActs | Should -Contain 'Microsoft.Automation/automationAccounts/jobSchedules/write'
         }
         finally {
             if (Test-Path $tmpGt) { Remove-Item $tmpGt -Force }
@@ -1395,5 +1420,185 @@ Describe 'Ghost Trap canary fixture and Stage 3 Snap-Shut (ADR 0047 Track C)' {
         $rbacOrder.Count | Should -Be 2
         $rbacOrder[0] | Should -BeLike '*roleAssignments*'
         $rbacOrder[1] | Should -BeLike '*roleDefinitions*'
+    }
+
+    It 'registers one-shot auto-revert schedule, rolls back schedule/NIC on failure, and deletes pending schedule on ForceRevert' {
+        $containmentScript = Join-Path $repoRoot 'scripts/Invoke-AvdHostContainment.ps1'
+        $now = [datetime]::Parse('2026-12-20T12:00:00Z').ToUniversalTime()
+        $sub = '00000000-0000-0000-0000-000000000001'
+        $rg = 'rg-avd-hosts'
+        $hpId = "/subscriptions/$sub/resourceGroups/$rg/providers/Microsoft.DesktopVirtualization/hostPools/hp-avd-01"
+        $vm1Id = "/subscriptions/$sub/resourceGroups/$rg/providers/Microsoft.Compute/virtualMachines/vm-sh-01"
+        $vm2Id = "/subscriptions/$sub/resourceGroups/$rg/providers/Microsoft.Compute/virtualMachines/vm-sh-02"
+        $nic1Id = "/subscriptions/$sub/resourceGroups/$rg/providers/Microsoft.Network/networkInterfaces/nic-sh-01"
+        $qNsgId = "/subscriptions/$sub/resourceGroups/$rg/providers/Microsoft.Network/networkSecurityGroups/nsg-quarantine"
+        $origNsgId = "/subscriptions/$sub/resourceGroups/$rg/providers/Microsoft.Network/networkSecurityGroups/nsg-hosts"
+        $aaId = "/subscriptions/$sub/resourceGroups/$rg/providers/Microsoft.Automation/automationAccounts/aa-avd-contain"
+        $stateAaId = "/subscriptions/$sub/resourceGroups/$rg/providers/Microsoft.Automation/automationAccounts/aa-avd-state"
+        $rbName = 'rb-avd-sec-host-containment'
+        $sigs = @{
+            Primary   = @{ SourceCategory = 'Host'; ResourceId = $vm1Id; TimestampUtc = $now.AddMinutes(-2).ToString('o'); TriggeredBy = 'DeterministicAlert' }
+            Secondary = @{ SourceCategory = 'Network'; ResourceId = $vm1Id; TimestampUtc = $now.AddMinutes(-1).ToString('o'); TriggeredBy = 'DeterministicAlert' }
+        }
+        $global:AvdP2State = @{
+            nicNsgId      = $origNsgId
+            vmAllow       = $true
+            vmTags        = @{}
+            stateVars     = @{}
+            writes        = New-Object 'System.Collections.Generic.List[string]'
+            failJobSched  = $false
+        }
+        $global:AvdP2Ids = @{ hpId = $hpId; vm1Id = $vm1Id; vm2Id = $vm2Id; nic1Id = $nic1Id; qNsgId = $qNsgId; origNsgId = $origNsgId; aaId = $aaId; stateAaId = $stateAaId }
+
+        function Get-AutomationVariable {
+            param([string]$Name)
+            if ($Name -eq 'ContainmentEnabled') { return $true }
+            return $null
+        }
+        function Invoke-RestMethod {
+            param($Uri, $Method, $Headers, $ContentType, $Body)
+            $null = $Headers; $null = $ContentType
+            $st = $global:AvdP2State
+            $id = $global:AvdP2Ids
+            $pq = ([uri]$Uri).PathAndQuery
+            $obj = if ($Body) { $Body | ConvertFrom-Json } else { $null }
+            if ($Method -eq 'GET' -and $pq -like "$($id.vm1Id)`?*") {
+                return @{ id = $id.vm1Id; tags = $st.vmTags; properties = @{ networkProfile = @{ networkInterfaces = @(@{ id = $id.nic1Id; properties = @{ primary = $true } }) } } }
+            }
+            if ($Method -eq 'GET' -and $pq -like "$($id.vm2Id)`?*") {
+                return @{ id = $id.vm2Id; tags = @{}; properties = @{ networkProfile = @{ networkInterfaces = @() } } }
+            }
+            if ($Method -eq 'GET' -and $pq -like "$($id.hpId)/sessionHosts`?*") {
+                return @{
+                    value = @(
+                        @{ name = 'hp-avd-01/vm-sh-01.contoso.com'; properties = @{ resourceId = $id.vm1Id; status = 'Available'; allowNewSession = $st.vmAllow } },
+                        @{ name = 'hp-avd-01/vm-sh-02.contoso.com'; properties = @{ resourceId = $id.vm2Id; status = 'Available'; allowNewSession = $true } }
+                    )
+                }
+            }
+            if ($Method -eq 'GET' -and $pq -like "$($id.nic1Id)`?*") {
+                return @{ id = $id.nic1Id; properties = @{ networkSecurityGroup = @{ id = $st.nicNsgId } } }
+            }
+            if ($Method -eq 'GET' -and $pq -like "$($id.aaId)/usages`?*") {
+                return @{ value = @(@{ name = @{ value = 'SubscriptionBasicJobRuntime' }; currentValue = 10 }) }
+            }
+            if ($Method -eq 'GET' -and $pq -like "$($id.stateAaId)/variables/*") {
+                $vn = (($pq -split '\?')[0] -split '/')[-1]
+                if ($st.stateVars.ContainsKey($vn)) { return @{ name = $vn; properties = @{ value = $st.stateVars[$vn] } } }
+                $ex = [System.InvalidOperationException]::new('Not Found'); $ex.Data['StatusCode'] = 404; throw $ex
+            }
+            if ($Method -eq 'PUT' -and $pq -like "$($id.aaId)/jobSchedules/*") {
+                $st.writes.Add("PUT $pq")
+                if ($st.failJobSched) { throw 'Injected jobSchedule failure' }
+                return @{}
+            }
+            if ($Method -eq 'PUT' -and $pq -like "$($id.aaId)/schedules/*") {
+                $st.writes.Add("PUT $pq"); return @{}
+            }
+            if ($Method -eq 'DELETE' -and $pq -like "$($id.aaId)/schedules/*") {
+                $st.writes.Add("DELETE $pq"); return @{}
+            }
+            if ($Method -eq 'PUT' -and $pq -like "$($id.stateAaId)/variables/*") {
+                $vn = (($pq -split '\?')[0] -split '/')[-1]
+                $st.writes.Add("PUT $pq"); $st.stateVars[$vn] = [string]$obj.properties.value; return @{}
+            }
+            if ($Method -eq 'PUT' -and $pq -like "$($id.vm1Id)/providers/Microsoft.Resources/tags/default*") {
+                $st.writes.Add("PUT $pq")
+                $nm = @{}; foreach ($p in $obj.properties.tags.PSObject.Properties) { $nm[$p.Name] = [string]$p.Value }
+                $st.vmTags = $nm; return @{}
+            }
+            if ($Method -eq 'PATCH' -and $pq -like "$($id.hpId)/sessionHosts/*") {
+                $st.writes.Add("PATCH $pq"); $st.vmAllow = [bool]$obj.properties.allowNewSession; return @{}
+            }
+            if ($Method -eq 'PUT' -and $pq -like "$($id.nic1Id)`?*") {
+                $st.writes.Add("PUT $pq"); $st.nicNsgId = [string]$obj.properties.networkSecurityGroup.id; return @{}
+            }
+            throw "Unexpected ARM call: $Method $pq"
+        }
+
+        try {
+            $env:IDENTITY_HEADER = 'test-header'
+            $env:IDENTITY_ENDPOINT = ''
+            # 1. JobSchedule failure triggers full rollback including schedule delete and NIC NSG restore
+            $global:AvdP2State.failJobSched = $true
+            $rFail = & $containmentScript -Action Isolate -HostPoolResourceId $hpId -TargetVmResourceId $vm1Id `
+                -QuarantineNsgId $qNsgId -AllowedResourceGroupNames @($rg) `
+                -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary `
+                -AutomationAccountResourceId $aaId -StateAutomationAccountId $stateAaId -RevertRunbookName $rbName `
+                -ContainmentEnabled $true -NowUtc $now
+            $rFail.status | Should -Be 'rolled-back-on-error'
+            $global:AvdP2State.nicNsgId | Should -Be $origNsgId
+            $global:AvdP2State.vmAllow | Should -BeTrue
+            @($global:AvdP2State.writes | Where-Object { $_ -like "DELETE $aaId/schedules/*" }).Count | Should -Be 1
+
+            # 2. Successful Isolate registers schedule + jobSchedule, and early ForceRevert deletes the pending schedule
+            $global:AvdP2State.failJobSched = $false
+            $global:AvdP2State.writes.Clear()
+            $rOk = & $containmentScript -Action Isolate -HostPoolResourceId $hpId -TargetVmResourceId $vm1Id `
+                -QuarantineNsgId $qNsgId -AllowedResourceGroupNames @($rg) `
+                -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary `
+                -AutomationAccountResourceId $aaId -StateAutomationAccountId $stateAaId -RevertRunbookName $rbName `
+                -ContainmentEnabled $true -NowUtc $now
+            $rOk.status | Should -Be 'isolated'
+            $rOk.details.revertScheduleName | Should -BeLike 'revert-vm-sh-01-*'
+            @($global:AvdP2State.writes | Where-Object { $_ -like "PUT $aaId/schedules/*" }).Count | Should -Be 1
+            @($global:AvdP2State.writes | Where-Object { $_ -like "PUT $aaId/jobSchedules/*" }).Count | Should -Be 1
+
+            $global:AvdP2State.writes.Clear()
+            $rRev = & $containmentScript -Action Revert -HostPoolResourceId $hpId -TargetVmResourceId $vm1Id `
+                -QuarantineNsgId $qNsgId -AllowedResourceGroupNames @($rg) `
+                -AutomationAccountResourceId $aaId -StateAutomationAccountId $stateAaId -ForceRevert -NowUtc ($now.AddMinutes(3))
+            $rRev.status | Should -Be 'reverted'
+            @($global:AvdP2State.writes | Where-Object { $_ -like "DELETE $aaId/schedules/*" }).Count | Should -Be 1
+        }
+        finally {
+            Remove-Item Env:\IDENTITY_HEADER -ErrorAction SilentlyContinue
+            Remove-Variable -Name AvdP2State, AvdP2Ids -Scope Global -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'discovers containment, canary, and Ghost Trap resources via teardownManifest in Remove-AvdNearZeroSiem.ps1' {
+        $rmScript = Join-Path $repoRoot 'scripts/Remove-AvdNearZeroSiem.ps1'
+        $global:AvdP2AzJson = @{
+            properties = @{
+                outputs = @{
+                    teardownManifest = @{
+                        value = @{
+                            logAnalyticsWorkspaces = @('/s/law-siem', '/s/law-gt')
+                            canaryKeyVaults        = @('/s/kv-cn')
+                            canaryHostPools        = @('/s/hp-cn')
+                            canaryDcrs             = @('/s/dcr-gt')
+                            quarantineNsgs         = @('/s/nsg-q')
+                            ghostTrapVms           = @('/s/vm-gt')
+                            ghostTrapVnets         = @('/s/vnet-gt')
+                            ghostTrapNsgs          = @('/s/nsg-gt')
+                        }
+                    }
+                }
+            }
+        } | ConvertTo-Json -Depth 8 -Compress
+
+        function az {
+            $global:LASTEXITCODE = 0
+            return $global:AvdP2AzJson
+        }
+
+        try {
+            $steps = New-Object 'System.Collections.Generic.List[string]'
+            $res = & $rmScript -Confirm:$false -DiscardLastCopy -DeploymentName 'dep-avd-sec' -NamePrefix 'avd-sec' -InvokeStep {
+                param($Step, $Target)
+                $steps.Add("$Step|$Target")
+            }
+            $res.status | Should -Be 'completed'
+            $steps | Should -Contain 'Step1-Exporter|avd-sec-sub-activity'
+            $steps | Should -Contain 'Step2-Pipeline|/s/dcr-gt'
+            $steps | Should -Contain 'Step3-Sink|/s/kv-cn'
+            $steps | Should -Contain 'Step3-Sink|/s/hp-cn'
+            $steps | Should -Contain 'Step3-Network|/s/nsg-q'
+            $steps.IndexOf('Step3-GhostTrap|/s/vnet-gt') | Should -BeLessThan ($steps.IndexOf('Step3-GhostTrap|/s/nsg-gt'))
+        }
+        finally {
+            Remove-Variable -Name AvdP2AzJson -Scope Global -ErrorAction SilentlyContinue
+        }
     }
 }
