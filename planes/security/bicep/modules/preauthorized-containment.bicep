@@ -129,7 +129,7 @@ resource varContainmentEnabled 'Microsoft.Automation/automationAccounts/variable
   properties: {
     description: 'Authoritative kill switch for L1 single-host containment (safe-off false).'
     isEncrypted: false
-    value: string(containmentEnabled)
+    value: containmentEnabled ? 'true' : 'false'
   }
 }
 

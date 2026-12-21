@@ -1625,4 +1625,61 @@ Describe 'Ghost Trap canary fixture and Stage 3 Snap-Shut (ADR 0047 Track C)' {
             if (Test-Path $tmpMain) { Remove-Item $tmpMain -Force }
         }
     }
+
+    It 'serializes ContainmentEnabled as lowercase JSON bool in preauthorized-containment.bicep' {
+        $tmpContain = Join-Path ([System.IO.Path]::GetTempPath()) "avd-contain-bool-$([guid]::NewGuid()).json"
+        try {
+            $buildOut = az bicep build --file (Join-Path $repoRoot 'bicep/modules/preauthorized-containment.bicep') --outfile $tmpContain 2>&1
+            $LASTEXITCODE | Should -Be 0 -Because ($buildOut -join "`n")
+            $doc = Get-Content -Path $tmpContain -Raw | ConvertFrom-Json
+            $varRes = $doc.resources | Where-Object { $_.type -eq 'Microsoft.Automation/automationAccounts/variables' -and $_.name -like '*ContainmentEnabled*' } | Select-Object -First 1
+            $varRes | Should -Not -BeNullOrEmpty
+            $varRes.properties.value | Should -Be "[if(parameters('containmentEnabled'), 'true', 'false')]"
+            $varRes.properties.value | Should -Not -Match 'string\(parameters'
+        }
+        finally {
+            if (Test-Path $tmpContain) { Remove-Item $tmpContain -Force }
+        }
+    }
+
+    It 'blocks canary-only manifests without -DiscardLastCopy and detaches DCR associations before deleting DCRs' {
+        $rmScript = Join-Path $repoRoot 'scripts/Remove-AvdNearZeroSiem.ps1'
+        $canaryManifest = @{
+            canaryKeyVaults = @('/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-cn/providers/Microsoft.KeyVault/vaults/kv-cn')
+            canaryHostPools = @('/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-cn/providers/Microsoft.DesktopVirtualization/hostPools/hp-cn')
+        }
+        { & $rmScript -Confirm:$false -ResourceManifest $canaryManifest -SkipLeftoverCheck } | Should -Throw '*sole-copy data guard triggered*'
+
+        $dcrId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-gt/providers/Microsoft.Insights/dataCollectionRules/dcr-gt'
+        $assocId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-gt/providers/Microsoft.Compute/virtualMachines/vm-gt/providers/Microsoft.Insights/dataCollectionRuleAssociations/gt-assoc'
+        $global:AvdDcrCalls = New-Object 'System.Collections.Generic.List[string]'
+        $global:AvdDcrAssocJson = (@{ value = @(@{ id = $assocId }) } | ConvertTo-Json -Depth 4 -Compress)
+
+        function az {
+            $joined = ($args -join ' ')
+            $global:AvdDcrCalls.Add($joined)
+            $global:LASTEXITCODE = 0
+            if ($joined -like '*--method GET*/associations*') {
+                return $global:AvdDcrAssocJson
+            }
+            return ''
+        }
+
+        try {
+            $res = & $rmScript -Confirm:$false -DiscardLastCopy -SkipLeftoverCheck -ResourceManifest @{ canaryDcrs = @($dcrId) }
+            $res.status | Should -Be 'completed'
+            $getIdx = -1; $delAssocIdx = -1; $delDcrIdx = -1
+            for ($i = 0; $i -lt $global:AvdDcrCalls.Count; $i++) {
+                if ($global:AvdDcrCalls[$i] -like '*--method GET*/associations*') { $getIdx = $i }
+                if ($global:AvdDcrCalls[$i] -like "*--method DELETE*$assocId*") { $delAssocIdx = $i }
+                if ($global:AvdDcrCalls[$i] -like "resource delete --ids $dcrId*") { $delDcrIdx = $i }
+            }
+            $getIdx | Should -BeGreaterOrEqual 0
+            $delAssocIdx | Should -BeGreaterThan $getIdx
+            $delDcrIdx | Should -BeGreaterThan $delAssocIdx
+        }
+        finally {
+            Remove-Variable -Name AvdDcrCalls, AvdDcrAssocJson -Scope Global -ErrorAction SilentlyContinue
+        }
+    }
 }
