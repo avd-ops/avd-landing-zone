@@ -17,6 +17,7 @@
 | `tripwireAlertMinutes` | int | `0` |  |
 | `allowSharedKeyAccess` | bool | `false` |  |
 | `storageAccountResourceId` | string | `''` |  |
+| `existingLogAnalyticsWorkspaceId` | string | `''` | Optional resource ID of an existing Log Analytics workspace. When set, skips creating a new workspace and routes the AVD Insights DCR and alerts to it. |
 
 ## Outputs
 

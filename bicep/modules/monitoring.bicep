@@ -23,7 +23,12 @@ param tripwireAlertMinutes int = 0
 param allowSharedKeyAccess bool = false
 param storageAccountResourceId string = ''
 
-module workspace 'br/public:avm/res/operational-insights/workspace:0.16.1' = {
+@description('Optional resource ID of an existing Log Analytics workspace. When set, skips creating a new workspace and routes the AVD Insights DCR and alerts to it.')
+param existingLogAnalyticsWorkspaceId string = ''
+
+var useExistingWorkspace = !empty(existingLogAnalyticsWorkspaceId)
+
+module workspace 'br/public:avm/res/operational-insights/workspace:0.16.1' = if (!useExistingWorkspace) {
   name: 'law'
   params: {
     name: logAnalyticsName
@@ -38,6 +43,8 @@ module workspace 'br/public:avm/res/operational-insights/workspace:0.16.1' = {
     }
   }
 }
+
+var effectiveWorkspaceResourceId = useExistingWorkspace ? existingLogAnalyticsWorkspaceId : workspace!.outputs.resourceId
 
 // AVD Insights only recognizes DCRs whose name starts with "microsoft-avdi-".
 // Counters and event logs follow the Microsoft-published AVD Insights set; the per-process input delay
@@ -111,7 +118,7 @@ module avdInsightsDcr 'br/public:avm/res/insights/data-collection-rule:0.11.0' =
         logAnalytics: [
           {
             name: 'law'
-            workspaceResourceId: workspace.outputs.resourceId
+            workspaceResourceId: effectiveWorkspaceResourceId
           }
         ]
       }
@@ -240,7 +247,7 @@ resource scheduledQueryAlerts 'Microsoft.Insights/scheduledQueryRules@2023-03-15
       evaluationFrequency: 'PT5M'
       windowSize: 'PT15M'
       scopes: [
-        workspace.outputs.resourceId
+        effectiveWorkspaceResourceId
       ]
       skipQueryValidation: true
       autoMitigate: true
@@ -316,7 +323,7 @@ resource tripwireKeyVaultAlert 'Microsoft.Insights/scheduledQueryRules@2023-03-1
     evaluationFrequency: 'PT${tripwireAlertMinutes}M'
     windowSize: 'PT${tripwireAlertMinutes}M'
     scopes: [
-      workspace.outputs.resourceId
+      effectiveWorkspaceResourceId
     ]
     skipQueryValidation: true
     autoMitigate: true
@@ -378,5 +385,5 @@ resource tripwireStorageKeysAlert 'Microsoft.Insights/activityLogAlerts@2023-01-
   }
 }
 
-output logAnalyticsWorkspaceResourceId string = workspace.outputs.resourceId
+output logAnalyticsWorkspaceResourceId string = effectiveWorkspaceResourceId
 output avdInsightsDataCollectionRuleResourceId string = avdInsightsDcr.outputs.resourceId

@@ -82,6 +82,21 @@ Set-Location ~/avd-landing-zone; git fetch -q --tags origin; $t = @(git tag -l '
 
 It looks for `manifest.approval.json` next to the manifest (`-ApprovalPath` overrides it) and refuses, with the reason, a manifest that has no matching approval or changed after it, evidence that was stale when it was approved, another renderer or listed gaps, an identity lane other than Entra-only, hub-peered networking, more than one host pool without `-HostPool`, a personal or RemoteApp pool, a GPU size, a Liquidware product, a low-confidence value the approval doesn't accept, or a schedule in a different time zone from the parameter file's. `-AlertEmail` sets `AVD_MONTHLY_BUDGET` to the pool's estimate plus 10%, so the budget lock is armed. The scaling schedule and the C5 attribution tags are printed as lines to set by hand. What it can deploy is in `contracts/target-state-capabilities.json`; the vendored schemas and fact register are pinned in `contracts/PINS.json`.
 
+### Brownfield hooks and Hybrid AD
+
+`avd-landing-zone` keeps session hosts **Entra ID-joined only**, but four optional parameters let you drop the stamp into existing platform resources:
+
+| Parameter | What it skips | Customer-owned boundary |
+|---|---|---|
+| `existingSessionHostSubnetId` | Spoke VNet (`avdlz-network`) | Must be paired with `existingPrivateEndpointSubnetId`. Customer owns outbound egress, NSGs, peering, DNS, and IP headroom for both blue/green host generations (`a` and `b`). Optional Bastion Developer jumpbox requires the landing-zone-managed spoke. |
+| `existingPrivateEndpointSubnetId` | Spoke VNet (`avdlz-network`) | Must be paired with `existingSessionHostSubnetId`. Ensure Private DNS zone links resolve from the session host VNet. |
+| `existingLogAnalyticsWorkspaceId` | Log Analytics workspace (`law`) | Must be region and cloud compatible with the AVD Insights DCR. Customer owns retention, daily quota, and RBAC / ITAR-CUI read scope on the shared workspace. |
+| `existingProfileShareUncPath` | `rg-*-storage`, profile storage account, and Azure Files backup | Customer owns encryption, private endpoints, identity auth, NTFS ACLs, and backup. Note that `Set-FSLogixConfiguration.ps1` sets `CloudKerberosTicketRetrievalEnabled = 1` and `LoadCredKeyFromProfile = 1`; test sign-in, sign-out, and reconnect against non-Entra-Kerberos shares (AD-joined Azure Files, ANF, or on-prem SMB) before production use. |
+
+- **Hybrid identities (AD DS users synced via Entra Connect / Cloud Sync):** supported today with Entra-joined session hosts. For SSO to on-prem SMB or web apps, create a [Kerberos Server object in AD](https://learn.microsoft.com/en-us/azure/virtual-desktop/configure-single-sign-on).
+- **Azure US Government (`cloud = 'usgov'`):** Microsoft Entra Kerberos for Azure Files supports **hybrid synced identities** in Azure US Government, **not cloud-only identities** ([Microsoft Learn](https://learn.microsoft.com/en-us/azure/storage/files/storage-files-identity-auth-hybrid-identities-enable)).
+- **Hard AD-joined / GPO / ADCS mandates:** use [`Azure/avdaccelerator`](https://github.com/Azure/avdaccelerator) and layer [`avd-current-state`](https://github.com/avd-ops/avd-current-state) on top.
+
 ## 5. Post-deployment
 
 These are tenant-level steps that ARM can't perform. Each is done once per storage account.

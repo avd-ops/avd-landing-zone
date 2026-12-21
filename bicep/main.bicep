@@ -109,6 +109,18 @@ param dnsServers array = []
 @description('Resource IDs of EXISTING, centrally managed private DNS zones: { file: \'...\', keyVault: \'...\', avd: \'...\' }. Leave empty to create zones locally and link them to the spoke (Standalone).')
 param centralPrivateDnsZoneResourceIds object = {}
 
+@description('Optional brownfield hook: resource ID of an existing subnet for session hosts. Must be paired with existingPrivateEndpointSubnetId to skip creating the spoke VNet. Customer owns egress, NSGs, peering, DNS, and blue/green IP headroom.')
+param existingSessionHostSubnetId string = ''
+
+@description('Optional brownfield hook: resource ID of an existing subnet for Private Endpoints. Must be paired with existingSessionHostSubnetId to skip creating the spoke VNet.')
+param existingPrivateEndpointSubnetId string = ''
+
+@description('Optional brownfield hook: resource ID of an existing Log Analytics workspace. Must be region and cloud compatible with the AVD Insights DCR; customer owns retention and RBAC/ITAR read scope.')
+param existingLogAnalyticsWorkspaceId string = ''
+
+@description('Optional brownfield hook: SMB UNC path of an existing customer-owned FSLogix profile share. Skips creating the storage resource group, profile storage account, and Azure Files backup; customer owns encryption, private endpoints, identity auth, NTFS ACLs, and backup.')
+param existingProfileShareUncPath string = ''
+
 @description('Use Private Link for the AVD host pool connection (session hosts reach the AVD service privately; clients still connect over the internet).')
 param enableAvdPrivateLink bool = true
 
@@ -420,6 +432,9 @@ var rotationTagNames = [
 ]
 var keptHostPoolStateTags = toObject(filter(items(hostPoolStateTags), t => contains(rotationTagNames, t.key) && !empty(t.value)), t => t.key, t => string(t.value))
 var useCentralDns = !empty(centralPrivateDnsZoneResourceIds)
+var useExistingNetwork = !empty(existingSessionHostSubnetId) && !empty(existingPrivateEndpointSubnetId)
+var useExistingProfileShare = !empty(existingProfileShareUncPath)
+var existingVnetResourceId = useExistingNetwork ? split(existingSessionHostSubnetId, '/subnets/')[0] : ''
 
 // ---------- Topology & Private Link / DNS normalization ----------
 var plConfig = topology.?privateLink ?? {}
@@ -448,11 +463,13 @@ var rawHostPools = topology.?hostPools ?? []
 var rawAppGroups = topology.?appGroups ?? []
 
 var anyWorkspaceGlobalPl = enableAvdGlobalPl || !empty(filter(rawWorkspaces, ws => bool(ws.?enableGlobalPrivateEndpoint ?? false)))
-var deployFileZone = empty(existingFileZoneId)
+var deployFileZone = empty(existingFileZoneId) && !useExistingProfileShare
 var deployKeyVaultZone = empty(existingKeyVaultZoneId)
 var deployAvdZone = empty(existingAvdZoneId) && (!useCentralDns || enableAvdConnectionPl || enableAvdFeedPl)
 var deployAvdGlobalZone = empty(existingAvdGlobalZoneId) && anyWorkspaceGlobalPl
 var deployAnyLocalDns = deployFileZone || deployKeyVaultZone || deployAvdZone || deployAvdGlobalZone
+var deployNetworkRg = !useExistingNetwork || deployAnyLocalDns
+var deployJumpboxEffective = deployJumpbox && !useExistingNetwork
 
 var primaryPool = !empty(rawHostPools) ? rawHostPools[0] : {}
 var extraHostPools = length(rawHostPools) > 1 ? skip(rawHostPools, 1) : []
@@ -526,7 +543,7 @@ var effectiveExtraWorkspaces = [
 // =====================================================================
 // 0. RESOURCE GROUPS — one per lifecycle
 // =====================================================================
-resource rgNetwork 'Microsoft.Resources/resourceGroups@2024-03-01' = {
+resource rgNetwork 'Microsoft.Resources/resourceGroups@2024-03-01' = if (deployNetworkRg) {
   name: names.rgNetwork
   location: location
   tags: allTags
@@ -538,7 +555,7 @@ resource rgManagement 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: allTags
 }
 
-resource rgStorage 'Microsoft.Resources/resourceGroups@2024-03-01' = {
+resource rgStorage 'Microsoft.Resources/resourceGroups@2024-03-01' = if (!useExistingProfileShare) {
   name: names.rgStorage
   location: location
   tags: allTags
@@ -556,7 +573,7 @@ resource rgHosts 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: allTags
 }
 
-resource rgJumpbox 'Microsoft.Resources/resourceGroups@2024-03-01' = if (deployJumpbox) {
+resource rgJumpbox 'Microsoft.Resources/resourceGroups@2024-03-01' = if (deployJumpboxEffective) {
   name: names.rgJumpbox
   location: location
   tags: allTags
@@ -605,14 +622,15 @@ module monitoring 'modules/monitoring.bicep' = {
     tripwireSecretName: tripwireSecretName
     tripwireAlertMinutes: tripwireAlertMinutes
     allowSharedKeyAccess: allowStorageSharedKey
-    storageAccountResourceId: storageAccountResourceId
+    storageAccountResourceId: useExistingProfileShare ? '' : storageAccountResourceId
+    existingLogAnalyticsWorkspaceId: existingLogAnalyticsWorkspaceId
   }
 }
 
 // =====================================================================
 // 3. NETWORK — spoke, NSGs, explicit egress (NAT Gateway or hub firewall)
 // =====================================================================
-module network 'modules/network.bicep' = {
+module network 'modules/network.bicep' = if (!useExistingNetwork) {
   name: 'avdlz-network'
   scope: rgNetwork
   params: {
@@ -632,19 +650,22 @@ module network 'modules/network.bicep' = {
     deployImageBuildSubnets: deployImageBuildSubnets
     imageBuildSubnetPrefix: imageBuildSubnetPrefix
     imageBuildAciSubnetPrefix: imageBuildAciSubnetPrefix
-    deployJumpboxSubnet: deployJumpbox
+    deployJumpboxSubnet: deployJumpboxEffective
     jumpboxSubnetPrefix: jumpboxSubnetPrefix
     denySessionHostEastWest: denySessionHostEastWest
     restrictSessionHostEgress: restrictSessionHostEgress
   }
 }
 
+var effectiveSessionHostSubnetId = useExistingNetwork ? existingSessionHostSubnetId : network!.outputs.sessionHostSubnetResourceId
+var effectivePrivateEndpointSubnetId = useExistingNetwork ? existingPrivateEndpointSubnetId : network!.outputs.privateEndpointSubnetResourceId
+
 module privateDns 'modules/privateDns.bicep' = if (deployAnyLocalDns) {
   name: 'avdlz-private-dns'
   scope: rgNetwork
   params: {
     tags: allTags
-    vnetResourceId: network.outputs.vnetResourceId
+    vnetResourceId: useExistingNetwork ? existingVnetResourceId : network!.outputs.vnetResourceId
     deployFileZone: deployFileZone
     deployKeyVaultZone: deployKeyVaultZone
     deployAvdZone: deployAvdZone
@@ -670,7 +691,7 @@ module keyVault 'modules/keyVault.bicep' = {
     location: location
     tags: allTags
     name: names.keyVault
-    privateEndpointSubnetResourceId: network.outputs.privateEndpointSubnetResourceId
+    privateEndpointSubnetResourceId: effectivePrivateEndpointSubnetId
     privateDnsZoneResourceId: dnsZoneIds.keyVault
     logAnalyticsWorkspaceResourceId: monitoring.outputs.logAnalyticsWorkspaceResourceId
     adminsGroupObjectId: avdAdminsGroupObjectId
@@ -684,7 +705,7 @@ module keyVault 'modules/keyVault.bicep' = {
 // =====================================================================
 // 5. PROFILE STORAGE — Premium Azure Files, Entra Kerberos, private only
 // =====================================================================
-module storage 'modules/storage.bicep' = {
+module storage 'modules/storage.bicep' = if (!useExistingProfileShare) {
   name: 'avdlz-storage'
   scope: rgStorage
   params: {
@@ -694,7 +715,7 @@ module storage 'modules/storage.bicep' = {
     skuName: profileStorageSku
     shareName: profileShareName
     shareQuotaGiB: profileShareQuotaGiB
-    privateEndpointSubnetResourceId: network.outputs.privateEndpointSubnetResourceId
+    privateEndpointSubnetResourceId: effectivePrivateEndpointSubnetId
     privateDnsZoneResourceId: dnsZoneIds.file
     logAnalyticsWorkspaceResourceId: monitoring.outputs.logAnalyticsWorkspaceResourceId
     usersGroupObjectId: avdUsersGroupObjectId
@@ -704,14 +725,14 @@ module storage 'modules/storage.bicep' = {
   }
 }
 
-module backup 'modules/backup.bicep' = if (enableProfileBackup) {
+module backup 'modules/backup.bicep' = if (enableProfileBackup && !useExistingProfileShare) {
   name: 'avdlz-backup'
   scope: rgStorage
   params: {
     location: location
     tags: allTags
     vaultName: names.recoveryVault
-    storageAccountResourceId: storage.outputs.resourceId
+    storageAccountResourceId: storage!.outputs.resourceId
     shareName: profileShareName
     retentionDays: profileBackupRetentionDays
     profileBackupTier: profileBackupTier
@@ -738,7 +759,7 @@ module additionalControlPlanePools 'modules/additionalPool.bicep' = [
       defaultScalingTimeZone: scalingTimeZone
       defaultEnableAvdPrivateLink: enableAvdConnectionPl
       defaultPublicNetworkAccess: defaultHpPublicNetworkAccess
-      privateEndpointSubnetResourceId: network.outputs.privateEndpointSubnetResourceId
+      privateEndpointSubnetResourceId: effectivePrivateEndpointSubnetId
       avdPrivateDnsZoneResourceId: dnsZoneIds.avd
       logAnalyticsWorkspaceResourceId: monitoring.outputs.logAnalyticsWorkspaceResourceId
     }
@@ -762,7 +783,7 @@ module controlPlane 'modules/controlPlane.bicep' = {
     rdpProperties: effectiveRdpProperties
     validationEnvironment: validationEnvironment
     enableAvdPrivateLink: enableAvdConnectionPl
-    privateEndpointSubnetResourceId: network.outputs.privateEndpointSubnetResourceId
+    privateEndpointSubnetResourceId: effectivePrivateEndpointSubnetId
     avdPrivateDnsZoneResourceId: dnsZoneIds.avd
     scalingTimeZone: scalingTimeZone
     startVmOnConnect: startVmOnConnect
@@ -820,14 +841,14 @@ module sessionHosts 'modules/sessionHosts.bicep' = {
     availabilityZones: primaryPool.?availabilityZones ?? availabilityZones
     imageReference: hostImageReference
     encryptionAtHost: bool(primaryPool.?encryptionAtHost ?? encryptionAtHost)
-    subnetResourceId: network.outputs.sessionHostSubnetResourceId
+    subnetResourceId: effectiveSessionHostSubnetId
     enrollInIntune: bool(primaryPool.?enrollInIntune ?? enrollInIntune)
     localAdminUsername: localAdminUsername
     localAdminPassword: localAdminPassword
     hostPoolRegistrationToken: controlPlane.outputs.registrationToken
     hostPoolResourceId: controlPlane.outputs.hostPoolResourceId
     dataCollectionRuleResourceId: monitoring.outputs.avdInsightsDataCollectionRuleResourceId
-    profileShareUncPath: storage.outputs.profileShareUncPath
+    profileShareUncPath: useExistingProfileShare ? existingProfileShareUncPath : storage!.outputs.profileShareUncPath
     fslogixProfileSizeMiB: int(primaryPool.?fslogixProfileSizeMiB ?? fslogixProfileSizeMiB)
     usersGroupObjectId: avdUsersGroupObjectId
     adminsGroupObjectId: avdAdminsGroupObjectId
@@ -903,19 +924,19 @@ module autoShutdownRbacHosts 'modules/autoShutdownRbac.bicep' = if (enableAutoSh
 // =====================================================================
 // 9. OPERATOR JUMPBOX — opt-in, through Bastion Developer (decision 0019)
 // =====================================================================
-module bastion 'modules/bastionDeveloper.bicep' = if (deployJumpbox) {
+module bastion 'modules/bastionDeveloper.bicep' = if (deployJumpboxEffective) {
   name: 'avdlz-bastion'
   scope: rgNetwork
   params: {
     location: location
     tags: allTags
     name: names.bastion
-    vnetResourceId: network.outputs.vnetResourceId
+    vnetResourceId: network!.outputs.vnetResourceId
     adminsGroupObjectId: avdAdminsGroupObjectId
   }
 }
 
-module jumpbox 'modules/jumpbox.bicep' = if (deployJumpbox) {
+module jumpbox 'modules/jumpbox.bicep' = if (deployJumpboxEffective) {
   name: 'avdlz-jumpbox'
   scope: rgJumpbox
   params: {
@@ -924,7 +945,7 @@ module jumpbox 'modules/jumpbox.bicep' = if (deployJumpbox) {
     vmName: names.jumpbox
     osType: jumpboxOs
     vmSize: !empty(jumpboxVmSize) ? jumpboxVmSize : (jumpboxOs == 'Windows' ? 'Standard_B2as_v2' : 'Standard_B2als_v2')
-    subnetResourceId: network.outputs.jumpboxSubnetResourceId
+    subnetResourceId: network!.outputs.jumpboxSubnetResourceId
     encryptionAtHost: encryptionAtHost
     adminUsername: 'avdoperator'
     adminPassword: jumpboxAdminPassword
@@ -938,18 +959,18 @@ module jumpbox 'modules/jumpbox.bicep' = if (deployJumpbox) {
 
 // ---------- Outputs ----------
 output resourceGroups object = {
-  network: rgNetwork.name
+  network: deployNetworkRg ? rgNetwork.name : ''
   management: rgManagement.name
-  storage: rgStorage.name
+  storage: useExistingProfileShare ? '' : rgStorage.name
   controlPlane: rgControlPlane.name
   hosts: rgHosts.name
-  jumpbox: deployJumpbox ? names.rgJumpbox : ''
+  jumpbox: deployJumpboxEffective ? names.rgJumpbox : ''
 }
 output hostPoolResourceId string = controlPlane.outputs.hostPoolResourceId
 output workspaceResourceId string = controlPlane.outputs.workspaceResourceId
-output storageAccountName string = storage.outputs.name
-output storageAccountResourceId string = storage.outputs.resourceId
+output storageAccountName string = useExistingProfileShare ? '' : storage!.outputs.name
+output storageAccountResourceId string = useExistingProfileShare ? '' : storage!.outputs.resourceId
 output keyVaultName string = keyVault.outputs.name
 output logAnalyticsWorkspaceResourceId string = monitoring.outputs.logAnalyticsWorkspaceResourceId
 output sessionHostNames string[] = sessionHosts.outputs.names
-output jumpboxName string = deployJumpbox ? names.jumpbox : ''
+output jumpboxName string = deployJumpboxEffective ? names.jumpbox : ''
