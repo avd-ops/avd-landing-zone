@@ -3231,13 +3231,19 @@ function Test-AvdPreDeployment {
   if (-not $plan.encryptionAtHost) { Add-AvdCheckResult 'Subscription' 'EncryptionAtHost not required (encryptionAtHost = false)' 'Pass' }
 
   # Premium file share SKU in the region
-  $skus = Invoke-AvdArm -Path "/subscriptions/$($lz.SubscriptionId)/providers/Microsoft.Storage/skus?api-version=2023-05-01"
-  $fileSku = @($skus.value | Where-Object { $_.name -eq $plan.profileStorageSku -and $_.kind -eq 'FileStorage' -and ($_.locations -contains $plan.location) }) | Select-Object -First 1
-  $skuBlocked = $fileSku -and @($fileSku.restrictions | Where-Object { $_.type -eq 'Location' }).Count
-  if ($fileSku -and -not $skuBlocked) { Add-AvdCheckResult 'Subscription' "$($plan.profileStorageSku) file shares available in $($plan.location)" 'Pass' }
-  else { Add-AvdCheckResult 'Subscription' "$($plan.profileStorageSku) file shares available in $($plan.location)" 'Fail' -Remediation "Set profileStorageSku = 'Premium_LRS', or choose a region with Premium ZRS file shares." }
+  if ($plan.existingProfileShareUncPath) {
+    Add-AvdCheckResult 'Subscription' 'Profile storage SKU check' 'Pass' -Detail 'Skipped: existingProfileShareUncPath is set (storage module skipped).'
+  }
+  else {
+    $skus = Invoke-AvdArm -Path "/subscriptions/$($lz.SubscriptionId)/providers/Microsoft.Storage/skus?api-version=2023-05-01"
+    $fileSku = @($skus.value | Where-Object { $_.name -eq $plan.profileStorageSku -and $_.kind -eq 'FileStorage' -and ($_.locations -contains $plan.location) }) | Select-Object -First 1
+    $skuBlocked = $fileSku -and @($fileSku.restrictions | Where-Object { $_.type -eq 'Location' }).Count
+    if ($fileSku -and -not $skuBlocked) { Add-AvdCheckResult 'Subscription' "$($plan.profileStorageSku) file shares available in $($plan.location)" 'Pass' }
+    else { Add-AvdCheckResult 'Subscription' "$($plan.profileStorageSku) file shares available in $($plan.location)" 'Fail' -Remediation "Set profileStorageSku = 'Premium_LRS', or choose a region with Premium ZRS file shares." }
+  }
 
   Test-AvdDeletedKeyVault -Lz $lz -Location $plan.location -Fix:$Fix
+  Test-AvdBrownfieldHook -Plan $plan
   if ($plan.deployJumpbox) { Write-AvdSection 'Jumpbox'; Test-AvdJumpboxPlan -Plan $plan }
 
   # Never leave the meter running (avd-second-brain decision 0017): a sandbox needs a budget backstop.
@@ -3263,7 +3269,7 @@ function Test-AvdPreDeployment {
   $estimate = Test-AvdSizing -Plan $plan -VcpuPerHost $(if ($capacity) { $capacity.Vcpu } else { 0 }) -MemoryGiBPerHost $(if ($capacity) { $capacity.MemoryGiB } else { 0 }) -ActiveHoursPerWeek $ActiveHoursPerWeek -Cloud $Cloud -OfflinePricing:$OfflinePricing
 
   # ---- Connectivity ----
-  if ($plan.connectivityMode -eq 'HubPeered') {
+  if ($plan.connectivityMode -eq 'HubPeered' -and -not ($plan.existingSessionHostSubnetId -and $plan.existingPrivateEndpointSubnetId)) {
     Write-AvdSection 'Hub connectivity'
     $hub = if ($plan.hubVnetResourceId) { Get-AzResource -ResourceId $plan.hubVnetResourceId -ErrorAction SilentlyContinue }
     if ($hub) { Add-AvdCheckResult 'Network' 'Hub VNet reachable' 'Pass' -Detail $hub.Name }
@@ -3539,6 +3545,175 @@ function Get-AvdPortalContentType {
   }
   $ext = [IO.Path]::GetExtension($Path).ToLower()
   if ($types.ContainsKey($ext)) { $types[$ext] } else { 'application/octet-stream' }
+}
+
+function Get-AvdBrownfieldHookVerdict {
+  <#
+    Pure evaluator for the 4 optional brownfield reuse hooks in bicep/main.bicep:
+    existingSessionHostSubnetId, existingPrivateEndpointSubnetId,
+    existingLogAnalyticsWorkspaceId, and existingProfileShareUncPath.
+    Returns ordered verdict hashtables (Area, Check, Status, Detail, Remediation).
+  #>
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)][hashtable] $Plan,
+    [object] $HostSubnet,
+    [object] $PeSubnet,
+    [object] $Workspace,
+    [switch] $ResourcesQueried
+  )
+  $area = 'Brownfield hooks'
+  $hostSubId = [string]$Plan.existingSessionHostSubnetId
+  $peSubId = [string]$Plan.existingPrivateEndpointSubnetId
+  $lawId = [string]$Plan.existingLogAnalyticsWorkspaceId
+  $uncPath = [string]$Plan.existingProfileShareUncPath
+  if (-not ($hostSubId -or $peSubId -or $lawId -or $uncPath)) { return @() }
+
+  $verdicts = [System.Collections.Generic.List[object]]::new()
+  $add = {
+    param([string]$Check, [string]$Status, [string]$Detail = '', [string]$Remediation = '')
+    $verdicts.Add([ordered]@{ Area = $area; Check = $Check; Status = $Status; Detail = $Detail; Remediation = $Remediation })
+  }
+  $subnetPattern = '^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.Network/virtualNetworks/[^/]+/subnets/[^/]+$'
+  $lawPattern = '^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.OperationalInsights/workspaces/[^/]+$'
+
+  # ---- Existing subnets (must be supplied as a pair) ----
+  if ([bool]$hostSubId -xor [bool]$peSubId) {
+    $missing = if ($hostSubId) { 'existingPrivateEndpointSubnetId' } else { 'existingSessionHostSubnetId' }
+    & $add 'Existing subnet pair' 'Fail' "Only one of existingSessionHostSubnetId / existingPrivateEndpointSubnetId is set (missing $missing)." 'Set both subnet IDs together, or leave both empty to deploy a new spoke VNet.'
+  }
+  if ($hostSubId) {
+    if ($hostSubId -notmatch $subnetPattern) {
+      & $add 'Existing session host subnet ID format' 'Fail' "Malformed subnet resource ID: $hostSubId" 'Pass a full ARM subnet resource ID.'
+    }
+    elseif ($ResourcesQueried -and -not $HostSubnet) {
+      & $add 'Existing session host subnet reachable' 'Fail' "Could not read subnet: $hostSubId" 'Verify the subnet resource ID and Reader permissions.'
+    }
+    elseif ($HostSubnet) {
+      $hostLoc = [string]$HostSubnet.location
+      if ($hostLoc -and $Plan.location -and $hostLoc -ine [string]$Plan.location) {
+        & $add 'Existing session host subnet region' 'Fail' "Subnet VNet is in '$hostLoc', deployment location is '$($Plan.location)'." 'Use a subnet in the same region as the landing zone deployment.'
+      }
+      $prefix = [string]$HostSubnet.properties.addressPrefix
+      if (-not $prefix -and $HostSubnet.properties.addressPrefixes) {
+        $prefix = [string]@($HostSubnet.properties.addressPrefixes)[0]
+      }
+      if ($prefix -match '/(\d{1,2})$') {
+        $prefixLen = [int]$Matches[1]
+        $usable = [Math]::Max(0, [int][Math]::Pow(2, 32 - $prefixLen) - 5)
+        $used = @($HostSubnet.properties.ipConfigurations).Count
+        $avail = $usable - $used
+        $hostCount = [int]$Plan.sessionHostCount
+        $recommended = (2 * $hostCount) + 5
+        if ($avail -lt $hostCount) {
+          & $add 'Existing session host subnet IP headroom' 'Fail' "$avail available IP(s) in $prefix; need at least $hostCount for sessionHostCount." 'Free IPs or select a larger subnet.'
+        }
+        elseif ($avail -lt $recommended) {
+          & $add 'Existing session host subnet IP headroom' 'Warn' "$avail available IP(s) in $prefix; fits $hostCount host(s), but blue/green rotation recommends at least $recommended free IPs." 'Plan additional IP headroom before running blue/green host rotation.'
+        }
+        else {
+          & $add 'Existing session host subnet IP headroom' 'Pass' "$avail available IP(s) in $prefix (recommended >= $recommended for blue/green rotation)."
+        }
+      }
+      else {
+        & $add 'Existing session host subnet IP headroom' 'Warn' "Could not parse CIDR prefix from subnet ($prefix)." 'Verify the subnet has enough free IPs for session hosts and blue/green rotation.'
+      }
+    }
+  }
+  if ($peSubId) {
+    if ($peSubId -notmatch $subnetPattern) {
+      & $add 'Existing private endpoint subnet ID format' 'Fail' "Malformed subnet resource ID: $peSubId" 'Pass a full ARM subnet resource ID.'
+    }
+    elseif ($ResourcesQueried -and -not $PeSubnet) {
+      & $add 'Existing private endpoint subnet reachable' 'Fail' "Could not read subnet: $peSubId" 'Verify the subnet resource ID and Reader permissions.'
+    }
+    elseif ($PeSubnet) {
+      $peLoc = [string]$PeSubnet.location
+      if ($peLoc -and $Plan.location -and $peLoc -ine [string]$Plan.location) {
+        & $add 'Existing private endpoint subnet region' 'Fail' "Subnet VNet is in '$peLoc', deployment location is '$($Plan.location)'." 'Use a private endpoint subnet in the same region as the landing zone deployment.'
+      }
+      else {
+        & $add 'Existing private endpoint subnet reachable' 'Pass' "$peLoc"
+      }
+    }
+  }
+  if ($hostSubId -and $peSubId) {
+    $jbNote = if ($Plan.deployJumpbox) { ' Operator jumpbox deployment is skipped when reusing existing subnets.' } else { '' }
+    & $add 'Customer-owned network boundary' 'Warn' "NSGs, egress routes, DNS servers, and Private DNS zone VNet links are customer-managed for reused subnets.$jbNote" 'Confirm outbound AVD service reachability and Private DNS resolution before deploying.'
+  }
+
+  # ---- Existing Log Analytics workspace ----
+  if ($lawId) {
+    if ($lawId -notmatch $lawPattern) {
+      & $add 'Existing Log Analytics workspace ID format' 'Fail' "Malformed workspace resource ID: $lawId" 'Pass a full ARM Log Analytics workspace resource ID.'
+    }
+    elseif ($ResourcesQueried -and -not $Workspace) {
+      & $add 'Existing Log Analytics workspace reachable' 'Fail' "Could not read workspace: $lawId" 'Verify the workspace resource ID and Reader permissions.'
+    }
+    elseif ($Workspace) {
+      $lawLoc = [string]$Workspace.location
+      if ($lawLoc -and $Plan.location -and $lawLoc -ine [string]$Plan.location) {
+        & $add 'Existing Log Analytics workspace region' 'Warn' "Workspace is in '$lawLoc', deployment location is '$($Plan.location)'." 'Confirm cross-region DCR ingestion cost and data-residency requirements.'
+      }
+      if ($Plan.complianceProfile -eq 'itar-cui' -or $Plan.cloud -eq 'usgov') {
+        & $add 'Shared Log Analytics compliance boundary' 'Warn' 'Reusing a shared workspace under usgov/itar-cui compliance profile.' 'Verify workspace RBAC, retention period, encryption, and boundary controls.'
+      }
+      elseif (-not ($lawLoc -and $Plan.location -and $lawLoc -ine [string]$Plan.location)) {
+        & $add 'Existing Log Analytics workspace reachable' 'Pass' "$lawLoc"
+      }
+    }
+  }
+
+  # ---- Existing profile share UNC path ----
+  if ($uncPath) {
+    if ($uncPath -notmatch '^\\\\[^\\]+\\[^\\]+') {
+      & $add 'Existing profile share UNC path format' 'Fail' 'Value is not a valid SMB UNC path.' 'Provide an SMB UNC path with two leading backslashes, host name, and share name.'
+    }
+    else {
+      & $add 'Customer-owned profile share boundary' 'Warn' 'Encryption, private endpoint, shared-key posture, backup, and SMB/Kerberos authentication are customer-managed for external profile shares.' 'On usgov or hybrid identity estates, verify Entra Kerberos vs. AD DS SMB sign-in, sign-out, and reconnect on a fresh host.'
+    }
+  }
+
+  return $verdicts.ToArray()
+}
+
+function Test-AvdBrownfieldHook {
+  <# Resolves any populated brownfield hook ARM resources and reports Get-AvdBrownfieldHookVerdict results. #>
+  [CmdletBinding()]
+  param([Parameter(Mandatory)][hashtable] $Plan)
+  if (-not ($Plan.existingSessionHostSubnetId -or $Plan.existingPrivateEndpointSubnetId -or $Plan.existingLogAnalyticsWorkspaceId -or $Plan.existingProfileShareUncPath)) {
+    return
+  }
+  Write-AvdSection 'Brownfield hooks'
+  $readSubnetWithLoc = {
+    param([string]$SubnetId)
+    if (-not $SubnetId -or $SubnetId -notmatch '/subnets/[^/]+$') { return $null }
+    try {
+      $sn = Invoke-AvdArm -Path "$SubnetId`?api-version=2024-05-01"
+      $vnetId = ($SubnetId -split '/subnets/')[0]
+      $vnet = Invoke-AvdArm -Path "$vnetId`?api-version=2024-05-01"
+      if ($sn -and $vnet -and $vnet.location) {
+        $sn | Add-Member -NotePropertyName location -NotePropertyValue ([string]$vnet.location) -Force
+      }
+      return $sn
+    }
+    catch { return $null }
+  }
+  $hostSub = if ($Plan.existingSessionHostSubnetId) { & $readSubnetWithLoc ([string]$Plan.existingSessionHostSubnetId) } else { $null }
+  $peSub = if ($Plan.existingPrivateEndpointSubnetId) { & $readSubnetWithLoc ([string]$Plan.existingPrivateEndpointSubnetId) } else { $null }
+  $ws = $null
+  if ($Plan.existingLogAnalyticsWorkspaceId) {
+    try { $ws = Invoke-AvdArm -Path "$($Plan.existingLogAnalyticsWorkspaceId)?api-version=2023-09-01" }
+    catch { $ws = $null }
+  }
+  foreach ($v in @(Get-AvdBrownfieldHookVerdict -Plan $Plan -HostSubnet $hostSub -PeSubnet $peSub -Workspace $ws -ResourcesQueried)) {
+    if ($v.Remediation) {
+      Add-AvdCheckResult $v.Area $v.Check $v.Status -Detail $v.Detail -Remediation $v.Remediation
+    }
+    else {
+      Add-AvdCheckResult $v.Area $v.Check $v.Status -Detail $v.Detail
+    }
+  }
 }
 
 Export-ModuleMember -Function *-Avd*
