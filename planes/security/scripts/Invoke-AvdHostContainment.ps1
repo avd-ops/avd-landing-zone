@@ -537,8 +537,29 @@ $vmTags = Get-TagMap -Resource $vmObj
 $externalState = Read-ExternalState -StateAccountId $StateAutomationAccountId -VmName $targetVmName
 $stateMap = Get-EffectiveStateMap -VmTags $vmTags -ExternalState $externalState
 
-$shListResp = Invoke-ArmCall -Method 'GET' -Path "$HostPoolResourceId/sessionHosts?api-version=$apiAvd"
-$sessionHosts = @(Get-ObjValue -Obj $shListResp -Name 'value' -Default @() | Where-Object { $null -ne $_ })
+$sessionHostList = [System.Collections.Generic.List[object]]::new()
+$nextPath = "$HostPoolResourceId/sessionHosts?api-version=$apiAvd"
+$armBaseTrimmed = $ArmEndpoint.TrimEnd('/')
+for ($shPage = 0; $shPage -lt 50 -and -not [string]::IsNullOrWhiteSpace($nextPath); $shPage++) {
+    $shListResp = Invoke-ArmCall -Method 'GET' -Path $nextPath
+    foreach ($shItem in @(Get-ObjValue -Obj $shListResp -Name 'value' -Default @() | Where-Object { $null -ne $_ })) {
+        $sessionHostList.Add($shItem)
+    }
+    $rawNext = [string](Get-ObjValue -Obj $shListResp -Name 'nextLink' -Default '')
+    if ([string]::IsNullOrWhiteSpace($rawNext)) {
+        $nextPath = ''
+    }
+    elseif ($rawNext.StartsWith($armBaseTrimmed, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $nextPath = $rawNext.Substring($armBaseTrimmed.Length)
+    }
+    elseif ($rawNext.StartsWith('/')) {
+        $nextPath = $rawNext
+    }
+    else {
+        throw "Refusing sessionHosts nextLink outside allowlisted ARM endpoint: '$rawNext'."
+    }
+}
+$sessionHosts = @($sessionHostList)
 $targetSessionHost = @($sessionHosts | Where-Object {
         $shProps = Get-ObjValue -Obj $_ -Name 'properties'
         $rid = [string](Get-ObjValue -Obj $shProps -Name 'resourceId' -Default '')
@@ -561,8 +582,55 @@ if ($Action -eq 'Status') {
 # =====================================================================
 if ($Action -eq 'Revert') {
     $warnings = [System.Collections.Generic.List[string]]::new()
-    if (-not $stateMap.ContainsKey($script:TagState) -or $stateMap[$script:TagState].ToLowerInvariant() -notin @('isolating', 'isolated')) {
+    $currentState = if ($stateMap.ContainsKey($script:TagState)) { $stateMap[$script:TagState].ToLowerInvariant() } else { '' }
+    if ($currentState -notin @('isolating', 'isolated', 'reverted-drained')) {
         return (Get-ContainmentResult -Status 'refused' -Reason 'not-isolated')
+    }
+
+    # Post-auto-revert host stays in reverted-drained until explicit -ReadmitHost completes.
+    if ($currentState -eq 'reverted-drained') {
+        if (-not $ReadmitHost) {
+            return (Get-ContainmentResult -Status 'refused' -Reason 'already-reverted-awaiting-readmit')
+        }
+        if (-not $PSCmdlet.ShouldProcess($TargetVmResourceId, 'Readmit previously reverted session host')) {
+            return (Get-ContainmentResult -Status 'whatif' -Reason 'whatif-readmit')
+        }
+        if ($targetSessionHost.Count -eq 1) {
+            $prevAllow = $true
+            if ($stateMap.ContainsKey($script:TagPrevAllow)) {
+                $prevAllow = ($stateMap[$script:TagPrevAllow].ToLowerInvariant() -eq 'true')
+            }
+            $shName = ([string](Get-ObjValue -Obj $targetSessionHost[0] -Name 'name') -split '/')[-1]
+            $null = Invoke-ArmCall -Method 'PATCH' -Path "$HostPoolResourceId/sessionHosts/$shName`?api-version=$apiAvd" -Body @{
+                properties = @{ allowNewSession = $prevAllow }
+            }
+        }
+        $readmitTags = @{}
+        foreach ($k in $vmTags.Keys) {
+            if ($k -notin @($script:TagState, $script:TagSince, $script:TagExpires, $script:TagPrevNsg, $script:TagPrevAllow, $script:TagPrevScaling, $script:TagHold, $script:TagHoldExpires)) {
+                $readmitTags[$k] = $vmTags[$k]
+            }
+        }
+        if ($stateMap.ContainsKey($script:TagPrevScaling) -and $stateMap[$script:TagPrevScaling] -ne '__absent__') {
+            $readmitTags[$script:TagScalingExclude] = $stateMap[$script:TagPrevScaling]
+        }
+        else {
+            $readmitTags.Remove($script:TagScalingExclude)
+        }
+        $null = Invoke-ArmCall -Method 'PUT' -Path "$TargetVmResourceId/providers/Microsoft.Resources/tags/default?api-version=$apiTags" -Body @{
+            properties = @{ tags = $readmitTags }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($StateAutomationAccountId)) {
+            $revertedTs = if ($stateMap.ContainsKey($script:TagReverted)) { $stateMap[$script:TagReverted] } else { $now.ToString('o') }
+            Write-ExternalState -StateAccountId $StateAutomationAccountId -VmName $targetVmName -StateMap @{
+                $script:TagState    = 'normal'
+                $script:TagReverted = $revertedTs
+            }
+        }
+        return (Get-ContainmentResult -Status 'reverted' -Reason 'host-readmitted' -Warnings @($warnings) -Details @{
+                allowNewSessionRestored = ($targetSessionHost.Count -eq 1)
+                restoredNsg             = 'already-reverted'
+            })
     }
 
     $holdActive = ($stateMap.ContainsKey($script:TagHold) -and $stateMap[$script:TagHold].ToLowerInvariant() -eq 'true')
@@ -676,13 +744,38 @@ if ($Action -eq 'Revert') {
             $cleanTags.Remove($script:TagScalingExclude)
         }
     }
+    else {
+        # Preserve reverted-drained state and prior admission/scaling values until -ReadmitHost.
+        $cleanTags[$script:TagState] = 'reverted-drained'
+        if ($stateMap.ContainsKey($script:TagPrevAllow)) {
+            $cleanTags[$script:TagPrevAllow] = $stateMap[$script:TagPrevAllow]
+        }
+        if ($stateMap.ContainsKey($script:TagPrevScaling)) {
+            $cleanTags[$script:TagPrevScaling] = $stateMap[$script:TagPrevScaling]
+        }
+    }
     $null = Invoke-ArmCall -Method 'PUT' -Path "$TargetVmResourceId/providers/Microsoft.Resources/tags/default?api-version=$apiTags" -Body @{
         properties = @{ tags = $cleanTags }
     }
     if (-not [string]::IsNullOrWhiteSpace($StateAutomationAccountId)) {
-        Write-ExternalState -StateAccountId $StateAutomationAccountId -VmName $targetVmName -StateMap @{
-            $script:TagState    = 'normal'
-            $script:TagReverted = $now.ToString('o')
+        if ($ReadmitHost) {
+            Write-ExternalState -StateAccountId $StateAutomationAccountId -VmName $targetVmName -StateMap @{
+                $script:TagState    = 'normal'
+                $script:TagReverted = $now.ToString('o')
+            }
+        }
+        else {
+            $drainedState = @{
+                $script:TagState    = 'reverted-drained'
+                $script:TagReverted = $now.ToString('o')
+            }
+            if ($stateMap.ContainsKey($script:TagPrevAllow)) {
+                $drainedState[$script:TagPrevAllow] = $stateMap[$script:TagPrevAllow]
+            }
+            if ($stateMap.ContainsKey($script:TagPrevScaling)) {
+                $drainedState[$script:TagPrevScaling] = $stateMap[$script:TagPrevScaling]
+            }
+            Write-ExternalState -StateAccountId $StateAutomationAccountId -VmName $targetVmName -StateMap $drainedState
         }
     }
 

@@ -182,6 +182,7 @@ resource honeyHostPoolAlerts 'Microsoft.Insights/activityLogAlerts@2020-10-01' =
   }
 ]
 
+// Bound EventID=4663 volume by applying the NTFS SACL strictly to the decoy directory (Event Log XPath 1.0 lacks path wildcards).
 resource inSessionCanaryDcr 'Microsoft.Insights/dataCollectionRules@2022-06-01' = if (deployInSessionCanaryDcr) {
   name: 'dcr-${namePrefix}-canary-sacl'
   location: location

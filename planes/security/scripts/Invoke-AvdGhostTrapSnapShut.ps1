@@ -55,6 +55,12 @@
 .PARAMETER NowUtc
     Optional UTC timestamp (injectable for deterministic offline testing).
 
+.PARAMETER MaxDeallocatePollSeconds
+    Maximum seconds to poll VM instanceView for PowerState/deallocated after HTTP 202 (0..600, default 120).
+
+.PARAMETER DeallocatePollIntervalSeconds
+    Delay in seconds between VM instanceView deallocation polls (0..30, default 5).
+
 .EXAMPLE
     .\Invoke-AvdGhostTrapSnapShut.ps1 -HostPoolResourceId $hpId -ApplicationGroupResourceId $agId -TargetVmResourceId $vmId -SealNsgId $sealNsgId -AllowedResourceGroupName 'rg-avd-gt' -TrapMode ModeB -SnapShutEnabled $true
 #>
@@ -89,7 +95,13 @@ param(
     [ValidateRange(15, 30)]
     [int]$SnapShutMinutes = 15,
 
-    [datetime]$NowUtc
+    [datetime]$NowUtc,
+
+    [ValidateRange(0, 600)]
+    [int]$MaxDeallocatePollSeconds = 120,
+
+    [ValidateRange(0, 30)]
+    [int]$DeallocatePollIntervalSeconds = 5
 )
 
 Set-StrictMode -Version Latest
@@ -115,7 +127,7 @@ function Format-SnapShutResult {
         reason              = $Reason
         trapMode            = $TrapMode
         snapShutMinutes     = $SnapShutMinutes
-        sealedUtc           = $sealedUtc
+        sealedUtc           = if ($Status -eq 'sealed') { $sealedUtc } else { '' }
         actionsCompleted    = @($actionsCompleted)
         l3BoundaryReminder  = $l3BoundaryReminder
         l3OperatorChecklist = @($Checklist)
@@ -171,7 +183,13 @@ function Invoke-ArmJson {
         $invokeParams.Payload = $Payload
     }
     if ($null -ne $Headers -and $Headers.Count -gt 0) {
-        $invokeParams.Headers = $Headers
+        $restCmd = Get-Command -Name 'Invoke-AzRestMethod' -ErrorAction SilentlyContinue
+        if ($null -ne $restCmd -and $null -ne $restCmd.Parameters -and $restCmd.Parameters.ContainsKey('Headers')) {
+            $invokeParams.Headers = $Headers
+        }
+        else {
+            $warnings.Add('Invoke-AzRestMethod does not expose -Headers in this Az.Accounts version; falling back to body ETag concurrency field.')
+        }
     }
     return Invoke-AzRestMethod @invokeParams
 }
@@ -353,6 +371,9 @@ $nicPutBody = [ordered]@{
         ipConfigurations     = @(Get-JsonProp -Obj $nicProps -Name 'ipConfigurations' -Default @())
     }
 }
+if (-not [string]::IsNullOrWhiteSpace($nicEtag)) {
+    $nicPutBody['etag'] = $nicEtag
+}
 $putHeaders = @{}
 if (-not [string]::IsNullOrWhiteSpace($nicEtag)) {
     $putHeaders['If-Match'] = $nicEtag
@@ -379,19 +400,48 @@ if ($null -ne $vmTags) {
 }
 $mergedTags['avd-ghost-trap-state'] = 'sealed'
 $mergedTags['avd-ghost-trap-sealed-utc'] = $sealedUtc
-$tagPayload = (@{ tags = $mergedTags } | ConvertTo-Json -Depth 5 -Compress)
-$tagResp = Invoke-ArmJson -Method 'PATCH' -Path "$($TargetVmResourceId)?api-version=2024-07-01" -Payload $tagPayload
+$tagPayload = (@{ properties = @{ tags = $mergedTags } } | ConvertTo-Json -Depth 6 -Compress)
+$tagResp = Invoke-ArmJson -Method 'PUT' -Path "$($TargetVmResourceId)/providers/Microsoft.Resources/tags/default?api-version=2021-04-01" -Payload $tagPayload
 $tagCode = [int](Get-JsonProp -Obj $tagResp -Name 'StatusCode' -Default 0)
 if ($tagCode -lt 200 -or $tagCode -ge 300) {
     return Format-SnapShutResult -Status 'failed' -Reason 'vm-tag-update-failed' -Checklist @($checklist)
 }
 $actionsCompleted.Add('vm-tagged-sealed')
 
-# Step 5: Deallocate VM to halt compute billing.
+# Step 5: Deallocate VM and confirm PowerState/deallocated via instanceView before reporting sealed.
 $deallocResp = Invoke-ArmJson -Method 'POST' -Path "$($TargetVmResourceId)/deallocate?api-version=2024-07-01"
 $deallocCode = [int](Get-JsonProp -Obj $deallocResp -Name 'StatusCode' -Default 0)
 if ($deallocCode -lt 200 -or $deallocCode -ge 300) {
     return Format-SnapShutResult -Status 'failed' -Reason 'vm-deallocate-failed' -Checklist @($checklist)
+}
+$deallocConfirmed = $false
+$pollStart = [datetime]::UtcNow
+while ($true) {
+    $ivResp = Invoke-ArmJson -Method 'GET' -Path "$($TargetVmResourceId)/instanceView?api-version=2024-07-01"
+    $ivCode = [int](Get-JsonProp -Obj $ivResp -Name 'StatusCode' -Default 0)
+    if ($ivCode -ge 200 -and $ivCode -lt 300) {
+        $ivDoc = ConvertFrom-ArmContent -Response $ivResp
+        $statuses = @(Get-JsonProp -Obj $ivDoc -Name 'statuses' -Default @())
+        foreach ($st in $statuses) {
+            if ([string](Get-JsonProp -Obj $st -Name 'code' -Default '') -eq 'PowerState/deallocated') {
+                $deallocConfirmed = $true
+                break
+            }
+        }
+    }
+    if ($deallocConfirmed) { break }
+    $elapsed = ([datetime]::UtcNow - $pollStart).TotalSeconds
+    if ($elapsed -ge $MaxDeallocatePollSeconds) { break }
+    if ($DeallocatePollIntervalSeconds -gt 0) {
+        Start-Sleep -Seconds $DeallocatePollIntervalSeconds
+    }
+    else {
+        break
+    }
+}
+if (-not $deallocConfirmed) {
+    $warnings.Add("VM deallocate returned HTTP $deallocCode, but PowerState/deallocated was not confirmed within $MaxDeallocatePollSeconds second(s).")
+    return Format-SnapShutResult -Status 'failed' -Reason 'vm-deallocate-not-confirmed' -Checklist @($checklist)
 }
 $actionsCompleted.Add('vm-deallocated')
 

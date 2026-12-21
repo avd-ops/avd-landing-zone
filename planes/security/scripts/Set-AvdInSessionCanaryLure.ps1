@@ -146,7 +146,7 @@ if ($Remove) {
     }
 
     return [ordered]@{
-        status                = 'removed'
+        status                = if ($WhatIfPreference) { 'whatif' } else { 'removed' }
         canaryDirectory       = $resolvedDir
         lureFiles             = @($lureFiles)
         saclApplied           = $false
@@ -251,7 +251,8 @@ if ($ConfigureAuditPolicy) {
     if (Get-Command -Name 'auditpol.exe' -ErrorAction SilentlyContinue) {
         if ($PSCmdlet.ShouldProcess('File System audit subcategory', 'Enable Success and Failure auditing')) {
             try {
-                $null = & auditpol.exe /set /subcategory:"File System" /success:enable /failure:enable 2>&1
+                # Use invariant Windows audit subcategory GUID for File System so non-English hosts work.
+                $null = & auditpol.exe /set /subcategory:"{0CCE921D-69AE-11D9-BED3-505054503030}" /success:enable /failure:enable 2>&1
                 if ($LASTEXITCODE -eq 0) {
                     $auditPolicyConfigured = $true
                 }
@@ -270,7 +271,7 @@ if ($ConfigureAuditPolicy) {
 }
 
 return [ordered]@{
-    status                = 'configured'
+    status                = if ($WhatIfPreference) { 'whatif' } else { 'configured' }
     canaryDirectory       = $resolvedDir
     lureFiles             = @($lureFiles)
     saclApplied           = [bool]$saclApplied
