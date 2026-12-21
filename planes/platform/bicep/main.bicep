@@ -66,7 +66,7 @@ param allowedSubscriptionIds array
 @description('Entra client ID for func-paging-intake UseAadAuth.')
 param intakeEntraClientId string
 
-@description('Entra Enterprise Service Principal object ID for ag-paging-webhook aadAuth.')
+@description('Entra App Registration object ID owned by the deploying caller for ag-paging-webhook aadAuth.')
 param intakeEntraSpObjectId string
 
 @description('Dedicated Entra audience URI for func-paging-intake.')
@@ -87,7 +87,7 @@ param ackAllowedIdentityIds array = []
 @description('Entra client ID for func-paging-guard UseAadAuth.')
 param guardEntraClientId string
 
-@description('Entra Enterprise Service Principal object ID for ag-paging-budget-stop aadAuth.')
+@description('Entra App Registration object ID owned by the deploying caller for ag-paging-budget-stop aadAuth.')
 param guardEntraSpObjectId string
 
 @description('Dedicated Entra audience URI for func-paging-guard (distinct from intakeEntraAudience).')

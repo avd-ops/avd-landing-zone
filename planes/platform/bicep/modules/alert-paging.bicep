@@ -75,7 +75,7 @@ param allowedSubscriptionIds array
 @description('Entra client ID for func-paging-intake UseAadAuth.')
 param intakeEntraClientId string
 
-@description('Entra Enterprise Service Principal object ID for ag-paging-webhook aadAuth.')
+@description('Entra App Registration object ID owned by the deploying caller for ag-paging-webhook aadAuth (avoids AadWebhookResourceNotOwnedByCaller).')
 param intakeEntraSpObjectId string
 
 @description('Dedicated Entra audience URI for func-paging-intake.')
@@ -96,7 +96,7 @@ param ackAllowedIdentityIds array = []
 @description('Entra client ID for func-paging-guard UseAadAuth.')
 param guardEntraClientId string
 
-@description('Entra Enterprise Service Principal object ID for ag-paging-budget-stop aadAuth.')
+@description('Entra App Registration object ID owned by the deploying caller for ag-paging-budget-stop aadAuth (avoids AadWebhookResourceNotOwnedByCaller).')
 param guardEntraSpObjectId string
 
 @description('Dedicated Entra audience URI for func-paging-guard (distinct from intakeEntraAudience).')
@@ -1496,7 +1496,7 @@ resource alertIntakeHttp5xx 'Microsoft.Insights/metricAlerts@2018-03-01' = {
   location: globalLocation
   tags: baseTags
   properties: {
-    description: 'Out-of-band fallback alert when func-paging-intake emits HTTP 5xx.'
+    description: 'Out-of-band fallback alert when func-paging-intake exceeds 250 on-demand executions in PT5M (FC1 platform metric; HTTP 5xx requires staging App Insights).'
     severity: 1
     enabled: true
     scopes: [
@@ -1508,11 +1508,11 @@ resource alertIntakeHttp5xx 'Microsoft.Insights/metricAlerts@2018-03-01' = {
       'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
       allOf: [
         {
-          name: 'Http5xxTotal'
-          metricName: 'Http5xx'
+          name: 'IntakeOnDemandExecutions'
+          metricName: 'OnDemandFunctionExecutionCount'
           metricNamespace: 'Microsoft.Web/sites'
           operator: 'GreaterThan'
-          threshold: 0
+          threshold: 250
           timeAggregation: 'Total'
           criterionType: 'StaticThresholdCriterion'
         }
@@ -1531,7 +1531,7 @@ resource alertAckHttp5xx 'Microsoft.Insights/metricAlerts@2018-03-01' = {
   location: globalLocation
   tags: baseTags
   properties: {
-    description: 'Out-of-band fallback alert when func-paging-ack emits HTTP 5xx.'
+    description: 'Out-of-band fallback alert when func-paging-ack exceeds 250 on-demand executions in PT5M (FC1 platform metric; HTTP 5xx requires staging App Insights).'
     severity: 1
     enabled: true
     scopes: [
@@ -1543,11 +1543,11 @@ resource alertAckHttp5xx 'Microsoft.Insights/metricAlerts@2018-03-01' = {
       'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
       allOf: [
         {
-          name: 'Http5xxTotal'
-          metricName: 'Http5xx'
+          name: 'AckOnDemandExecutions'
+          metricName: 'OnDemandFunctionExecutionCount'
           metricNamespace: 'Microsoft.Web/sites'
           operator: 'GreaterThan'
-          threshold: 0
+          threshold: 250
           timeAggregation: 'Total'
           criterionType: 'StaticThresholdCriterion'
         }
@@ -1566,7 +1566,7 @@ resource alertIntakeHttp401 'Microsoft.Insights/metricAlerts@2018-03-01' = {
   location: globalLocation
   tags: baseTags
   properties: {
-    description: 'Alert when func-paging-intake rejects >5 Entra-authenticated requests inside PT5M.'
+    description: 'Out-of-band fallback alert when func-paging-intake on-demand execution units spike inside PT5M (FC1 platform metric; HTTP 401 requires staging App Insights).'
     severity: 2
     enabled: true
     scopes: [
@@ -1578,11 +1578,11 @@ resource alertIntakeHttp401 'Microsoft.Insights/metricAlerts@2018-03-01' = {
       'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
       allOf: [
         {
-          name: 'Http401Total'
-          metricName: 'Http401'
+          name: 'IntakeOnDemandUnits'
+          metricName: 'OnDemandFunctionExecutionUnits'
           metricNamespace: 'Microsoft.Web/sites'
           operator: 'GreaterThan'
-          threshold: 5
+          threshold: 5000000
           timeAggregation: 'Total'
           criterionType: 'StaticThresholdCriterion'
         }
@@ -1601,7 +1601,7 @@ resource alertGuardFailure 'Microsoft.Insights/metricAlerts@2018-03-01' = {
   location: globalLocation
   tags: baseTags
   properties: {
-    description: 'Always-on out-of-band alert when func-paging-guard emits HTTP 5xx (excluded from Guard stop).'
+    description: 'Always-on out-of-band alert when func-paging-guard exceeds 100 on-demand executions in PT5M (FC1 platform metric; excluded from Guard stop).'
     severity: 1
     enabled: true
     scopes: [
@@ -1613,11 +1613,11 @@ resource alertGuardFailure 'Microsoft.Insights/metricAlerts@2018-03-01' = {
       'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
       allOf: [
         {
-          name: 'GuardHttp5xx'
-          metricName: 'Http5xx'
+          name: 'GuardOnDemandExecutions'
+          metricName: 'OnDemandFunctionExecutionCount'
           metricNamespace: 'Microsoft.Web/sites'
           operator: 'GreaterThan'
-          threshold: 0
+          threshold: 100
           timeAggregation: 'Total'
           criterionType: 'StaticThresholdCriterion'
         }
