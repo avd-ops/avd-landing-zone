@@ -483,13 +483,14 @@ Describe 'Operator jumpbox through Bastion Developer (decision 0019)' {
 
   It 'deploys the jumpbox, its resource group, subnet and Bastion only when deployJumpbox is true' {
     $t = Get-CompiledTemplate 'parameters/dev.bicepparam'
+    $t['variables']['deployJumpboxEffective'] | Should -Be "[and(parameters('deployJumpbox'), not(variables('useExistingNetwork')))]"
     foreach ($name in 'avdlz-bastion', 'avdlz-jumpbox') {
-      (Find-Deployment $t $name)['condition'] | Should -Be "[parameters('deployJumpbox')]" -Because $name
+      (Find-Deployment $t $name)['condition'] | Should -Be "[variables('deployJumpboxEffective')]" -Because $name
     }
     $rg = @($t['resources'].Values | Where-Object { $_['type'] -eq 'Microsoft.Resources/resourceGroups' -and $_['name'] -eq "[variables('names').rgJumpbox]" })
     $rg.Count | Should -Be 1
-    $rg[0]['condition'] | Should -Be "[parameters('deployJumpbox')]"
-    (Find-Deployment $t 'avdlz-network')['properties']['parameters']['deployJumpboxSubnet']['value'] | Should -Be "[parameters('deployJumpbox')]"
+    $rg[0]['condition'] | Should -Be "[variables('deployJumpboxEffective')]"
+    (Find-Deployment $t 'avdlz-network')['properties']['parameters']['deployJumpboxSubnet']['value'] | Should -Be "[variables('deployJumpboxEffective')]"
     $t['parameters']['deployJumpbox']['defaultValue'] | Should -BeFalse
   }
 
