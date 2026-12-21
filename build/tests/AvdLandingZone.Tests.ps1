@@ -1318,3 +1318,92 @@ Describe 'Find-AvdLandingZone and Get-AvdLandingZone error propagation' {
     $lz.RgExists.Hosts | Should -BeFalse
   }
 }
+
+Describe 'Get-AvdBrownfieldHookVerdict' {
+  BeforeAll {
+    $script:sub = '/subscriptions/00000000-0000-0000-0000-000000000000'
+    $script:hostSubId = "$($script:sub)/resourceGroups/rg-net/providers/Microsoft.Network/virtualNetworks/vnet-shared/subnets/snet-hosts"
+    $script:peSubId = "$($script:sub)/resourceGroups/rg-net/providers/Microsoft.Network/virtualNetworks/vnet-shared/subnets/snet-pe"
+    $script:lawId = "$($script:sub)/resourceGroups/rg-mon/providers/Microsoft.OperationalInsights/workspaces/law-shared"
+    $script:unc = '\\stcontoso.file.core.windows.net\profiles'
+    $script:basePlan = @{
+      location                        = 'eastus2'
+      sessionHostCount                = 4
+      cloud                           = 'commercial'
+      complianceProfile               = 'standard'
+      connectivityMode                = 'Standalone'
+      deployJumpbox                   = $false
+      existingSessionHostSubnetId     = ''
+      existingPrivateEndpointSubnetId = ''
+      existingLogAnalyticsWorkspaceId = ''
+      existingProfileShareUncPath     = ''
+    }
+  }
+
+  It 'returns empty when no brownfield hooks are set' {
+    @(Get-AvdBrownfieldHookVerdict -Plan $script:basePlan).Count | Should -Be 0
+  }
+
+  It 'fails when only one of the two subnet IDs is supplied' {
+    $plan = $script:basePlan.Clone()
+    $plan.existingSessionHostSubnetId = $script:hostSubId
+    $res = @(Get-AvdBrownfieldHookVerdict -Plan $plan)
+    ($res | Where-Object { $_.Check -eq 'Existing subnet pair' }).Status | Should -Be 'Fail'
+  }
+
+  It 'fails on malformed subnet ID, workspace ID, and UNC path' {
+    $plan = $script:basePlan.Clone()
+    $plan.existingSessionHostSubnetId = 'not-a-subnet-id'
+    $plan.existingPrivateEndpointSubnetId = 'also-bad'
+    $plan.existingLogAnalyticsWorkspaceId = 'not-a-law-id'
+    $plan.existingProfileShareUncPath = 'https://contoso.example/share'
+    $res = @(Get-AvdBrownfieldHookVerdict -Plan $plan)
+    ($res | Where-Object { $_.Check -eq 'Existing session host subnet ID format' }).Status | Should -Be 'Fail'
+    ($res | Where-Object { $_.Check -eq 'Existing private endpoint subnet ID format' }).Status | Should -Be 'Fail'
+    ($res | Where-Object { $_.Check -eq 'Existing Log Analytics workspace ID format' }).Status | Should -Be 'Fail'
+    ($res | Where-Object { $_.Check -eq 'Existing profile share UNC path format' }).Status | Should -Be 'Fail'
+  }
+
+  It 'fails on cross-region subnets and low IP headroom, warns when tight for blue/green, and passes with room' {
+    $plan = $script:basePlan.Clone()
+    $plan.existingSessionHostSubnetId = $script:hostSubId
+    $plan.existingPrivateEndpointSubnetId = $script:peSubId
+    $plan.deployJumpbox = $true
+
+    $wrongRegion = [pscustomobject]@{ location = 'westus2'; properties = [pscustomobject]@{ addressPrefix = '10.10.0.0/24'; ipConfigurations = @() } }
+    $peOk = [pscustomobject]@{ location = 'eastus2'; properties = [pscustomobject]@{ addressPrefix = '10.10.1.0/27' } }
+    $r1 = @(Get-AvdBrownfieldHookVerdict -Plan $plan -HostSubnet $wrongRegion -PeSubnet $peOk -ResourcesQueried)
+    ($r1 | Where-Object { $_.Check -eq 'Existing session host subnet region' }).Status | Should -Be 'Fail'
+    ($r1 | Where-Object { $_.Check -eq 'Customer-owned network boundary' }).Detail | Should -Match 'jumpbox'
+
+    # /29 = 8 - 5 = 3 usable IPs < 4 session hosts -> Fail
+    $tooSmall = [pscustomobject]@{ location = 'eastus2'; properties = [pscustomobject]@{ addressPrefix = '10.10.0.0/29'; ipConfigurations = @() } }
+    $r2 = @(Get-AvdBrownfieldHookVerdict -Plan $plan -HostSubnet $tooSmall -PeSubnet $peOk -ResourcesQueried)
+    ($r2 | Where-Object { $_.Check -eq 'Existing session host subnet IP headroom' }).Status | Should -Be 'Fail'
+
+    # /28 = 16 - 5 = 11 usable IPs; fits 4 hosts, but < (2*4)+5 = 13 -> Warn
+    $tight = [pscustomobject]@{ location = 'eastus2'; properties = [pscustomobject]@{ addressPrefix = '10.10.0.0/28'; ipConfigurations = @() } }
+    $r3 = @(Get-AvdBrownfieldHookVerdict -Plan $plan -HostSubnet $tight -PeSubnet $peOk -ResourcesQueried)
+    ($r3 | Where-Object { $_.Check -eq 'Existing session host subnet IP headroom' }).Status | Should -Be 'Warn'
+
+    # /24 = 251 usable IPs -> Pass
+    $roomy = [pscustomobject]@{ location = 'eastus2'; properties = [pscustomobject]@{ addressPrefix = '10.10.0.0/24'; ipConfigurations = @() } }
+    $r4 = @(Get-AvdBrownfieldHookVerdict -Plan $plan -HostSubnet $roomy -PeSubnet $peOk -ResourcesQueried)
+    ($r4 | Where-Object { $_.Check -eq 'Existing session host subnet IP headroom' }).Status | Should -Be 'Pass'
+  }
+
+  It 'warns on cross-region workspace, itar-cui/usgov shared workspace, and customer-owned UNC profile share' {
+    $plan = $script:basePlan.Clone()
+    $plan.cloud = 'usgov'
+    $plan.complianceProfile = 'itar-cui'
+    $plan.location = 'usgovvirginia'
+    $plan.existingLogAnalyticsWorkspaceId = $script:lawId
+    $plan.existingProfileShareUncPath = $script:unc
+
+    $ws = [pscustomobject]@{ location = 'usgovarizona'; name = 'law-shared' }
+    $res = @(Get-AvdBrownfieldHookVerdict -Plan $plan -Workspace $ws -ResourcesQueried)
+    ($res | Where-Object { $_.Check -eq 'Existing Log Analytics workspace region' }).Status | Should -Be 'Warn'
+    ($res | Where-Object { $_.Check -eq 'Shared Log Analytics compliance boundary' }).Status | Should -Be 'Warn'
+    ($res | Where-Object { $_.Check -eq 'Customer-owned profile share boundary' }).Status | Should -Be 'Warn'
+  }
+}
