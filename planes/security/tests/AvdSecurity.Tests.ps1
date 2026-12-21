@@ -1247,7 +1247,7 @@ Describe 'Ghost Trap canary fixture and Stage 3 Snap-Shut (ADR 0047 Track C)' {
         Remove-Variable -Name AvdTrackCFake -Scope Global -ErrorAction SilentlyContinue
     }
 
-    It 'compiles canary-ghost-trap.bicep with zero peering, Open/Seal NSGs, isolated workspace/DCR, auto-shutdown, 3 alerts, and 2 least-privilege roles' {
+    It 'compiles canary-ghost-trap.bicep with zero peering, Open/Seal NSGs, isolated workspace/DCR, auto-shutdown, 3 alerts, and 3 least-privilege roles' {
         $tmpGt = Join-Path ([System.IO.Path]::GetTempPath()) "avd-gt-$([guid]::NewGuid()).json"
         try {
             $out = az bicep build --file (Join-Path $repoRoot 'bicep/modules/canary-ghost-trap.bicep') --outfile $tmpGt 2>&1
@@ -1454,6 +1454,11 @@ Describe 'Ghost Trap canary fixture and Stage 3 Snap-Shut (ADR 0047 Track C)' {
             param([string]$Name)
             if ($Name -eq 'ContainmentEnabled') { return $true }
             return $null
+        }
+        function Get-AzAccessToken {
+            param([string]$ResourceUrl)
+            $null = $ResourceUrl
+            return [pscustomobject]@{ Token = 'fake-test-token' }
         }
         function Invoke-RestMethod {
             param($Uri, $Method, $Headers, $ContentType, $Body)
