@@ -304,6 +304,9 @@ if ($TrapMode -eq 'ModeA') {
     $checklist.Add("Revoke-MgUserSignInSession -UserId '$safeUserRef'")
     $checklist.Add("Update-MgUser -UserId '$safeUserRef' -AccountEnabled:`$false")
 }
+$checklist.Add('If any app/SP credential was touched or observed, execute DART 4582026 App/SP containment: disable Enterprise App sign-in, deactivate App Registration and remove owners, rotate secrets (prefer certificates or federated credentials), hold 90 minutes for ~60-minute bearer token expiry (CAE bypassable via omitted cp1), and remove SPs from Key Vault Administrator / Key Vault Secrets User at Tenant Root.')
+$checklist.Add('Audit control-plane persistence per DART 4582026: Azure Automation (incl. Gap A & Ghost Trap accounts), Azure Bastion (C2), Storage access keys, Azure Arc remote access/extensions, Intune scripts, unsigned MDE scripts, and Billing Scope / Tenant Root RBAC.')
+$checklist.Add('Verify active-attack Entra CAP posture per DART 4582026: CAP 6 (block high-risk users), CAP 7 (block Device Code Flows), CAP 8 (block MS Graph utilities by authoritative App ID), and Workload ID CAPs.')
 $checklist.Add('Inspect captured logs and optional OS-disk snapshot out-of-band as a human analyst only; never pass raw trap telemetry to LLMs, avd-swarm, or Foundry.')
 $checklist.Add('After forensic preservation (or explicit -DiscardLastCopy), destroy and rebuild the Ghost Trap clean; never reuse a dirty trap VM.')
 
