@@ -542,6 +542,7 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
                 vm1Etag    = $Vm1Etag
                 stateVars  = $StateVars.Clone()
                 tagPutHits = 0
+                paginateSh = $false
                 writes     = [System.Collections.Generic.List[string]]::new()
             }
             $global:AvdTrackAFake = @{
@@ -575,6 +576,21 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
                 return @{ id = $ids.vm2Id; tags = $state.vm2Tags; properties = @{ networkProfile = @{ networkInterfaces = @() } } }
             }
             if ($Method -eq 'GET' -and $pathAndQuery -like "$($ids.hpId)/sessionHosts`?*") {
+                if ($state.paginateSh) {
+                    if ($pathAndQuery -like '*skiptoken=page2*') {
+                        return @{
+                            value = @(
+                                @{ name = 'hp-avd-01/vm-sh-01.contoso.com'; properties = @{ resourceId = $ids.vm1Id; status = 'Available'; allowNewSession = $state.vm1Allow } }
+                            )
+                        }
+                    }
+                    return @{
+                        value    = @(
+                            @{ name = 'hp-avd-01/vm-sh-02.contoso.com'; properties = @{ resourceId = $ids.vm2Id; status = 'Available'; allowNewSession = $true } }
+                        )
+                        nextLink = "https://management.azure.com$($ids.hpId)/sessionHosts?api-version=2024-04-03&skiptoken=page2"
+                    }
+                }
                 return @{
                     value = @(
                         @{ name = 'hp-avd-01/vm-sh-01.contoso.com'; properties = @{ resourceId = $ids.vm1Id; status = 'Available'; allowNewSession = $state.vm1Allow } },
@@ -958,6 +974,7 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
         $rRev.details.allowNewSessionRestored | Should -BeFalse
         ($rRev.warnings -join ' ') | Should -Match 'Autoscale'
         $fake.vm1Tags.ContainsKey('avd-quarantine-reverted-utc') | Should -BeTrue
+        $fake.vm1Tags['avd-quarantine-state'] | Should -Be 'reverted-drained'
 
         # Post-revert cooldown prevents immediate re-isolation ping-pong
         $coolSigs = New-ValidSignals -Ts1 ($script:now.AddMinutes(21)) -Ts2 ($script:now.AddMinutes(22))
@@ -966,6 +983,31 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
             -PrimarySignal $coolSigs.Primary -SecondarySignal $coolSigs.Secondary -ContainmentEnabled $true `
             -StateAutomationAccountId $script:stateAaId -NowUtc ($script:now.AddMinutes(23))
         $rCool.reason | Should -Be 'post-revert-cooldown'
+
+        # Follow-up Revert without -ReadmitHost refuses; with -ReadmitHost restores allowNewSession and sets state normal
+        $rAwait = & $script:containmentScript -Action Revert -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
+            -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
+            -StateAutomationAccountId $script:stateAaId -ContainmentEnabled $false -NowUtc ($script:now.AddMinutes(24))
+        $rAwait.status | Should -Be 'refused'
+        $rAwait.reason | Should -Be 'already-reverted-awaiting-readmit'
+
+        $rReadmit = & $script:containmentScript -Action Revert -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
+            -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
+            -StateAutomationAccountId $script:stateAaId -ContainmentEnabled $false -ReadmitHost -NowUtc ($script:now.AddMinutes(25))
+        $rReadmit.status | Should -Be 'reverted'
+        $rReadmit.reason | Should -Be 'host-readmitted'
+        $rReadmit.details.allowNewSessionRestored | Should -BeTrue
+        $fake.vm1Allow | Should -BeTrue
+        $fake.vm1Tags.ContainsKey('avd-quarantine-state') | Should -BeFalse
+
+        # Session-host nextLink pagination discovers target VM on page 2
+        $fake.paginateSh = $true
+        $rPage = & $script:containmentScript -Action Status -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
+            -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
+            -StateAutomationAccountId $script:stateAaId -NowUtc ($script:now.AddMinutes(26))
+        $rPage.status | Should -Be 'ok'
+        $rPage.details.inHostPool | Should -BeTrue
+        $rPage.details.quarantineState | Should -Be 'normal'
     }
 
     It 'blocks teardown when quarantine hold is active or Quarantine NSG remains attached' {
@@ -1023,6 +1065,10 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
         try {
             $created = & $lureScript -CanaryDirectory $tempDir -HoneyKeyVaultName 'kv-avd-cn-test' -ExcludeFromDefender
             $created.status | Should -Be 'configured'
+            $whatIfCreate = & $lureScript -CanaryDirectory $tempDir -HoneyKeyVaultName 'kv-avd-cn-test' -WhatIf
+            $whatIfCreate.status | Should -Be 'whatif'
+            $whatIfRemove = & $lureScript -CanaryDirectory $tempDir -Remove -WhatIf
+            $whatIfRemove.status | Should -Be 'whatif'
             $created.searchExcluded | Should -BeTrue
             $created.defenderExcluded | Should -BeTrue
             $created.xpathQuery | Should -Be 'Security!*[System[(EventID=4663)]]'
@@ -1077,6 +1123,7 @@ Describe 'Ghost Trap canary fixture and Stage 3 Snap-Shut (ADR 0047 Track C)' {
             raDeleted    = $false
             deallocated  = $false
             hpStartOnCon = $true
+            vmPowerState = 'PowerState/deallocated'
             vmId         = $script:gtVmId
             nicId        = $script:gtNicId
             agId         = $script:gtAgId
@@ -1103,6 +1150,10 @@ Describe 'Ghost Trap canary fixture and Stage 3 Snap-Shut (ADR 0047 Track C)' {
             $f = $global:AvdTrackCFake
             $f.calls += "$Method $Path"
 
+            if ($Method -eq 'GET' -and $Path -like '*virtualMachines/vm-gt/instanceView*') {
+                $body = @{ statuses = @(@{ code = $f.vmPowerState }) } | ConvertTo-Json -Depth 4 -Compress
+                return @{ StatusCode = 200; Content = $body }
+            }
             if ($Method -eq 'GET' -and $Path -like '*virtualMachines/vm-gt*') {
                 $body = @{
                     id         = $f.vmId
@@ -1155,7 +1206,7 @@ Describe 'Ghost Trap canary fixture and Stage 3 Snap-Shut (ADR 0047 Track C)' {
                 $f.nicNsgId = $f.sealNsgId
                 return @{ StatusCode = 200; Content = '{}' }
             }
-            if ($Method -eq 'PATCH' -and $Path -like '*virtualMachines/vm-gt*') {
+            if ($Method -eq 'PUT' -and $Path -like '*virtualMachines/vm-gt/providers/Microsoft.Resources/tags/default*') {
                 return @{ StatusCode = 200; Content = '{}' }
             }
             if ($Method -eq 'POST' -and $Path -like '*virtualMachines/vm-gt/deallocate*') {
@@ -1174,6 +1225,7 @@ Describe 'Ghost Trap canary fixture and Stage 3 Snap-Shut (ADR 0047 Track C)' {
         $global:AvdTrackCFake.raDeleted = $false
         $global:AvdTrackCFake.deallocated = $false
         $global:AvdTrackCFake.hpStartOnCon = $true
+        $global:AvdTrackCFake.vmPowerState = 'PowerState/deallocated'
     }
 
     AfterAll {
@@ -1234,6 +1286,7 @@ Describe 'Ghost Trap canary fixture and Stage 3 Snap-Shut (ADR 0047 Track C)' {
             -TrapMode ModeB -SnapShutEnabled $true
         $rOff.status | Should -Be 'refused'
         $rOff.reason | Should -Be 'kill-switch-disabled'
+        $rOff.sealedUtc | Should -Be ''
 
         $global:AvdTrackCFake.killSwitch = $true
         $rLlm = & $script:gtScript -HostPoolResourceId $script:gtHpId -ApplicationGroupResourceId $script:gtAgId `
@@ -1259,8 +1312,10 @@ Describe 'Ghost Trap canary fixture and Stage 3 Snap-Shut (ADR 0047 Track C)' {
     It 'executes ModeA 5-step Snap-Shut with L3 Entra checklist and ModeB 4-step Snap-Shut' {
         $rA = & $script:gtScript -HostPoolResourceId $script:gtHpId -ApplicationGroupResourceId $script:gtAgId `
             -TargetVmResourceId $script:gtVmId -SealNsgId $script:gtSealNsgId -AllowedResourceGroupName $script:gtRg `
-            -TrapMode ModeA -CanaryUserObjectId $script:gtUserOid -SnapShutEnabled $true
+            -TrapMode ModeA -CanaryUserObjectId $script:gtUserOid -SnapShutEnabled $true `
+            -MaxDeallocatePollSeconds 1 -DeallocatePollIntervalSeconds 0
         $rA.status | Should -Be 'sealed'
+        $rA.sealedUtc | Should -Not -BeNullOrEmpty
         $rA.actionsCompleted.Count | Should -Be 5
         $rA.actionsCompleted[0] | Should -Be 'host-pool-start-vm-on-connect-disabled'
         $rA.actionsCompleted[1] | Should -Be 'appgroup-user-assignments-removed:1'
@@ -1275,11 +1330,22 @@ Describe 'Ghost Trap canary fixture and Stage 3 Snap-Shut (ADR 0047 Track C)' {
         $global:AvdTrackCFake.deallocated = $false
         $rB = & $script:gtScript -HostPoolResourceId $script:gtHpId -ApplicationGroupResourceId $script:gtAgId `
             -TargetVmResourceId $script:gtVmId -SealNsgId $script:gtSealNsgId -AllowedResourceGroupName $script:gtRg `
-            -TrapMode ModeB -SnapShutEnabled $true
+            -TrapMode ModeB -SnapShutEnabled $true `
+            -MaxDeallocatePollSeconds 1 -DeallocatePollIntervalSeconds 0
         $rB.status | Should -Be 'sealed'
         $rB.actionsCompleted.Count | Should -Be 4
         $global:AvdTrackCFake.raDeleted | Should -BeFalse
         $global:AvdTrackCFake.deallocated | Should -BeTrue
+
+        # Unconfirmed async HTTP 202 deallocation must fail rather than claiming vm-deallocated
+        $global:AvdTrackCFake.vmPowerState = 'PowerState/running'
+        $rUnconf = & $script:gtScript -HostPoolResourceId $script:gtHpId -ApplicationGroupResourceId $script:gtAgId `
+            -TargetVmResourceId $script:gtVmId -SealNsgId $script:gtSealNsgId -AllowedResourceGroupName $script:gtRg `
+            -TrapMode ModeB -SnapShutEnabled $true `
+            -MaxDeallocatePollSeconds 1 -DeallocatePollIntervalSeconds 0
+        $rUnconf.status | Should -Be 'failed'
+        $rUnconf.reason | Should -Be 'vm-deallocate-not-confirmed'
+        $rUnconf.sealedUtc | Should -Be ''
     }
 
     It 'enforces active-trap check, snapshot sole-copy guard, and 9-step Ghost Trap teardown order in Remove-AvdNearZeroSiem.ps1' {
@@ -1308,10 +1374,26 @@ Describe 'Ghost Trap canary fixture and Stage 3 Snap-Shut (ADR 0047 Track C)' {
         $order[1] | Should -Be 'Step3-GhostTrap|/s/nic'
         $order[2] | Should -Be 'Step3-GhostTrap|/s/disk'
         $order[3] | Should -Be 'Step3-GhostTrap|/s/snap'
-        $order[4] | Should -Be 'Step3-GhostTrap|/s/nsg'
-        $order[5] | Should -Be 'Step3-GhostTrap|/s/hp'
-        $order[6] | Should -Be 'Step3-GhostTrap|/s/ag'
-        $order[7] | Should -Be 'Step3-GhostTrap|/s/ws'
-        $order[8] | Should -Be 'Step3-GhostTrap|/s/vnet'
+        $order[4] | Should -Be 'Step3-GhostTrap|/s/hp'
+        $order[5] | Should -Be 'Step3-GhostTrap|/s/ag'
+        $order[6] | Should -Be 'Step3-GhostTrap|/s/ws'
+        $order[7] | Should -Be 'Step3-GhostTrap|/s/vnet'
+        $order[8] | Should -Be 'Step3-GhostTrap|/s/nsg'
+
+        # Role assignments must delete before role definitions even when manifest lists definition first
+        $rbacOrder = New-Object 'System.Collections.Generic.List[string]'
+        $rRbac = & $rmScript -Confirm:$false -DiscardLastCopy -ResourceManifest @{
+            customRbacRoles = @(
+                '/subscriptions/s/providers/Microsoft.Authorization/roleDefinitions/def1',
+                '/subscriptions/s/providers/Microsoft.Authorization/roleAssignments/assign1'
+            )
+        } -InvokeStep {
+            param($Step, $Target)
+            $rbacOrder.Add("$Step|$Target")
+        }
+        $rRbac.status | Should -Be 'completed'
+        $rbacOrder.Count | Should -Be 2
+        $rbacOrder[0] | Should -BeLike '*roleAssignments*'
+        $rbacOrder[1] | Should -BeLike '*roleDefinitions*'
     }
 }

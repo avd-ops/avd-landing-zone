@@ -106,12 +106,18 @@ function Invoke-AzCliDelete {
                 throw "status=incomplete: Activity Log Alert '$Target' requires full resource ID or -ResourceGroupName."
             }
         }
+        'Step2-Sentinel' {
+            throw "status=incomplete: Live Sentinel teardown step '$Target' requires workspace-scoped retention reset (<= 90d) and Sentinel offboarding via Azure CLI/portal (up to 48h SLA)."
+        }
         'Step3-Sink' {
             if ($Target -like '*Microsoft.OperationalInsights/workspaces*') {
                 az monitor log-analytics workspace delete --ids $Target --force true --yes @subArgs | Out-Null
             }
             elseif ($Target -like '*Microsoft.Storage/storageAccounts*') {
                 az storage account delete --ids $Target --yes @subArgs | Out-Null
+            }
+            elseif ($Target -like '*Microsoft.KeyVault/vaults*') {
+                az resource delete --ids $Target @subArgs | Out-Null
             }
             elseif ($Target -like '*Microsoft.DesktopVirtualization/hostPools*') {
                 az resource delete --ids $Target @subArgs | Out-Null
@@ -340,23 +346,31 @@ foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'quarantineNsgs' -Def
     Invoke-TeardownAction -Step 'Step3-Network' -Target ([string]$item) -Action 'Delete Quarantine NSG (verified zero attached NICs)' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 # Strict dependency order for optional Tier 3 Shape 1 Ghost Trap teardown (ADR 0047).
+# Delete VNet before NSGs so subnet association on the Open NSG never blocks NSG deletion.
 foreach ($gtStage in @(
         @{ Key = 'ghostTrapVms'; Action = 'Delete sealed Ghost Trap VM' },
         @{ Key = 'ghostTrapNics'; Action = 'Delete Ghost Trap NIC' },
         @{ Key = 'ghostTrapDisks'; Action = 'Delete Ghost Trap OS disk' },
         @{ Key = 'ghostTrapSnapshots'; Action = 'Delete Ghost Trap forensic OS-disk snapshot (after Step 0 backup or -DiscardLastCopy)' },
-        @{ Key = 'ghostTrapNsgs'; Action = 'Delete Ghost Trap Open/Seal NSG' },
         @{ Key = 'ghostTrapHostPools'; Action = 'Delete Ghost Trap Host Pool' },
         @{ Key = 'ghostTrapAppGroups'; Action = 'Delete Ghost Trap Application Group' },
         @{ Key = 'ghostTrapWorkspaces'; Action = 'Delete Ghost Trap AVD Workspace' },
-        @{ Key = 'ghostTrapVnets'; Action = 'Delete dedicated zero-peered Ghost Trap VNet' }
+        @{ Key = 'ghostTrapVnets'; Action = 'Delete dedicated zero-peered Ghost Trap VNet' },
+        @{ Key = 'ghostTrapNsgs'; Action = 'Delete Ghost Trap Open/Seal NSG (after VNet removal)' }
     )) {
     foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key $gtStage.Key -Default @() | Where-Object { $null -ne $_ })) {
         Invoke-TeardownAction -Step 'Step3-GhostTrap' -Target ([string]$item) -Action $gtStage.Action -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
     }
 }
-foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'customRbacRoles' -Default @() | Where-Object { $null -ne $_ })) {
-    Invoke-TeardownAction -Step 'Step3-Identity' -Target ([string]$item) -Action 'Remove custom RBAC role/assignment' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
+# Delete role assignments before role definitions to prevent RoleDefinitionHasAssignments.
+$rawRbacItems = @(Get-OptKey -Map $ResourceManifest -Key 'customRbacRoles' -Default @() | Where-Object { $null -ne $_ })
+$rbacAssignments = @($rawRbacItems | Where-Object { [string]$_ -like '*roleAssignments*' })
+$rbacDefinitions = @($rawRbacItems | Where-Object { [string]$_ -notlike '*roleAssignments*' })
+foreach ($item in $rbacAssignments) {
+    Invoke-TeardownAction -Step 'Step3-Identity' -Target ([string]$item) -Action 'Remove custom RBAC role assignment' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
+}
+foreach ($item in $rbacDefinitions) {
+    Invoke-TeardownAction -Step 'Step3-Identity' -Target ([string]$item) -Action 'Remove custom RBAC role definition' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
 }
 foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'policyAssignments' -Default @() | Where-Object { $null -ne $_ })) {
     Invoke-TeardownAction -Step 'Step3-Identity' -Target ([string]$item) -Action 'Remove subscription Policy Assignment' -Callback $InvokeStep -SubId $SubscriptionId -RgName $ResourceGroupName
@@ -367,26 +381,38 @@ foreach ($item in @(Get-OptKey -Map $ResourceManifest -Key 'federatedCredentials
 
 # Step (4): Verify zero leftovers when running live or when custom -CheckLeftovers probe is supplied.
 $leftovers = @()
+$leftoverQueriesRun = 0
 if (-not $SkipLeftoverCheck -and -not $WhatIfPreference) {
     if ($null -ne $CheckLeftovers) {
         $leftovers = @(& $CheckLeftovers | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_) })
+        $leftoverQueriesRun = 1
     }
     elseif ($null -eq $InvokeStep) {
         $subArgs = if (-not [string]::IsNullOrWhiteSpace($SubscriptionId)) { @('--subscription', $SubscriptionId) } else { @() }
         for ($poll = 1; $poll -le 6; $poll++) {
             $leftovers = @()
             if (-not [string]::IsNullOrWhiteSpace($NamePrefix)) {
-                $remDiag = (az monitor diagnostic-settings subscription list @subArgs --query "value[?name=='$NamePrefix-sub-activity'].name" -o tsv 2>$null)
+                $remDiag = (az monitor diagnostic-settings subscription list @subArgs --query "value[?name=='$NamePrefix-sub-activity'].name" -o tsv)
+                if ($LASTEXITCODE -ne 0) { throw "Teardown verification query failed for diagnostic settings (exit $LASTEXITCODE)." }
+                $leftoverQueriesRun++
                 if (-not [string]::IsNullOrWhiteSpace($remDiag)) { $leftovers += @($remDiag -split "`n") }
-                $remPol = (az policy assignment list @subArgs --query "[?starts_with(name, '$NamePrefix-')].name" -o tsv 2>$null)
+
+                $remPol = (az policy assignment list @subArgs --query "[?starts_with(name, '$NamePrefix-')].name" -o tsv)
+                if ($LASTEXITCODE -ne 0) { throw "Teardown verification query failed for policy assignments (exit $LASTEXITCODE)." }
+                $leftoverQueriesRun++
                 if (-not [string]::IsNullOrWhiteSpace($remPol)) { $leftovers += @($remPol -split "`n") }
             }
             if (-not [string]::IsNullOrWhiteSpace($BatchId)) {
-                $remTag = (az resource list @subArgs --tag "batch-id=$BatchId" --query '[].id' -o tsv 2>$null)
+                $remTag = (az resource list @subArgs --tag "batch-id=$BatchId" --query '[].id' -o tsv)
+                if ($LASTEXITCODE -ne 0) { throw "Teardown verification query failed for tagged resources (exit $LASTEXITCODE)." }
+                $leftoverQueriesRun++
                 if (-not [string]::IsNullOrWhiteSpace($remTag)) { $leftovers += @($remTag -split "`n") }
             }
-            if ($leftovers.Count -eq 0 -or $poll -eq 6) { break }
+            if ($leftoverQueriesRun -eq 0 -or $leftovers.Count -eq 0 -or $poll -eq 6) { break }
             Start-Sleep -Seconds 5
+        }
+        if ($leftoverQueriesRun -eq 0) {
+            $warnings.Add('Leftover verification executed zero live queries because neither -NamePrefix nor -BatchId was supplied.')
         }
     }
 }
@@ -401,4 +427,5 @@ return [ordered]@{
     warnings         = @($warnings)
     keepRunningUntil = $KeepRunningUntil
     leftovers        = @($leftovers)
+    leftoverVerified = ($leftoverQueriesRun -gt 0 -or $null -ne $CheckLeftovers)
 }
