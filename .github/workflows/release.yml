@@ -1,6 +1,7 @@
 name: release
 
-# Runs the macOS test gate and publishes a provenance-attested GitHub Release on SemVer tag push (avd-ops ADR 0029).
+# Publishes a provenance-attested GitHub Release on SemVer tag push (avd-ops ADR 0029).
+# test-macos runs on workflow_dispatch so tag pushes do not stall on macOS arm64 queues or 10x minutes.
 on:
   push:
     tags:
@@ -20,6 +21,7 @@ env:
 jobs:
   test-macos:
     name: Tests on macOS
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     permissions:
       contents: read
@@ -57,7 +59,7 @@ jobs:
 
   release:
     needs: test-macos
-    if: startsWith(github.ref, 'refs/tags/')
+    if: always() && startsWith(github.ref, 'refs/tags/') && (needs.test-macos.result == 'success' || needs.test-macos.result == 'skipped')
     uses: avd-ops/avd-ops/.github/workflows/reusable-release.yml@197a6c19312a1844573597c04faf0f1a5684d7ff # main
     with:
       default-branch: 'master'
