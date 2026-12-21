@@ -12,6 +12,9 @@ An **enterprise-ready Azure Virtual Desktop landing zone for greenfield, cloud-n
 > - It is provided **"as is", without warranty of any kind**, under the [MIT License](LICENSE). You use it at your own risk: you are responsible for what it deploys, for the Azure charges it incurs, and for reviewing the code before you run it.
 > - **Contributions and forks are welcome and encouraged.** See [Contributing](#contributing).
 
+> [!NOTE]
+> **Maintenance mode under [ADR 0053](https://github.com/avd-ops/avd-ops/blob/main/docs/knowledge/decisions/0053-recenter-on-measurement-benchmarking-and-governed-automation.md).** [Azure/FederalAVD](https://github.com/Azure/FederalAVD) is now the default upstream greenfield Bicep deployer for `avd-ops`. This repository remains in maintenance mode for lab testing, its deployment portal, and optional non-Azure `planes/` overlays (`entra`, `intune`, `m365`, `power-platform`, and `security`). Active development focuses on the deployer-agnostic core (`avd-current-state`, `avd-assess`, `avd-benchmark`, `avd-remediate`, `avd-second-brain`, and `avd-swarm`).
+
 It is deliberately *not* a general-purpose accelerator. Microsoft's [AVD Landing Zone Accelerator](https://github.com/Azure/avdaccelerator) (LZA) covers every identity model and brownfield scenario through a wide option surface. This repo makes the opposite trade: **one opinionated path — no domain controllers, no line of sight to on-premises, no post-deployment scripts** — and hardens that path fully. See [`docs/design-decisions.md`](docs/design-decisions.md) for the side-by-side.
 
 ## How it connects
