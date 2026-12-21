@@ -5,12 +5,21 @@ This landing zone is **opinionated on purpose**. Each opinion removes a class of
 ## Who this is for
 
 Organizations that are **cloud-native or going cloud-native with AVD**:
-- identities in Entra ID (cloud-only or synced);
+- identities in Entra ID (cloud-only or **hybrid synced from AD DS** via Entra Connect / Cloud Sync);
 - devices managed by Intune;
-- no requirement for AD DS-joined session hosts, Group Policy, or line of sight to domain controllers;
-- a new (greenfield) AVD subscription.
+- Entra ID-joined session hosts (using a Kerberos Server object in AD and `HubPeered` or brownfield subnets when users need seamless Kerberos SSO to on-prem AD resources);
+- a dedicated greenfield subscription, or a pre-vended brownfield spoke/workspace/profile share via the four narrow brownfield hooks below.
 
-If you need AD DS or Entra Domain Services-joined hosts, brownfield integration into existing resource groups, or a portal wizard, use the LZA. It is built for that breadth.
+If you have a hard mandate for AD DS- or Entra Domain Services-joined session hosts, on-prem Group Policy / DISA STIG GPO enforcement instead of Intune, machine-account Kerberos/NTLM, or on-prem ADCS machine certificates without Intune SCEP/PKCS, use the LZA ([`Azure/avdaccelerator`](https://github.com/Azure/avdaccelerator)) and layer [`avd-current-state`](https://github.com/avd-ops/avd-current-state) on top for discovery, validation, and baseline drift.
+
+### Hybrid AD and Azure US Government nuance
+
+- **Three distinct mechanisms** are often grouped under "Hybrid AD" — each has its own prerequisites:
+  1. **Microsoft Entra Kerberos for Azure Files** (`AADKERB`): supports **hybrid synced identities** in Azure Commercial **and Azure US Government**; **cloud-only identities are Commercial-only** (not supported in Azure US Government). Clients must be Entra-joined or Hybrid Entra-joined.
+  2. **Kerberos Server object in AD** (required for AVD Entra SSO to reach on-prem resources from Entra-joined hosts, and required for Hybrid Entra-joined hosts to complete DC auth): gives synced users seamless SSO to on-prem SMB shares and IWA apps from Entra-joined hosts.
+  3. **Windows Hello for Business Cloud Kerberos Trust**: a separate WHfB sign-in model, distinct from Azure Files Entra Kerberos.
+- **Narrow brownfield hooks** (`existingSessionHostSubnetId`, `existingPrivateEndpointSubnetId`, `existingLogAnalyticsWorkspaceId`, `existingProfileShareUncPath`): let enterprises drop this Entra-joined stamp into pre-vended subnets, a shared Log Analytics workspace, or a customer-owned profile share without turning `avd-landing-zone` into an LZA clone. When used, the customer owns the referenced resource's security posture (egress, NSGs, peering, DNS zone links, workspace retention/ITAR read scope, or profile share encryption/private endpoints/auth/backup).
+- **Why AD DS-joined session hosts stay out of scope:** `JsonADDomainExtension` only joins AD DS (Hybrid Entra join completes asynchronously via SCP and device sync), reusing computer names during blue/green rotation hits KB5020276 hardening, STIG GPOs (`AllSigned`) can block unsigned Run Commands or overwrite FSLogix settings, and join credentials cannot be rediscovered by drift checks. Revisit only with concrete `usgov` / `itar-cui` adopters and a verified US Gov spike (no management VM, no DSC).
 
 ## How it differs from the LZA
 

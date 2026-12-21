@@ -30,6 +30,10 @@ Entra ID-only, Intune-managed, private-by-default Azure Virtual Desktop landing 
 | `hubFirewallPrivateIp` | string | `''` | HubPeered only: private IP of the hub firewall/NVA. 0.0.0.0/0 from the session host subnet is routed here. |
 | `dnsServers` | array | `[]` | Custom DNS servers for the spoke (e.g. hub firewall DNS proxy or Private DNS Resolver inbound IP). Empty = Azure-provided DNS. |
 | `centralPrivateDnsZoneResourceIds` | object | `{}` |  |
+| `existingSessionHostSubnetId` | string | `''` | Optional brownfield hook: resource ID of an existing subnet for session hosts. Must be paired with existingPrivateEndpointSubnetId to skip creating the spoke VNet. Customer owns egress, NSGs, peering, DNS, and blue/green IP headroom. |
+| `existingPrivateEndpointSubnetId` | string | `''` | Optional brownfield hook: resource ID of an existing subnet for Private Endpoints. Must be paired with existingSessionHostSubnetId to skip creating the spoke VNet. |
+| `existingLogAnalyticsWorkspaceId` | string | `''` | Optional brownfield hook: resource ID of an existing Log Analytics workspace. Must be region and cloud compatible with the AVD Insights DCR; customer owns retention and RBAC/ITAR read scope. |
+| `existingProfileShareUncPath` | string | `''` | Optional brownfield hook: UNC path (`\\server\share`) of an existing customer-owned FSLogix profile share. Skips creating the storage resource group, profile storage account, and Azure Files backup; customer owns encryption, private endpoints, identity auth, NTFS ACLs, and backup. |
 | `enableAvdPrivateLink` | bool | `true` | Use Private Link for the AVD host pool connection (session hosts reach the AVD service privately; clients still connect over the internet). |
 | `sessionHostCount` | int | `2` | Number of session hosts. |
 | `sessionHostVmSize` | string | `'Standard_E4as_v5'` | Session host VM size. Memory-optimized E-series by default: multi-session hosts run out of memory before CPU (8 GiB per vCPU, against 4 on D-series). Check vCPU quota (the Easv5 family) and zonal availability first. |

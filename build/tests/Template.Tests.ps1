@@ -948,3 +948,44 @@ Describe 'AOF session-host NSG isolation and egress restriction (ADR 0047)' {
     $mainRaw | Should -Match 'restrictSessionHostEgress'
   }
 }
+
+Describe 'Brownfield hooks (existing subnets, Log Analytics workspace, and profile share)' {
+  It 'declares all 4 optional brownfield parameters defaulting to empty and gates modules cleanly' {
+    $raw = (& $script:bicep build bicep/main.bicep --stdout) -join "`n"
+    $t = $raw | ConvertFrom-Json -Depth 100 -AsHashtable
+    foreach ($p in @('existingSessionHostSubnetId', 'existingPrivateEndpointSubnetId', 'existingLogAnalyticsWorkspaceId', 'existingProfileShareUncPath')) {
+      $t['parameters'].Keys | Should -Contain $p -Because $p
+      $t['parameters'][$p]['defaultValue'] | Should -Be '' -Because $p
+    }
+    $net = Find-Deployment $t 'avdlz-network'
+    $net['condition'] | Should -Match 'useExistingNetwork'
+    $st = Find-Deployment $t 'avdlz-storage'
+    $st['condition'] | Should -Match 'useExistingProfileShare'
+    $bk = Find-Deployment $t 'avdlz-backup'
+    $bk['condition'] | Should -Match 'useExistingProfileShare'
+    $mon = Find-Deployment $t 'avdlz-monitoring'
+    $law = Find-Deployment $mon['properties']['template'] 'law'
+    $law['condition'] | Should -Match 'useExistingWorkspace'
+  }
+
+  It 'compiles a .bicepparam file with all 4 brownfield hooks populated' {
+    $paramFile = Join-Path $TestDrive 'brownfield.bicepparam'
+    $mainRel = [IO.Path]::GetRelativePath($TestDrive, (Resolve-Path 'bicep/main.bicep').Path).Replace('\', '/')
+    @(
+      "using '$mainRel'"
+      "param namePrefix = 'avdbf'"
+      "param environmentName = 'dev'"
+      "param location = 'eastus2'"
+      "param avdUsersGroupObjectId = '00000000-0000-0000-0000-000000000001'"
+      "param avdAdminsGroupObjectId = '00000000-0000-0000-0000-000000000002'"
+      "param avdServicePrincipalObjectId = '00000000-0000-0000-0000-000000000003'"
+      "param localAdminPassword = 'Placeholder-only-for-build-1!'"
+      "param existingSessionHostSubnetId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-net/providers/Microsoft.Network/virtualNetworks/vnet-spoke/subnets/snet-hosts'"
+      "param existingPrivateEndpointSubnetId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-net/providers/Microsoft.Network/virtualNetworks/vnet-spoke/subnets/snet-pe'"
+      "param existingLogAnalyticsWorkspaceId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-mon/providers/Microsoft.OperationalInsights/workspaces/law-shared'"
+      "param existingProfileShareUncPath = '\\\\stcontoso.file.core.windows.net\\profiles'"
+    ) | Set-Content -LiteralPath $paramFile -Encoding utf8
+    $out = & $script:bicep build-params $paramFile --stdout 2>&1
+    $LASTEXITCODE | Should -Be 0 -Because ($out | Out-String)
+  }
+}
