@@ -970,23 +970,30 @@ Describe 'Brownfield hooks (existing subnets, Log Analytics workspace, and profi
   }
 
   It 'compiles a .bicepparam file with all 4 brownfield hooks populated' {
-    $paramFile = Join-Path $TestDrive 'brownfield.bicepparam'
-    $mainRel = [IO.Path]::GetRelativePath($TestDrive, (Resolve-Path 'bicep/main.bicep').Path).Replace('\', '/')
-    @(
-      "using '$mainRel'"
-      "param namePrefix = 'avdbf'"
-      "param environmentName = 'dev'"
-      "param location = 'eastus2'"
-      "param avdUsersGroupObjectId = '00000000-0000-0000-0000-000000000001'"
-      "param avdAdminsGroupObjectId = '00000000-0000-0000-0000-000000000002'"
-      "param avdServicePrincipalObjectId = '00000000-0000-0000-0000-000000000003'"
-      "param localAdminPassword = 'Placeholder-only-for-build-1!'"
-      "param existingSessionHostSubnetId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-net/providers/Microsoft.Network/virtualNetworks/vnet-spoke/subnets/snet-hosts'"
-      "param existingPrivateEndpointSubnetId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-net/providers/Microsoft.Network/virtualNetworks/vnet-spoke/subnets/snet-pe'"
-      "param existingLogAnalyticsWorkspaceId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-mon/providers/Microsoft.OperationalInsights/workspaces/law-shared'"
-      "param existingProfileShareUncPath = '\\\\stcontoso.file.core.windows.net\\profiles'"
-    ) | Set-Content -LiteralPath $paramFile -Encoding utf8
-    $out = & $script:bicep build-params $paramFile --stdout 2>&1
-    $LASTEXITCODE | Should -Be 0 -Because ($out | Out-String)
+    # Keep the temporary .bicepparam on the same drive as bicep/main.bicep: on Windows
+    # GitHub runners, $TestDrive is on C:\ while the checkout is on D:\, which causes
+    # [IO.Path]::GetRelativePath to return an absolute D:\ path that Bicep rejects (BCP189).
+    $paramFile = Join-Path (Resolve-Path 'parameters').Path ".brownfield-test-$([guid]::NewGuid().ToString('N')).bicepparam"
+    try {
+      @(
+        "using '../bicep/main.bicep'"
+        "param namePrefix = 'avdbf'"
+        "param environmentName = 'dev'"
+        "param location = 'eastus2'"
+        "param avdUsersGroupObjectId = '00000000-0000-0000-0000-000000000001'"
+        "param avdAdminsGroupObjectId = '00000000-0000-0000-0000-000000000002'"
+        "param avdServicePrincipalObjectId = '00000000-0000-0000-0000-000000000003'"
+        "param localAdminPassword = 'Placeholder-only-for-build-1!'"
+        "param existingSessionHostSubnetId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-net/providers/Microsoft.Network/virtualNetworks/vnet-spoke/subnets/snet-hosts'"
+        "param existingPrivateEndpointSubnetId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-net/providers/Microsoft.Network/virtualNetworks/vnet-spoke/subnets/snet-pe'"
+        "param existingLogAnalyticsWorkspaceId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-mon/providers/Microsoft.OperationalInsights/workspaces/law-shared'"
+        "param existingProfileShareUncPath = '\\\\stcontoso.file.core.windows.net\\profiles'"
+      ) | Set-Content -LiteralPath $paramFile -Encoding utf8
+      $out = & $script:bicep build-params $paramFile --stdout 2>&1
+      $LASTEXITCODE | Should -Be 0 -Because ($out | Out-String)
+    }
+    finally {
+      Remove-Item -LiteralPath $paramFile -Force -ErrorAction SilentlyContinue
+    }
   }
 }
