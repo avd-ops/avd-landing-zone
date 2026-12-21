@@ -159,6 +159,24 @@ function Invoke-AzCliDelete {
                 az role definition delete --name $Target @subArgs | Out-Null
             }
         }
+        'Step2-Pipeline' {
+            if ($Target -like '/subscriptions/*' -and $Target -like '*Microsoft.Insights/dataCollectionRules*') {
+                $assocJson = az rest --method GET --uri "https://management.azure.com$Target/associations?api-version=2022-06-01" -o json 2>$null
+                if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($assocJson)) {
+                    $assocDoc = $assocJson | ConvertFrom-Json
+                    foreach ($assoc in @($assocDoc.value | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace($_.id) })) {
+                        az rest --method DELETE --uri "https://management.azure.com$($assoc.id)?api-version=2022-06-01" | Out-Null
+                    }
+                }
+                az resource delete --ids $Target @subArgs | Out-Null
+            }
+            elseif ($Target -like '/subscriptions/*') {
+                az resource delete --ids $Target @subArgs | Out-Null
+            }
+            else {
+                throw "status=incomplete: Step '$Step' target '$Target' requires a full ARM resource ID for automated az deletion."
+            }
+        }
         default {
             if ($Target -like '/subscriptions/*') {
                 az resource delete --ids $Target @subArgs | Out-Null
@@ -271,10 +289,12 @@ elseif (-not [string]::IsNullOrWhiteSpace($VerifiedBackupHash) -and -not $Discar
 }
 
 $gtSnapshots = @(Get-OptKey -Map $ResourceManifest -Key 'ghostTrapSnapshots' -Default @() | Where-Object { $null -ne $_ })
+$canaryKeyVaults = @(Get-OptKey -Map $ResourceManifest -Key 'canaryKeyVaults' -Default @() | Where-Object { $null -ne $_ })
+$canaryHostPools = @(Get-OptKey -Map $ResourceManifest -Key 'canaryHostPools' -Default @() | Where-Object { $null -ne $_ })
 $hasCopyProof = $DiscardLastCopy -or $backupVerified
-$hasDataSinks = ($laWorkspaces.Count -gt 0) -or ($stAccounts.Count -gt 0) -or ($gtSnapshots.Count -gt 0)
+$hasDataSinks = ($laWorkspaces.Count -gt 0) -or ($stAccounts.Count -gt 0) -or ($gtSnapshots.Count -gt 0) -or ($canaryKeyVaults.Count -gt 0) -or ($canaryHostPools.Count -gt 0)
 if ($hasDataSinks -and -not $hasCopyProof) {
-    throw 'Step (0) preflight aborted: sole-copy data guard triggered. Provide -DiscardLastCopy or -VerifiedBackupPath covering LA-only hot tables, cold-lake blobs, and Ghost Trap forensic snapshots before modifying Diagnostic Settings.'
+    throw 'Step (0) preflight aborted: sole-copy data guard triggered. Provide -DiscardLastCopy or -VerifiedBackupPath covering LA-only hot tables, cold-lake blobs, canary Key Vaults/Host Pools, and Ghost Trap forensic snapshots before modifying Diagnostic Settings.'
 }
 
 if ([bool](Get-OptKey -Map $ResourceManifest -Key 'hasLockedImmutability' -Default $false)) {
