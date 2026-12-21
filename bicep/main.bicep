@@ -118,7 +118,7 @@ param existingPrivateEndpointSubnetId string = ''
 @description('Optional brownfield hook: resource ID of an existing Log Analytics workspace. Must be region and cloud compatible with the AVD Insights DCR; customer owns retention and RBAC/ITAR read scope.')
 param existingLogAnalyticsWorkspaceId string = ''
 
-@description('Optional brownfield hook: UNC path (\\\\server\\share) of an existing customer-owned FSLogix profile share. Skips creating the storage resource group, profile storage account, and Azure Files backup; customer owns encryption, private endpoints, identity auth, NTFS ACLs, and backup.')
+@description('Optional brownfield hook: SMB UNC path of an existing customer-owned FSLogix profile share. Skips creating the storage resource group, profile storage account, and Azure Files backup; customer owns encryption, private endpoints, identity auth, NTFS ACLs, and backup.')
 param existingProfileShareUncPath string = ''
 
 @description('Use Private Link for the AVD host pool connection (session hosts reach the AVD service privately; clients still connect over the internet).')
