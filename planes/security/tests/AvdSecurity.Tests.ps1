@@ -1606,4 +1606,23 @@ Describe 'Ghost Trap canary fixture and Stage 3 Snap-Shut (ADR 0047 Track C)' {
             Remove-Variable -Name AvdP2AzJson -Scope Global -ErrorAction SilentlyContinue
         }
     }
+
+    It 'uses non-empty fallback resourceGroup scopes for all conditional RG-scoped modules in main.bicep' {
+        $tmpMain = Join-Path ([System.IO.Path]::GetTempPath()) "avd-sec-main-$([guid]::NewGuid()).json"
+        try {
+            $buildOut = az bicep build --file (Join-Path $repoRoot 'bicep/main.bicep') --outfile $tmpMain 2>&1
+            $LASTEXITCODE | Should -Be 0 -Because ($buildOut -join "`n")
+            $doc = Get-Content -Path $tmpMain -Raw | ConvertFrom-Json
+            $doc.variables.fallbackScopeRg | Should -Match 'rg-unused-placeholder'
+            foreach ($suffix in @('sentinel-analytics', 'near-zero-siem', 'canary-deception', 'preauth-containment', 'canary-ghost-trap')) {
+                $dep = $doc.resources | Where-Object { $_.type -eq 'Microsoft.Resources/deployments' -and $_.name -like "*$suffix*" } | Select-Object -First 1
+                $dep | Should -Not -BeNullOrEmpty -Because "Expected conditional deployment *$suffix*"
+                $dep.resourceGroup | Should -Match 'ScopeRg' -Because "Deployment *$suffix* must not pass an unguarded empty RG param"
+                $dep.resourceGroup | Should -Not -Match "^\[parameters\('(siem|containment|ghostTrap)ResourceGroupName'\)\]$"
+            }
+        }
+        finally {
+            if (Test-Path $tmpMain) { Remove-Item $tmpMain -Force }
+        }
+    }
 }

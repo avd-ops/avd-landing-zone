@@ -220,6 +220,19 @@ var ghostTrapIsolationGuard = ghostTrapRgValid
   ? true
   : fail('enableCanaryGhostTrap=true requires a dedicated ghostTrapResourceGroupName distinct from siemResourceGroupName and containmentResourceGroupName.')
 var deployCanaryGhostTrap = enableCanaryGhostTrap && ghostTrapIsolationGuard
+// ARM validates module resourceGroup() scope expressions even when a conditional module's condition is false;
+// keep raw params in deploy* guards above while supplying non-empty fallback scope names to disabled modules.
+var fallbackScopeRg = !empty(siemResourceGroupName)
+  ? siemResourceGroupName
+  : (!empty(containmentResourceGroupName)
+      ? containmentResourceGroupName
+      : (!empty(ghostTrapResourceGroupName)
+          ? ghostTrapResourceGroupName
+          : (!empty(sentinelResourceGroupName) ? sentinelResourceGroupName : 'rg-unused-placeholder')))
+var sentinelScopeRg = !empty(sentinelResourceGroupName) ? sentinelResourceGroupName : fallbackScopeRg
+var nearZeroSiemScopeRg = !empty(siemResourceGroupName) ? siemResourceGroupName : fallbackScopeRg
+var containmentScopeRg = !empty(targetContainmentRg) ? targetContainmentRg : fallbackScopeRg
+var ghostTrapScopeRg = !empty(ghostTrapResourceGroupName) ? ghostTrapResourceGroupName : fallbackScopeRg
 var plannedActivityLogAlerts = ((deployNearZeroSiem && enableActivityLogAlerts) ? 4 : 0) + (deployCanaryDeception ? 3 : 0) + ((deployCanaryDeception && enableHoneyHostPool) ? 4 : 0) + (deployCanaryGhostTrap ? 3 : 0)
 var unsupportedCandidates = [
   'sentinel'
@@ -262,7 +275,7 @@ module policyAssignments 'modules/policy-assignments.bicep' = {
 
 module sentinelAnalytics 'modules/sentinel-analytics.bicep' = if (sentinelCanDeploy) {
   name: '${namePrefix}-sentinel-analytics'
-  scope: resourceGroup(sentinelResourceGroupName)
+  scope: resourceGroup(sentinelScopeRg)
   params: {
     logAnalyticsWorkspaceId: logAnalyticsWorkspaceId
     namePrefix: namePrefix
@@ -271,7 +284,7 @@ module sentinelAnalytics 'modules/sentinel-analytics.bicep' = if (sentinelCanDep
 
 module nearZeroSiem 'modules/near-zero-siem.bicep' = if (deployNearZeroSiem) {
   name: '${namePrefix}-near-zero-siem'
-  scope: resourceGroup(siemResourceGroupName)
+  scope: resourceGroup(nearZeroSiemScopeRg)
   params: {
     location: location
     namePrefix: namePrefix
@@ -301,7 +314,7 @@ module activityDiagnostics 'modules/activity-diagnostics.bicep' = if (deployNear
 
 module canaryDeception 'modules/canary-deception.bicep' = if (deployCanaryDeception) {
   name: '${namePrefix}-canary-deception'
-  scope: resourceGroup(targetContainmentRg)
+  scope: resourceGroup(containmentScopeRg)
   params: {
     location: location
     namePrefix: namePrefix
@@ -315,7 +328,7 @@ module canaryDeception 'modules/canary-deception.bicep' = if (deployCanaryDecept
 
 module preauthorizedContainment 'modules/preauthorized-containment.bicep' = if (deployPreauthorizedContainment) {
   name: '${namePrefix}-preauth-containment'
-  scope: resourceGroup(targetContainmentRg)
+  scope: resourceGroup(containmentScopeRg)
   params: {
     location: location
     namePrefix: namePrefix
@@ -329,7 +342,7 @@ module preauthorizedContainment 'modules/preauthorized-containment.bicep' = if (
 
 module canaryGhostTrap 'modules/canary-ghost-trap.bicep' = if (deployCanaryGhostTrap) {
   name: '${namePrefix}-canary-ghost-trap'
-  scope: resourceGroup(ghostTrapResourceGroupName)
+  scope: resourceGroup(ghostTrapScopeRg)
   params: {
     location: location
     namePrefix: namePrefix
