@@ -1,6 +1,6 @@
 # Design decisions
 
-This landing zone is **opinionated on purpose**. Each opinion removes a class of options, and with it a class of failure modes. This page records those choices and compares them with Microsoft's [AVD Landing Zone Accelerator](https://github.com/Azure/avdaccelerator) (LZA).
+This landing zone is **opinionated on purpose**. Each opinion removes a class of options, and with it a class of failure modes. This page records those choices and compares them with Microsoft's [AVD Landing Zone Accelerator](https://github.com/Azure/avdaccelerator) (LZA) and its incoming next-generation engine, [`Azure/FederalAVD`](https://github.com/Azure/FederalAVD) (`Azure/avdaccelerator#877`).
 
 ## Who this is for
 
@@ -10,7 +10,15 @@ Organizations that are **cloud-native or going cloud-native with AVD**:
 - Entra ID-joined session hosts (using a Kerberos Server object in AD and `HubPeered` or brownfield subnets when users need seamless Kerberos SSO to on-prem AD resources);
 - a dedicated greenfield subscription, or a pre-vended brownfield spoke/workspace/profile share via the four narrow brownfield hooks below.
 
-If you have a hard mandate for AD DS- or Entra Domain Services-joined session hosts, on-prem Group Policy / DISA STIG GPO enforcement instead of Intune, machine-account Kerberos/NTLM, or on-prem ADCS machine certificates without Intune SCEP/PKCS, use the LZA ([`Azure/avdaccelerator`](https://github.com/Azure/avdaccelerator)) and layer [`avd-current-state`](https://github.com/avd-ops/avd-current-state) on top for discovery, validation, and baseline drift.
+If you have a hard mandate for AD DS- or Entra Domain Services-joined session hosts, on-prem Group Policy / DISA STIG GPO enforcement instead of Intune, machine-account Kerberos/NTLM, on-prem ADCS machine certificates without Intune SCEP/PKCS, air-gapped Azure Government Secret / Top Secret transfer packages, Azure NetApp Files, CMK-HSM Key Vaults, Automated Host Pools, or Session Host Replacer, use [`Azure/FederalAVD`](https://github.com/Azure/FederalAVD) (the incoming AVD Accelerator v2 engine) or the legacy LZA ([`Azure/avdaccelerator`](https://github.com/Azure/avdaccelerator)) and layer [`avd-current-state`](https://github.com/avd-ops/avd-current-state) on top for documentation, validation, and baseline drift.
+
+## Chaining with `Azure/FederalAVD`
+
+This repo does **not** embed or wrap `Azure/FederalAVD` (the family ends at its contracts). Adopters who want the best of both can chain them cleanly in three steps:
+
+1. **Deploy Azure infrastructure with [`Azure/FederalAVD`](https://github.com/Azure/FederalAVD):** Provision networking, shared services, custom images, host pools, storage, and lifecycle add-ons (such as Session Host Replacer) across Commercial, Government, Secret, or Top Secret.
+2. **Optionally overlay non-Azure control planes from `planes/`:** Skip `bicep/main.bicep` and apply only the control planes you need (`entra`, `intune`, `m365`, `power-platform`, `security`) through their handoff manifests.
+3. **Document, validate, and track drift with [`avd-current-state`](https://github.com/avd-ops/avd-current-state):** Run the `Reader`-only collector and validator over the deployed estate to produce `summary.md` / `summary.html` documentation with provenance metadata, redacted `C11` facts, and drift tracking.
 
 ### Hybrid AD and Azure US Government nuance
 
