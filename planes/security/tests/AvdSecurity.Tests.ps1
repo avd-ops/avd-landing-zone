@@ -1701,4 +1701,58 @@ Describe 'Ghost Trap canary fixture and Stage 3 Snap-Shut (ADR 0047 Track C)' {
             Remove-Variable -Name AvdDcrCalls, AvdDcrAssocJson -Scope Global -ErrorAction SilentlyContinue
         }
     }
+
+    It 'uses pinned service CLI deletes for Ghost Trap resources and treats already-deleted targets idempotently' {
+        $rmScript = Join-Path $repoRoot 'scripts/Remove-AvdNearZeroSiem.ps1'
+        $sub = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-gt/providers'
+        $gtManifest = @{
+            ghostTrapVms   = @("$sub/Microsoft.Compute/virtualMachines/vm-gt")
+            ghostTrapNics  = @("$sub/Microsoft.Network/networkInterfaces/nic-gt")
+            ghostTrapDisks = @("$sub/Microsoft.Compute/disks/osdisk-gt")
+            ghostTrapVnets = @("$sub/Microsoft.Network/virtualNetworks/vnet-gt")
+            ghostTrapNsgs  = @("$sub/Microsoft.Network/networkSecurityGroups/nsg-gt")
+            customRbacRoles = @("$sub/Microsoft.Automation/automationAccounts/aa-gt/providers/Microsoft.Authorization/roleAssignments/00000000-0000-0000-0000-000000000001")
+            canaryDcrs     = @("$sub/Microsoft.Insights/dataCollectionRules/dcr-gt")
+        }
+        $global:AvdIdempCalls = New-Object 'System.Collections.Generic.List[string]'
+
+        function az {
+            $joined = ($args -join ' ')
+            $global:AvdIdempCalls.Add($joined)
+            if ($joined -like 'role assignment delete*') {
+                $global:LASTEXITCODE = 3
+                return 'ERROR: (ResourceNotFound) The Resource was not found.'
+            }
+            if ($joined -like 'rest --method GET*/associations*') {
+                $global:LASTEXITCODE = 0
+                return '{"value":[]}'
+            }
+            if ($joined -like 'resource delete --ids*dataCollectionRules/dcr-gt*') {
+                $global:LASTEXITCODE = 1
+                return 'ERROR: Some resources failed to be deleted'
+            }
+            if ($joined -like 'group exists --name rg-gt*') {
+                $global:LASTEXITCODE = 0
+                return 'false'
+            }
+            $global:LASTEXITCODE = 0
+            return ''
+        }
+
+        try {
+            $res = & $rmScript -Confirm:$false -DiscardLastCopy -SkipLeftoverCheck -ResourceManifest $gtManifest
+            $res.status | Should -Be 'completed'
+            $res.warnings.Count | Should -BeGreaterOrEqual 2
+
+            ($global:AvdIdempCalls | Where-Object { $_ -like 'vm delete --ids *vm-gt*--yes*' }).Count | Should -Be 1
+            ($global:AvdIdempCalls | Where-Object { $_ -like 'resource delete --ids *vm-gt*' }).Count | Should -Be 0
+            ($global:AvdIdempCalls | Where-Object { $_ -like 'network nic delete --ids *nic-gt*' }).Count | Should -Be 1
+            ($global:AvdIdempCalls | Where-Object { $_ -like 'disk delete --ids *osdisk-gt*--yes*' }).Count | Should -Be 1
+            ($global:AvdIdempCalls | Where-Object { $_ -like 'network vnet delete --ids *vnet-gt*' }).Count | Should -Be 1
+            ($global:AvdIdempCalls | Where-Object { $_ -like 'network nsg delete --ids *nsg-gt*' }).Count | Should -Be 1
+        }
+        finally {
+            Remove-Variable -Name AvdIdempCalls -Scope Global -ErrorAction SilentlyContinue
+        }
+    }
 }

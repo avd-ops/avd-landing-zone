@@ -81,26 +81,27 @@ function Invoke-AzCliDelete {
         throw "status=incomplete: Azure CLI (az) is required when -InvokeStep is omitted (failed at $Step for '$Target')."
     }
     $subArgs = if (-not [string]::IsNullOrWhiteSpace($SubId)) { @('--subscription', $SubId) } else { @() }
+    $azOut = @()
     switch ($Step) {
         'Step1-Exporter' {
             if ($Target -like 'vnet-flow:*') {
                 $id = $Target.Substring(10)
-                az resource delete --ids $id @subArgs | Out-Null
+                $azOut = @(az resource delete --ids $id @subArgs 2>&1)
             }
             elseif ($Target -match '\|') {
                 $parts = $Target -split '\|', 2
-                az monitor diagnostic-settings delete --resource $parts[0] --name $parts[1] @subArgs | Out-Null
+                $azOut = @(az monitor diagnostic-settings delete --resource $parts[0] --name $parts[1] @subArgs 2>&1)
             }
             else {
-                az monitor diagnostic-settings subscription delete --name $Target --yes @subArgs | Out-Null
+                $azOut = @(az monitor diagnostic-settings subscription delete --name $Target --yes @subArgs 2>&1)
             }
         }
         'Step2-Alert' {
             if ($Target -like '/subscriptions/*') {
-                az resource delete --ids $Target @subArgs | Out-Null
+                $azOut = @(az resource delete --ids $Target @subArgs 2>&1)
             }
             elseif (-not [string]::IsNullOrWhiteSpace($RgName)) {
-                az monitor activity-log alert delete --name $Target --resource-group $RgName @subArgs | Out-Null
+                $azOut = @(az monitor activity-log alert delete --name $Target --resource-group $RgName @subArgs 2>&1)
             }
             else {
                 throw "status=incomplete: Activity Log Alert '$Target' requires full resource ID or -ResourceGroupName."
@@ -111,52 +112,78 @@ function Invoke-AzCliDelete {
         }
         'Step3-Sink' {
             if ($Target -like '*Microsoft.OperationalInsights/workspaces*') {
-                az monitor log-analytics workspace delete --ids $Target --force true --yes @subArgs | Out-Null
+                $azOut = @(az monitor log-analytics workspace delete --ids $Target --force true --yes @subArgs 2>&1)
             }
             elseif ($Target -like '*Microsoft.Storage/storageAccounts*') {
-                az storage account delete --ids $Target --yes @subArgs | Out-Null
+                $azOut = @(az storage account delete --ids $Target --yes @subArgs 2>&1)
             }
             elseif ($Target -like '*Microsoft.KeyVault/vaults*') {
-                az resource delete --ids $Target @subArgs | Out-Null
+                $azOut = @(az resource delete --ids $Target @subArgs 2>&1)
             }
             elseif ($Target -like '*Microsoft.DesktopVirtualization/hostPools*') {
-                az resource delete --ids $Target @subArgs | Out-Null
+                $azOut = @(az resource delete --ids $Target @subArgs 2>&1)
             }
             elseif (-not [string]::IsNullOrWhiteSpace($RgName)) {
                 # Handle short names by trying workspace force delete first, then storage account delete.
                 if ($Target -like '*-law-*') {
-                    az monitor log-analytics workspace delete --workspace-name $Target --resource-group $RgName --force true --yes @subArgs | Out-Null
+                    $azOut = @(az monitor log-analytics workspace delete --workspace-name $Target --resource-group $RgName --force true --yes @subArgs 2>&1)
                 }
                 else {
-                    az storage account delete --name $Target --resource-group $RgName --yes @subArgs | Out-Null
+                    $azOut = @(az storage account delete --name $Target --resource-group $RgName --yes @subArgs 2>&1)
                 }
             }
             else {
                 throw "status=incomplete: Sink '$Target' requires full ARM resource ID or -ResourceGroupName."
             }
         }
+        'Step3-GhostTrap' {
+            if ($Target -like '*Microsoft.Compute/virtualMachines*') {
+                $azOut = @(az vm delete --ids $Target --yes @subArgs 2>&1)
+            }
+            elseif ($Target -like '*Microsoft.Network/networkInterfaces*') {
+                $azOut = @(az network nic delete --ids $Target @subArgs 2>&1)
+            }
+            elseif ($Target -like '*Microsoft.Compute/disks*') {
+                $azOut = @(az disk delete --ids $Target --yes @subArgs 2>&1)
+            }
+            elseif ($Target -like '*Microsoft.Compute/snapshots*') {
+                $azOut = @(az snapshot delete --ids $Target @subArgs 2>&1)
+            }
+            elseif ($Target -like '*Microsoft.Network/virtualNetworks*') {
+                $azOut = @(az network vnet delete --ids $Target @subArgs 2>&1)
+            }
+            elseif ($Target -like '*Microsoft.Network/networkSecurityGroups*') {
+                $azOut = @(az network nsg delete --ids $Target @subArgs 2>&1)
+            }
+            elseif ($Target -like '/subscriptions/*') {
+                $azOut = @(az resource delete --ids $Target @subArgs 2>&1)
+            }
+            else {
+                throw "status=incomplete: Step '$Step' target '$Target' requires a full ARM resource ID for automated az deletion."
+            }
+        }
         'Step3-Identity' {
             if ($Target -match '^/?(?<scope>.+?)/providers/Microsoft\.Authorization/policyAssignments/(?<name>[^/]+)$') {
-                az policy assignment delete --name $Matches['name'] --scope $Matches['scope'] | Out-Null
+                $azOut = @(az policy assignment delete --name $Matches['name'] --scope $Matches['scope'] 2>&1)
             }
             elseif ($Target -like '*policyAssignments*') {
-                az policy assignment delete --name (($Target -split '/')[-1]) @subArgs | Out-Null
+                $azOut = @(az policy assignment delete --name (($Target -split '/')[-1]) @subArgs 2>&1)
             }
             elseif ($Target -like 'policy:*') {
-                az policy assignment delete --name $Target.Substring(7) @subArgs | Out-Null
+                $azOut = @(az policy assignment delete --name $Target.Substring(7) @subArgs 2>&1)
             }
             elseif ($Target -like '*roleAssignments*') {
-                az role assignment delete --ids $Target | Out-Null
+                $azOut = @(az role assignment delete --ids $Target 2>&1)
             }
             elseif ($Target -like '*roleDefinitions*') {
                 $roleId = ($Target -split '/')[-1]
-                az role definition delete --name $roleId @subArgs | Out-Null
+                $azOut = @(az role definition delete --name $roleId @subArgs 2>&1)
             }
             elseif ($Target -like '/subscriptions/*') {
-                az resource delete --ids $Target @subArgs | Out-Null
+                $azOut = @(az resource delete --ids $Target @subArgs 2>&1)
             }
             else {
-                az role definition delete --name $Target @subArgs | Out-Null
+                $azOut = @(az role definition delete --name $Target @subArgs 2>&1)
             }
         }
         'Step2-Pipeline' {
@@ -168,10 +195,10 @@ function Invoke-AzCliDelete {
                         az rest --method DELETE --uri "https://management.azure.com$($assoc.id)?api-version=2022-06-01" | Out-Null
                     }
                 }
-                az resource delete --ids $Target @subArgs | Out-Null
+                $azOut = @(az resource delete --ids $Target @subArgs 2>&1)
             }
             elseif ($Target -like '/subscriptions/*') {
-                az resource delete --ids $Target @subArgs | Out-Null
+                $azOut = @(az resource delete --ids $Target @subArgs 2>&1)
             }
             else {
                 throw "status=incomplete: Step '$Step' target '$Target' requires a full ARM resource ID for automated az deletion."
@@ -179,15 +206,36 @@ function Invoke-AzCliDelete {
         }
         default {
             if ($Target -like '/subscriptions/*') {
-                az resource delete --ids $Target @subArgs | Out-Null
+                $azOut = @(az resource delete --ids $Target @subArgs 2>&1)
             }
             else {
                 throw "status=incomplete: Step '$Step' target '$Target' requires a full ARM resource ID for automated az deletion."
             }
         }
     }
-    if ($LASTEXITCODE -ne 0) {
-        throw "status=incomplete: Azure CLI delete failed at $Step for '$Target' (exit $LASTEXITCODE)."
+    $deleteExitCode = $LASTEXITCODE
+    if ($deleteExitCode -ne 0) {
+        $errText = ($azOut | ForEach-Object { [string]$_ }) -join ' '
+        $alreadyGone = ($errText -match 'ResourceNotFound|ResourceGroupNotFound|NotFound|could not be found|was not found|\b404\b')
+        if (-not $alreadyGone -and $Target -like '/subscriptions/*') {
+            if ($Target -match '^/subscriptions/[^/]+/resourceGroups/(?<rg>[^/]+)/') {
+                $rgExists = (az group exists --name $Matches['rg'] @subArgs -o tsv 2>$null)
+                if ($LASTEXITCODE -eq 0 -and ([string]$rgExists).Trim().ToLowerInvariant() -eq 'false') {
+                    $alreadyGone = $true
+                }
+            }
+            if (-not $alreadyGone -and $Target -notlike '*Microsoft.Compute/virtualMachines*') {
+                $probeOut = @(az resource show --ids $Target @subArgs 2>&1)
+                if ($LASTEXITCODE -ne 0 -and (($probeOut | ForEach-Object { [string]$_ }) -join ' ') -match 'ResourceNotFound|ResourceGroupNotFound|NotFound|could not be found|was not found') {
+                    $alreadyGone = $true
+                }
+            }
+        }
+        if ($alreadyGone) {
+            $warnings.Add("$Step`: '$Target' already absent (treated as deleted).")
+            return
+        }
+        throw "status=incomplete: Azure CLI delete failed at $Step for '$Target' (exit $deleteExitCode)."
     }
 }
 

@@ -58,6 +58,12 @@ Describe 'planes/platform Bicep alert paging parity' {
             $raw | Should -Match 'Microsoft\.Web/sites/delete'
             $raw | Should -Not -Match '"containsAny"'
             $raw | Should -Not -Match '"anyOf"'
+
+            # Flex Consumption FC1 platform metrics only (Http5xx/Http401 are rejected by ARM on FC1)
+            $raw | Should -Not -Match '"Http5xx"'
+            $raw | Should -Not -Match '"Http401"'
+            $raw | Should -Match '"OnDemandFunctionExecutionCount"'
+            $raw | Should -Match '"OnDemandFunctionExecutionUnits"'
         }
         finally {
             if (Test-Path $tempOut) { Remove-Item $tempOut -Force }
