@@ -475,15 +475,24 @@ function Get-L3HandoffBlock {
     $qSh = ConvertTo-PsSingleQuoted $SessionHostName
 
     $cmd = @(
-        "# L3 Person-Only Re-Admission Checklist (ADR 0047) for session host $qSh",
+        "# L3 Person-Only Re-Admission Checklist (ADR 0047, DART 4582026) for session host $qSh",
+        "# NOTE: Blocking IMDS stops NEW Managed Identity tokens; pre-minted SP bearer tokens stay valid ~60 min (CAE bypassable via omitted cp1).",
         "# 1. Revoke affected Entra ID sessions (replace <user-id> with verified objectId):",
         "Connect-MgGraph -Scopes 'User.RevokeSessions.All'",
         "Revoke-MgUserSignInSession -UserId '<user-id>'",
         "# 2. Rotate host-pool registration token:",
         "`$exp = (Get-Date).ToUniversalTime().AddHours(2).ToString('o')",
         "New-AzWvdRegistrationInfo -ResourceGroupName $qRg -HostPoolName $qHp -ExpirationTime `$exp | Out-Null",
-        "# 3. Re-image or replace VM $qVm before clearing avd-quarantine-hold or re-admitting.",
-        "# 4. Re-admit only after steps 1-3 finish: invoke Invoke-AvdHostContainment.ps1 -Action Revert -ReadmitHost"
+        "# 3. DART App/SP containment (if any SP/app credential may be exposed):",
+        "#    Disable Enterprise App sign-in, deactivate App Registration + remove all owners, delete/rotate secrets (prefer certs/federated creds),",
+        "#    hold disabled 90 min for bearer-token expiry, and remove SPs from Key Vault Administrator / Key Vault Secrets User at Tenant Root.",
+        "# 4. DART Control-phase persistence audit:",
+        "#    Audit Azure Automation accounts/runbooks/webhooks (incl. Gap A & Ghost Trap), Azure Bastion (C2), Storage access keys,",
+        "#    Azure Arc remote access/extensions, Intune platform/compliance scripts, unsigned MDE scripts, and Billing Scope / Tenant Root RBAC.",
+        "# 5. Entra CAP escalation check (DART 4582026):",
+        "#    Verify CAP 6 (high-risk user Block), CAP 7 (Device Code Flow Block), CAP 8 (MS Graph utilities Block by App ID), and Workload ID CAPs.",
+        "# 6. Re-image or replace VM $qVm before clearing avd-quarantine-hold or re-admitting.",
+        "# 7. Re-admit only after steps 1-6 finish: invoke Invoke-AvdHostContainment.ps1 -Action Revert -ReadmitHost"
     ) -join "`n"
 
     return [ordered]@{
@@ -491,6 +500,9 @@ function Get-L3HandoffBlock {
         checklist       = @(
             'Revoke affected Entra ID sign-in sessions (Revoke-MgUserSignInSession)',
             'Rotate AVD host-pool registration token (New-AzWvdRegistrationInfo)',
+            'If any SP/app credential may be exposed, run DART 4582026 App/SP containment: disable Enterprise App sign-in, deactivate App Registration and remove owners, rotate secrets (prefer certs/federated credentials), hold 90 minutes for ~60-minute bearer token expiry (CAE bypassable via omitted cp1), and remove SPs from Key Vault Administrator / Key Vault Secrets User at Tenant Root',
+            'Run DART 4582026 Control-phase persistence audit: Azure Automation (incl. Gap A & Ghost Trap accounts), Azure Bastion (C2), Storage access keys, Azure Arc remote access/extensions, Intune platform/compliance scripts, unsigned MDE scripts, and Billing Scope / Tenant Root RBAC',
+            'Verify DART 4582026 Entra CAP escalation: CAP 6 (block high-risk users outright), CAP 7 (block Device Code Flows), CAP 8 (block MS Graph utilities by authoritative App ID), and Workload ID CAPs',
             'Re-image or replace compromised session host before clearing avd-quarantine-hold'
         )
         cloudShellBlock = $cmd

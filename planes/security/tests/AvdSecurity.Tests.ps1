@@ -917,6 +917,19 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
         $iso.l3Handoff.requiresHumanL3 | Should -BeTrue
         $iso.l3Handoff.cloudShellBlock | Should -Match 'Revoke-MgUserSignInSession'
         $iso.l3Handoff.cloudShellBlock | Should -Match 'New-AzWvdRegistrationInfo'
+        $iso.l3Handoff.cloudShellBlock | Should -Match '90 min'
+        $iso.l3Handoff.cloudShellBlock | Should -Match 'cp1'
+        $iso.l3Handoff.cloudShellBlock | Should -Match 'Key Vault Administrator'
+        $iso.l3Handoff.cloudShellBlock | Should -Match 'Azure Automation'
+        $iso.l3Handoff.cloudShellBlock | Should -Match 'Azure Bastion'
+        $iso.l3Handoff.cloudShellBlock | Should -Match 'Azure Arc'
+        $iso.l3Handoff.cloudShellBlock | Should -Match 'CAP 6'
+        $iso.l3Handoff.cloudShellBlock | Should -Match 'CAP 7'
+        $iso.l3Handoff.cloudShellBlock | Should -Match 'CAP 8'
+        $checklistText = ($iso.l3Handoff.checklist -join "`n")
+        $checklistText | Should -Match '90 minutes'
+        $checklistText | Should -Match 'Tenant Root'
+        $checklistText | Should -Match 'CAP 8'
 
         # SSRF ArmEndpoint refused
         $rSsrf = & $script:containmentScript -Action Status -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
@@ -1347,7 +1360,13 @@ Describe 'Ghost Trap canary fixture and Stage 3 Snap-Shut (ADR 0047 Track C)' {
         $rA.actionsCompleted[2] | Should -Be 'seal-nsg-attached'
         $rA.actionsCompleted[3] | Should -Be 'vm-tagged-sealed'
         $rA.actionsCompleted[4] | Should -Be 'vm-deallocated'
-        ($rA.l3OperatorChecklist -join "`n") | Should -Match 'Revoke-MgUserSignInSession'
+        $gtChecklist = ($rA.l3OperatorChecklist -join "`n")
+        $gtChecklist | Should -Match 'Revoke-MgUserSignInSession'
+        $gtChecklist | Should -Match 'DART 4582026'
+        $gtChecklist | Should -Match '90 minutes'
+        $gtChecklist | Should -Match 'Key Vault Administrator'
+        $gtChecklist | Should -Match 'Azure Automation'
+        $gtChecklist | Should -Match 'CAP 6'
         $global:AvdTrackCFake.raDeleted | Should -BeTrue
         $global:AvdTrackCFake.deallocated | Should -BeTrue
 
