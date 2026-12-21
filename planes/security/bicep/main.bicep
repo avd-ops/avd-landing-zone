@@ -123,6 +123,24 @@ param enableHoneyHostPool bool = false
 @description('Deploy an opt-in narrow AMA XPath Data Collection Rule collecting Security Event ID 4663 inside canaryDeception (ADR 0047 Gap D Tier 2 Shape 3).')
 param enableInSessionCanaryDcr bool = false
 
+@description('Deploy the opt-in Tier 3 Shape 1 Ghost Trap full-containment canary session host fixture (ADR 0047 Gap D).')
+param enableCanaryGhostTrap bool = false
+
+@description('Dedicated resource group name for the Ghost Trap fixture (must differ from siemResourceGroupName and containmentResourceGroupName).')
+param ghostTrapResourceGroupName string = ''
+
+@description('Ghost Trap entry mode: ModeA (CA-locked canary Entra user + startVMOnConnect) or ModeB (control-plane and Stage 3 timer drill fixture).')
+@allowed([
+  'ModeA'
+  'ModeB'
+])
+param ghostTrapMode string = 'ModeB'
+
+@description('Hard Stage 3 Snap-Shut timer window in minutes (15..30).')
+@minValue(15)
+@maxValue(30)
+param ghostTrapSnapShutMinutes int = 15
+
 @description('Deploy the opt-in deterministic, non-LLM L1 single-host containment module (ADR 0047 Gap A).')
 param enablePreauthorizedContainment bool = false
 
@@ -167,7 +185,12 @@ var deployNearZeroSiem = enableNearZeroSiem && !empty(siemResourceGroupName)
 var targetContainmentRg = !empty(containmentResourceGroupName) ? containmentResourceGroupName : siemResourceGroupName
 var deployCanaryDeception = enableCanaryDeception && !empty(targetContainmentRg)
 var deployPreauthorizedContainment = enablePreauthorizedContainment && !empty(targetContainmentRg)
-var plannedActivityLogAlerts = ((deployNearZeroSiem && enableActivityLogAlerts) ? 4 : 0) + (deployCanaryDeception ? 3 : 0) + ((deployCanaryDeception && enableHoneyHostPool) ? 4 : 0)
+var ghostTrapRgValid = !enableCanaryGhostTrap || (!empty(ghostTrapResourceGroupName) && toLower(ghostTrapResourceGroupName) != toLower(siemResourceGroupName) && toLower(ghostTrapResourceGroupName) != toLower(targetContainmentRg))
+var ghostTrapIsolationGuard = ghostTrapRgValid
+  ? true
+  : fail('enableCanaryGhostTrap=true requires a dedicated ghostTrapResourceGroupName distinct from siemResourceGroupName and containmentResourceGroupName.')
+var deployCanaryGhostTrap = enableCanaryGhostTrap && ghostTrapIsolationGuard
+var plannedActivityLogAlerts = ((deployNearZeroSiem && enableActivityLogAlerts) ? 4 : 0) + (deployCanaryDeception ? 3 : 0) + ((deployCanaryDeception && enableHoneyHostPool) ? 4 : 0) + (deployCanaryGhostTrap ? 3 : 0)
 var unsupportedCandidates = [
   'sentinel'
   'office-activity'
@@ -274,6 +297,18 @@ module preauthorizedContainment 'modules/preauthorized-containment.bicep' = if (
   }
 }
 
+module canaryGhostTrap 'modules/canary-ghost-trap.bicep' = if (deployCanaryGhostTrap) {
+  name: '${namePrefix}-canary-ghost-trap'
+  scope: resourceGroup(ghostTrapResourceGroupName)
+  params: {
+    location: location
+    namePrefix: namePrefix
+    trapMode: ghostTrapMode
+    snapShutMinutes: ghostTrapSnapShutMinutes
+    actionGroupIds: actionGroupIds
+  }
+}
+
 output costProfile string = costProfile
 output cloudProfile string = cloudProfile
 output defenderPlansDeployed bool = deployDefenderPlans
@@ -292,3 +327,5 @@ output honeyHostPoolId string = deployCanaryDeception ? canaryDeception!.outputs
 output inSessionCanaryDcrId string = deployCanaryDeception ? canaryDeception!.outputs.inSessionCanaryDcrId : ''
 output preauthorizedContainmentEnabled bool = deployPreauthorizedContainment
 output quarantineNsgId string = deployPreauthorizedContainment ? preauthorizedContainment!.outputs.quarantineNsgId : ''
+output canaryGhostTrapEnabled bool = deployCanaryGhostTrap
+output ghostTrapHostPoolId string = deployCanaryGhostTrap ? canaryGhostTrap!.outputs.ghostTrapHostPoolId : ''
