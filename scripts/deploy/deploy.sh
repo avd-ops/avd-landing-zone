@@ -288,7 +288,7 @@ az account show >/dev/null 2>&1 || { echo "Run 'az login' first."; exit 1; }
 # subscription never changes the one az has selected. Graph calls (az ad, az rest) read the tenant,
 # and a call given resource --ids already names its subscription.
 arm() {
-  if [[ -n "$SUBSCRIPTION" ]]; then az "$@" --subscription "$SUBSCRIPTION"; else az "$@"; fi
+  if [[ -n "$SUBSCRIPTION" ]]; then az "$@" --subscription "$SUBSCRIPTION" | tr -d '\r'; else az "$@" | tr -d '\r'; fi
 }
 if ! SUB_ID=$(arm account show --query id -o tsv 2>/dev/null) || [[ -z "$SUB_ID" ]]; then
   echo "Subscription not found, or not one this account can use: $SUBSCRIPTION (az account list shows them)." >&2; exit 1
@@ -662,6 +662,7 @@ RG_TTL_TAGS=()
 [[ -n "$EXPIRE_ON_ARG" ]] && RG_TTL_TAGS+=("expire-on=$EXPIRE_ON_ARG")
 if ((${#RG_TTL_TAGS[@]})); then
   while IFS= read -r rg_id; do
+    rg_id=${rg_id%$'\r'}
     [[ -n "$rg_id" ]] || continue
     arm tag update --resource-id "$rg_id" --operation Merge --tags "${RG_TTL_TAGS[@]}" -o none \
       || echo "    Warning: failed to update TTL/batch tags on $rg_id" >&2
