@@ -2552,7 +2552,8 @@ function Get-AvdDeploymentPlan {
   finally {
     foreach ($k in $vars.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
   }
-  $built = ($raw -join "`n") | ConvertFrom-Json -Depth 50
+  $stdoutLines = @($raw | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] })
+  $built = ($stdoutLines -join "`n") | ConvertFrom-Json -Depth 50
   $values = ($built.parametersJson | ConvertFrom-Json -Depth 50 -AsHashtable).parameters
   $template = $built.templateJson | ConvertFrom-Json -Depth 50 -AsHashtable
   $plan = @{}

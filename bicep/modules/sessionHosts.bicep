@@ -109,6 +109,7 @@ module vm 'br/public:avm/res/compute/virtual-machine:0.22.3' = [
           storageAccountType: 'Premium_LRS'
         }
       }
+      #disable-next-line use-secure-value-for-secure-inputs // Non-secret break-glass username; localAdminPassword is @secure()
       adminUsername: localAdminUsername
       adminPassword: localAdminPassword
       nicConfigurations: [

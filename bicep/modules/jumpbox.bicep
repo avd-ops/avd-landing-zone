@@ -92,6 +92,7 @@ module vm 'br/public:avm/res/compute/virtual-machine:0.22.3' = if (!vmExists) {
         storageAccountType: 'StandardSSD_LRS'
       }
     }
+    #disable-next-line use-secure-value-for-secure-inputs // Non-secret break-glass username; adminPassword is @secure()
     adminUsername: adminUsername
     adminPassword: adminPassword
     disablePasswordAuthentication: false
