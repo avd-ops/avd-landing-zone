@@ -1,4 +1,4 @@
-/* avd-ops theme and drawer v3.0.0 (https://avd-ops.dev/, avd-ops/avd-ops site/assets/theme.js). MIT.
+/* avd-ops theme and drawer v3.1.0 (https://avd-ops.dev/, avd-ops/avd-ops site/assets/theme.js). MIT.
    Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
    Load it in <head> without defer: it applies a saved theme and adopter palette before the page paints, then wires
    the shell's theme button (.theme), gear customizer (.customize), first-time setup popover, and menu button (.menu).
@@ -14,32 +14,36 @@
   var PALETTES = {
     teal: {
       name: 'Teal',
-      light: '--accent:#0b7a6e;--accent-hover:#075f56;--on-accent:#ffffff;--accent-soft:#e1f2ef;--accent-line:#a9dbd3;--focus:#0b7a6e;--brand:#1ca998;--shell:#0d1015;--shell-fg:#e8f1f0;--shell-muted:#a3b3b8;--shell-line:#222b31;--shell-hover:#1a2329;',
-      dark: '--accent:#3cc8b4;--accent-hover:#7fe0d2;--on-accent:#06110f;--accent-soft:#0f2e2b;--accent-line:#1f5a52;--focus:#7fe0d2;--brand:#1ca998;--shell:#070a0c;--shell-fg:#e8f1f0;--shell-muted:#93a6ad;--shell-line:#1a2328;--shell-hover:#12191d;'
+      light: '--accent:#0b7a6e;--accent-hover:#075f56;--on-accent:#ffffff;--accent-soft:#e1f2ef;--accent-line:#a9dbd3;--focus:#0b7a6e;--brand:#1ca998;--shell:#ffffff;--shell-fg:#0f1c1e;--shell-muted:#4e5e62;--shell-line:#dae1e2;--shell-hover:#edf1f1;--shell-tag:#0b7a6e;',
+      dark: '--accent:#3cc8b4;--accent-hover:#7fe0d2;--on-accent:#06110f;--accent-soft:#0f2e2b;--accent-line:#1f5a52;--focus:#7fe0d2;--brand:#1ca998;--shell:#070a0c;--shell-fg:#e8f1f0;--shell-muted:#93a6ad;--shell-line:#1a2328;--shell-hover:#12191d;--shell-tag:#1ca998;'
     },
     cobalt: {
       name: 'Cobalt',
-      light: '--accent:#1d4ed8;--accent-hover:#163ca8;--on-accent:#ffffff;--accent-soft:#e4eafb;--accent-line:#b0c2f2;--focus:#1d4ed8;--brand:#2563eb;--shell:#0c1322;--shell-fg:#e8f1f0;--shell-muted:#a1aab4;--shell-line:#2a313e;--shell-hover:#1e2634;',
-      dark: '--accent:#60a5fa;--accent-hover:#98c4fc;--on-accent:#06110f;--accent-soft:#192a3d;--accent-line:#2b486a;--focus:#98c4fc;--brand:#3b82f6;--shell:#070b14;--shell-fg:#e8f1f0;--shell-muted:#9da6b0;--shell-line:#262b33;--shell-hover:#1a2029;'
+      light: '--accent:#1d4ed8;--accent-hover:#163ca8;--on-accent:#ffffff;--accent-soft:#e4eafb;--accent-line:#b0c2f2;--focus:#1d4ed8;--brand:#2563eb;--shell:#ffffff;--shell-fg:#0f1c1e;--shell-muted:#4e5e62;--shell-line:#dae1e2;--shell-hover:#edf1f1;--shell-tag:#1d4ed8;',
+      dark: '--accent:#60a5fa;--accent-hover:#98c4fc;--on-accent:#06110f;--accent-soft:#192a3d;--accent-line:#2b486a;--focus:#98c4fc;--brand:#3b82f6;--shell:#070b14;--shell-fg:#e8f1f0;--shell-muted:#9da6b0;--shell-line:#262b33;--shell-hover:#1a2029;--shell-tag:#60a5fa;'
     },
     slate: {
       name: 'Slate',
-      light: '--accent:#334155;--accent-hover:#273242;--on-accent:#ffffff;--accent-soft:#e7e9eb;--accent-line:#b8bdc4;--focus:#334155;--brand:#475569;--shell:#0f172a;--shell-fg:#e8f1f0;--shell-muted:#a2acb4;--shell-line:#2c3444;--shell-hover:#20293a;',
-      dark: '--accent:#cbd5e1;--accent-hover:#dde4ec;--on-accent:#06110f;--accent-soft:#2c333b;--accent-line:#535c66;--focus:#dde4ec;--brand:#94a3b8;--shell:#090d16;--shell-fg:#e8f1f0;--shell-muted:#9ea6ad;--shell-line:#282c34;--shell-hover:#1c2028;'
+      light: '--accent:#334155;--accent-hover:#273242;--on-accent:#ffffff;--accent-soft:#e7e9eb;--accent-line:#b8bdc4;--focus:#334155;--brand:#475569;--shell:#ffffff;--shell-fg:#0f1c1e;--shell-muted:#4e5e62;--shell-line:#dae1e2;--shell-hover:#edf1f1;--shell-tag:#334155;',
+      dark: '--accent:#cbd5e1;--accent-hover:#dde4ec;--on-accent:#06110f;--accent-soft:#2c333b;--accent-line:#535c66;--focus:#dde4ec;--brand:#94a3b8;--shell:#090d16;--shell-fg:#e8f1f0;--shell-muted:#9ea6ad;--shell-line:#282c34;--shell-hover:#1c2028;--shell-tag:#cbd5e1;'
     },
     forest: {
       name: 'Forest',
-      light: '--accent:#166534;--accent-hover:#114e28;--on-accent:#ffffff;--accent-soft:#e3ede7;--accent-line:#adc9b8;--focus:#166534;--brand:#16a34a;--shell:#0b140e;--shell-fg:#e8f1f0;--shell-muted:#a0aba6;--shell-line:#2a322e;--shell-hover:#1d2621;',
-      dark: '--accent:#4ade80;--accent-hover:#89e9ac;--on-accent:#06110f;--accent-soft:#153425;--accent-line:#225d3f;--focus:#89e9ac;--brand:#22c55e;--shell:#060c08;--shell-fg:#e8f1f0;--shell-muted:#9ca6a1;--shell-line:#252b28;--shell-hover:#191f1c;'
+      light: '--accent:#166534;--accent-hover:#114e28;--on-accent:#ffffff;--accent-soft:#e3ede7;--accent-line:#adc9b8;--focus:#166534;--brand:#16a34a;--shell:#ffffff;--shell-fg:#0f1c1e;--shell-muted:#4e5e62;--shell-line:#dae1e2;--shell-hover:#edf1f1;--shell-tag:#166534;',
+      dark: '--accent:#4ade80;--accent-hover:#89e9ac;--on-accent:#06110f;--accent-soft:#153425;--accent-line:#225d3f;--focus:#89e9ac;--brand:#22c55e;--shell:#060c08;--shell-fg:#e8f1f0;--shell-muted:#9ca6a1;--shell-line:#252b28;--shell-hover:#191f1c;--shell-tag:#4ade80;'
     },
     amber: {
       name: 'Amber',
-      light: '--accent:#9a5b12;--accent-hover:#78470e;--on-accent:#ffffff;--accent-soft:#f3ebe2;--accent-line:#dcc6ac;--focus:#9a5b12;--brand:#d97706;--shell:#14100a;--shell-fg:#e8f1f0;--shell-muted:#a7a6a1;--shell-line:#312f2a;--shell-hover:#25221d;',
-      dark: '--accent:#f59e0b;--accent-hover:#f9c060;--on-accent:#06110f;--accent-soft:#342910;--accent-line:#634510;--focus:#f9c060;--brand:#f59e0b;--shell:#0b0905;--shell-fg:#e8f1f0;--shell-muted:#a1a09b;--shell-line:#2b2a26;--shell-hover:#1e1d19;'
+      light: '--accent:#9a5b12;--accent-hover:#78470e;--on-accent:#ffffff;--accent-soft:#f3ebe2;--accent-line:#dcc6ac;--focus:#9a5b12;--brand:#d97706;--shell:#ffffff;--shell-fg:#0f1c1e;--shell-muted:#4e5e62;--shell-line:#dae1e2;--shell-hover:#edf1f1;--shell-tag:#9a5b12;',
+      dark: '--accent:#f59e0b;--accent-hover:#f9c060;--on-accent:#06110f;--accent-soft:#342910;--accent-line:#634510;--focus:#f9c060;--brand:#f59e0b;--shell:#0b0905;--shell-fg:#e8f1f0;--shell-muted:#a1a09b;--shell-line:#2b2a26;--shell-hover:#1e1d19;--shell-tag:#f59e0b;'
     }
   };
 
   var FONTS = {
+    'grotesk-inter': {
+      name: 'Grotesk + Inter',
+      css: '--display:"Schibsted Grotesk","Segoe UI",system-ui,sans-serif;--body:"Inter","Segoe UI",system-ui,-apple-system,sans-serif;--mono:"IBM Plex Mono",ui-monospace,"Cascadia Mono",SFMono-Regular,Menlo,Consolas,monospace;--wordmark:"Schibsted Grotesk","Segoe UI",system-ui,sans-serif;'
+    },
     'grotesk-plex': {
       name: 'Grotesk + Mono',
       css: '--display:"Schibsted Grotesk","Segoe UI",system-ui,sans-serif;--body:"IBM Plex Mono",ui-monospace,"Cascadia Mono",SFMono-Regular,Menlo,Consolas,monospace;--mono:"IBM Plex Mono",ui-monospace,"Cascadia Mono",SFMono-Regular,Menlo,Consolas,monospace;--wordmark:"Schibsted Grotesk","Segoe UI",system-ui,sans-serif;'
@@ -69,7 +73,7 @@
 
   function applyAdopter(cfg) {
     var el = document.getElementById('avd-ops-adopter-live');
-    if (!cfg || (cfg.presetId === 'teal' && cfg.fontId === 'grotesk-plex' && !cfg.customCss)) {
+    if (!cfg || (cfg.presetId === 'teal' && cfg.fontId === 'grotesk-inter' && !cfg.customCss)) {
       if (el) el.textContent = '';
       return;
     }
@@ -83,7 +87,7 @@
       return;
     }
     var p = PALETTES[cfg.presetId] || PALETTES.teal;
-    var f = FONTS[cfg.fontId] || FONTS['grotesk-plex'];
+    var f = FONTS[cfg.fontId] || FONTS['grotesk-inter'];
     el.textContent = ':root{' + p.light + f.css + '}@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){' + p.dark + '}}:root[data-theme="dark"]{' + p.dark + '}';
   }
 
@@ -129,11 +133,11 @@
   };
 
   window.AvdOpsTheme = {
-    get: function () { return readAdopter() || { presetId: 'teal', fontId: 'grotesk-plex' }; },
+    get: function () { return readAdopter() || { presetId: 'teal', fontId: 'grotesk-inter' }; },
     set: function (cfg) {
       var next = {
         presetId: (cfg && PALETTES[cfg.presetId]) ? cfg.presetId : 'teal',
-        fontId: (cfg && FONTS[cfg.fontId]) ? cfg.fontId : 'grotesk-plex'
+        fontId: (cfg && FONTS[cfg.fontId]) ? cfg.fontId : 'grotesk-inter'
       };
       if (cfg && cfg.customCss) next.customCss = cfg.customCss;
       try { localStorage.setItem(ADOPTER_KEY, JSON.stringify(next)); localStorage.setItem(SETUP_KEY, '1'); } catch (e) { /* storage blocked */ }
@@ -144,7 +148,7 @@
     reset: function () {
       try { localStorage.removeItem(ADOPTER_KEY); localStorage.setItem(SETUP_KEY, '1'); } catch (e) { /* storage blocked */ }
       applyAdopter(null);
-      try { document.dispatchEvent(new CustomEvent('avd-ops-adopter-theme', { detail: { presetId: 'teal', fontId: 'grotesk-plex' } })); } catch (e) { /* old browser */ }
+      try { document.dispatchEvent(new CustomEvent('avd-ops-adopter-theme', { detail: { presetId: 'teal', fontId: 'grotesk-inter' } })); } catch (e) { /* old browser */ }
     }
   };
 
@@ -299,12 +303,22 @@
     var menu = document.querySelector('.shell .menu');
     var side = document.querySelector('.shell .side');
     var backdrop = document.querySelector('.shell .backdrop');
+    var closeBtn = side && side.querySelector('.side-close');
     if (side) {
       var active = side.querySelector('a[aria-current]');
       var el = active && active.parentElement;
       while (el && el !== side) {
         if (el.matches && el.matches('details.side-group')) el.open = true;
         el = el.parentElement;
+      }
+      var tierGroups = side.querySelectorAll('details.side-group.tier-group');
+      for (var t = 0; t < tierGroups.length; t++) {
+        tierGroups[t].addEventListener('toggle', function () {
+          if (!this.open) return;
+          for (var u = 0; u < tierGroups.length; u++) {
+            if (tierGroups[u] !== this && tierGroups[u].open) tierGroups[u].open = false;
+          }
+        });
       }
     }
     if (!menu || !side) return;
@@ -317,24 +331,19 @@
       for (var i = 0; i < behind.length; i++) { if (open) behind[i].setAttribute('inert', ''); else behind[i].removeAttribute('inert'); }
       menu.setAttribute('aria-expanded', open ? 'true' : 'false');
       if (open) {
-        var first = side.querySelector('[aria-current]') || side.querySelector('a');
-        if (first) first.focus();
+        var first = side.querySelector('[aria-current]');
+        var target = (first && first.offsetParent !== null) ? first : (closeBtn || side.querySelector('summary') || side.querySelector('a'));
+        if (target) target.focus();
       } else if (!quiet) {
         menu.focus();
       }
     }
     menu.addEventListener('click', function () { setOpen(!shell.classList.contains('drawer-open')); });
+    if (closeBtn) closeBtn.addEventListener('click', function () { setOpen(false); });
     if (backdrop) backdrop.addEventListener('click', function () { setOpen(false); });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && shell.classList.contains('drawer-open')) setOpen(false);
     });
-    // Closing on a wide screen keeps the side list in place if the window grows while the drawer is open; focus
-    // stays where it was, since the menu button is hidden there.
-    try {
-      window.matchMedia('(min-width: 64.0625rem)').addEventListener('change', function (m) {
-        if (m.matches && shell.classList.contains('drawer-open')) setOpen(false, true);
-      });
-    } catch (e) { /* old browser */ }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);
