@@ -1,4 +1,4 @@
-// Personal project, not for production, as is; not affiliated with the author's employer, Liquidware, ServiceNow or Microsoft.
+// Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 // Optional Virtual Network Gateway(s) for VPN, ExpressRoute, or coexistence, disabled by default to avoid idle cost.
 
 param location string

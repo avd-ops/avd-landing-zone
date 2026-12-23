@@ -1,4 +1,4 @@
-// Personal project, not for production, as is; not affiliated with the author's employer, Liquidware, ServiceNow or Microsoft.
+// Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 // Central Private DNS zones (commercial and usgov) + optional Azure DNS Private Resolver.
 
 @allowed([

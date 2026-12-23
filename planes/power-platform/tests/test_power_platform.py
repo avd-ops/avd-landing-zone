@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 """Offline unit and integration tests for avd-power-platform CRUD, packing, idempotency, and teardown."""
 
 from __future__ import annotations

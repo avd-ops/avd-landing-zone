@@ -7,7 +7,7 @@ Day-2 Power Platform and Power Automate workflow control plane (`avd-power-platf
 > [!WARNING]
 > **Community research project. Use at your own risk. No warranty.**
 >
-> - This is my own personal project, built on my own time **for research and learning**. It is **not affiliated with, endorsed by or supported by my employer**, Liquidware or Microsoft, and it does not represent their views, products or guidance.
+> - This is my own personal project, built on my own time **for research and learning**. It is **not affiliated with, endorsed by or supported by my employer** or Microsoft, and it does not represent their views, products or guidance.
 > - Test it first in a dedicated lab subscription and tenant before using it in production; you are responsible for reviewing the code and validating it for your environment.
 > - It is provided **"as is", without warranty of any kind**, under the [MIT License](LICENSE). You use it at your own risk.
 > - **Contributions and forks are welcome and encouraged.** See [Contributing](#contributing).
@@ -46,4 +46,4 @@ Fork it, open an issue or a pull request. Follow the family guardrails in [AGENT
 
 ## License and disclaimer
 
-[MIT](LICENSE). Community research project, provided as is, use at your own risk, not affiliated with the author's employer, Liquidware or Microsoft.
+[MIT](LICENSE). Community research project, provided as is, use at your own risk, not affiliated with the author's employer or Microsoft.

@@ -1,4 +1,4 @@
-# Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 $ErrorActionPreference = 'Stop'
 
 if (-not (Get-Command -Name 'Describe' -ErrorAction SilentlyContinue)) {

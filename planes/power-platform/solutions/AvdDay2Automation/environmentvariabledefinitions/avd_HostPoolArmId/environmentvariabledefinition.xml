@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft. -->
+<!-- Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. -->
 <environmentvariabledefinition schemaname="avd_HostPoolArmId">
   <defaultvalue>/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-avd-dev/providers/Microsoft.DesktopVirtualization/hostPools/hp-avd-dev</defaultvalue>
   <description default="Azure Resource Manager ID of the target AVD Host Pool">

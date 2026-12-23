@@ -1,4 +1,4 @@
-# Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 <#
 .SYNOPSIS
   Tears down an opt-in operator Enterprise App using object IDs from its run manifest only.

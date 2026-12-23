@@ -1,4 +1,4 @@
-// Personal project, not for production, as is; not affiliated with the author's employer, Liquidware, ServiceNow or Microsoft.
+// Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 // avd-networking: Platform Connectivity control plane (decision 0014), emitting C31 (avd-networking-outputs/v1).
 targetScope = 'resourceGroup'
 

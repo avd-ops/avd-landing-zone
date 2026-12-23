@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 """Validate all JSON templates, contract schemas, and no-leak guardrails in this repository."""
 
 from __future__ import annotations
