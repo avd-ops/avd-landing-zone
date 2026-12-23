@@ -1,4 +1,4 @@
-# Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 # Offline tests for Azure US Government & Microsoft 365 GCC High (usgov) support across
 # Deploy-AvdM365.ps1, Remove-AvdM365.ps1, deploy-m365.sh, and C26 cloud-environments.json.
 Set-StrictMode -Version Latest

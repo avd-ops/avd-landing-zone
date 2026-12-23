@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft. -->
+<!-- Personal project, not for production, as is; not affiliated with the author's employer or Microsoft. -->
 <ImportExportXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <Entities />
   <Roles />

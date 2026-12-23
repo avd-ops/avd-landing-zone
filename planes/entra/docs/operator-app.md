@@ -1,6 +1,6 @@
 # Opt-in Operator Enterprise App (`Initialize-AvdOperatorApp.ps1`)
 
-> Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
+> Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 
 `scripts/Initialize-AvdOperatorApp.ps1` is an **opt-in** bootstrap for lab and CI automation where one-time Privileged Role Administrator or Global Administrator consent is available. Production and split-governance organizations should continue using interactive/PIM-activated admins.
 

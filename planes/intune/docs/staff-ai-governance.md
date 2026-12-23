@@ -1,6 +1,6 @@
 # Staff AI Governance Policy Pack (Opt-In, Plane B)
 
-> Community research project. Use at your own risk. No warranty. Personal project, not for production, provided "as is", and not affiliated with, endorsed by, or supported by the author's employer, Liquidware, ServiceNow, or Microsoft.
+> Community research project. Use at your own risk. No warranty. Personal project, not for production, provided "as is", and not affiliated with, endorsed by, or supported by the author's employer or Microsoft.
 
 This guide covers the two optional, off-by-default Microsoft Intune Settings Catalog profiles implementing Plane B of `avd-ops` Decision 0057 (staff AI governance on Windows 11 Enterprise multi-session AVD hosts):
 

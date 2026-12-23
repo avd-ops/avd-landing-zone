@@ -1,6 +1,6 @@
 # Endpoint Security Policies & Control-Plane Boundary
 
-> Personal project, not for production, as is, not affiliated with the author's employer, Liquidware or Microsoft.
+> Personal project, not for production, as is, not affiliated with the author's employer or Microsoft.
 
 `avd-intune` delivers declarative Microsoft Defender endpoint security policies for Azure Virtual Desktop (AVD) session hosts and Windows 365 Cloud PCs using Intune Settings Catalog JSON templates and platform assignment filters.
 

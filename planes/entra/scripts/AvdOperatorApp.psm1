@@ -1,4 +1,4 @@
-# Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 <#
 .SYNOPSIS
   Pure helpers and guardrails for the opt-in avd-ops operator Enterprise App bootstrap.

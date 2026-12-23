@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Personal project, not for production, as is; not affiliated with the author's employer, Liquidware or Microsoft.
+# Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
 """Offline unit tests for avd-entra control plane scripts and contract validator."""
 
 from __future__ import annotations

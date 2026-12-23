@@ -1,6 +1,6 @@
 # Threat model: avd-landing-zone
 
-> **Personal project, not for production, provided as is, and not affiliated with the author's employer, Liquidware or Microsoft.**
+> **Personal project, not for production, provided as is, and not affiliated with the author's employer or Microsoft.**
 
 This document records the assets, trust boundaries, identities, and top threats for `avd-landing-zone` (tracked in [`avd-ops#49`](https://github.com/avd-ops/avd-ops/issues/49) and the family [security review map](https://avd-ops.dev/security.html)). Every mitigation points to the file or test in this repo that enforces it.
 
