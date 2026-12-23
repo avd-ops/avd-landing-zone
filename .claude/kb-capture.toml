@@ -1,10 +1,10 @@
 # Knowledge capture for this repo (avd-second-brain decision 0013), read by scripts/kb/capture_check.py.
-# This repo has no knowledge base of its own: its lessons go to avd-second-brain's KB, and a PR
+# This repo has no knowledge base of its own: its lessons go to avd-ops/avd-ops docs/knowledge/ (ADR 0056), and a PR
 # that changes code links the lesson there with a `KB: <link>` line in its body, or carries the
 # `no-kb` label and a `No KB entry: <reason>` line. AVD pilot through 2026-10-31, review 2026-11-01.
 
 capture_hook = "block"
-kb_repos = ["avd-ops/avd-second-brain"]
+kb_repos = ["avd-ops/avd-ops"]
 
 # Auto-merge for low-risk PRs (avd-second-brain decision 0015), read by scripts/kb/auto_merge.py through the
 # kb-auto-merge workflow. Off until the owner has turned on "Allow auto-merge" and the ruleset;
