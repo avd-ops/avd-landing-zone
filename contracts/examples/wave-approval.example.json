@@ -1,0 +1,11 @@
+{
+  "$schema": "../schemas/wave-approval.schema.json",
+  "schema": "avd-wave-approval/v1",
+  "wavePlanSha256": "8f1c441b72ba540b354ac25ea62d6ed5647b8ca27ead1894610eec264684b85e",
+  "approvedUtc": "2026-12-23T07:05:00Z",
+  "waveIds": [
+    "wave-00"
+  ],
+  "batchApproval": "go batch wave00-example $2.06",
+  "maxRetries": 2
+}

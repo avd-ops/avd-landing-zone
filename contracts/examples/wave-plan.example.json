@@ -1,0 +1,30 @@
+{
+  "schema": "avd-wave-plan/v1",
+  "estate": "est-2540bffa",
+  "engagement": "eng-2026-11-a7f3",
+  "generatedUtc": "2026-12-23T07:00:00Z",
+  "manifestSha256": "6f76c725a6b5e5a2b7baf95908032009d37081af537fe977a224a72488744914",
+  "constraints": {
+    "affinity": "enforce",
+    "bandwidth": "enforce",
+    "capacity": "enforce",
+    "stampReady": "enforce"
+  },
+  "waves": [
+    {
+      "id": "wave-00",
+      "ring": "canary",
+      "stampId": "stamp-01",
+      "targetPoolId": "tp-01",
+      "sourcePoolId": "hp-ac5fc5e3",
+      "groupIds": [
+        "grp-01"
+      ],
+      "userCount": 5,
+      "profilePath": "path-1-fresh-kfm",
+      "estimatedDeltaSyncHours": 0.5,
+      "status": "ready-to-cut-over",
+      "warnings": []
+    }
+  ]
+}
