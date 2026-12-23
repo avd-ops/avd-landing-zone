@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "avd-wave-approval/v1: owner approval of one exact avd-wave-plan/v1 file",
+  "description": "Landing-zone-owned approval record sitting next to the C29 wave plan it approves. wavePlanSha256 binds to the wave plan file's exact bytes, batchApproval requires the exact 'go batch <id> $<total>' string (never bare 'go'), and maxRetries is bounded to 0..2.",
+  "type": "object",
+  "required": [
+    "schema",
+    "wavePlanSha256",
+    "approvedUtc",
+    "waveIds",
+    "batchApproval",
+    "maxRetries"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schema": {
+      "const": "avd-wave-approval/v1"
+    },
+    "wavePlanSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "approvedUtc": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "waveIds": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^wave-[0-9]{2,3}$"
+      }
+    },
+    "batchApproval": {
+      "type": "string",
+      "pattern": "^go batch [a-z0-9][a-z0-9-]{2,63} \\$[0-9]+(\\.[0-9]{2})?$"
+    },
+    "maxRetries": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2
+    }
+  }
+}
