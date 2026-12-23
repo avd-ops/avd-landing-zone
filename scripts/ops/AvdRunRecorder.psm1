@@ -43,12 +43,13 @@ function Get-AvdGuardStoreName {
 }
 
 function Get-AvdRunRecord {
-  # run.json (avd-run-record/v1) when a run starts: no files yet, teardown not started.
+  # run.json (avd-run-record/v2) when a run starts: no files yet, teardown not started.
   [CmdletBinding()]
   param(
     [Parameter(Mandatory)][string] $RunId,
     [string] $UseCase = 'landing-zone',
     [Parameter(Mandatory)][string] $Commit,
+    [string] $BatchId,
     [string] $Entry,
     [string] $Region,
     [datetime] $Started = [datetime]::UtcNow,
@@ -56,7 +57,7 @@ function Get-AvdRunRecord {
     [hashtable] $Extension
   )
   $r = [ordered]@{
-    schema   = 'avd-run-record/v1'
+    schema   = 'avd-run-record/v2'
     runId    = $RunId
     useCase  = $UseCase
     level    = 'private'
@@ -66,6 +67,7 @@ function Get-AvdRunRecord {
     files    = @()
     teardown = [ordered]@{ status = 'not-started'; logs = $TeardownLogs }
   }
+  if ($BatchId) { $r.batchId = $BatchId }
   if ($Entry) { $r.producer.entry = $Entry }
   if ($Region) { $r.region = $Region }
   if ($Extension) { $r.extensions = [ordered]@{ $UseCase = $Extension } }

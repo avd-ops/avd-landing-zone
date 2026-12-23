@@ -1,13 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://assess.avd-ops.dev/schemas/avd-run-record/v1.json",
-  "title": "avd-run-record/v1: one recorded run (run.json)",
-  "description": "Contract C17 (docs/contracts.md). The envelope of a run folder runs/<runId>/: what ran, who produced it, every file with its hashes and verified copies, and how teardown ended. Shared by every family repo that records a run; a use case adds its own fields under extensions.<useCase> and is listed in contracts/run-use-cases.json. Within v1 changes are additive and readers ignore what they don't know. Private level by default: secrets never, tenant names and IDs only in level private.",
+  "$id": "https://assess.avd-ops.dev/schemas/avd-run-record/v2.json",
+  "title": "avd-run-record/v2: one recorded run (run.json)",
+  "description": "Contract C17 (docs/contracts.md). The envelope of a run folder runs/<runId>/: what ran, who produced it, every file with its hashes and verified copies, explicit batchId for replication gating, and how teardown ended. Shared by every family repo that records a run; a use case adds its own fields under extensions.<useCase> and is listed in contracts/run-use-cases.json. Within v2 changes are additive and readers ignore what they don't know. Private level by default: secrets never, tenant names and IDs only in level private.",
   "type": "object",
   "required": ["schema", "runId", "useCase", "level", "producer", "started", "files"],
   "properties": {
-    "schema": { "const": "avd-run-record/v1" },
+    "schema": { "const": "avd-run-record/v2" },
     "runId": { "$ref": "#/$defs/runId" },
+    "batchId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,63}$", "description": "Explicit deployment batch identifier shared by runs executed in the same ephemeral sandbox batch." },
     "useCase": { "$ref": "#/$defs/useCase" },
     "level": { "enum": ["private", "public"], "description": "private: secrets removed, tenant names and IDs kept; only in the operator's run store or private companion repo. public: also passed the public redaction; may go to public repos and issues." },
     "producer": {
