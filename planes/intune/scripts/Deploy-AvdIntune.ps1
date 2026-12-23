@@ -14,6 +14,7 @@ param(
     [Parameter()][ValidateSet('anc', 'mhn')][string]$Win365NetworkMode = '',
     [Parameter()][ValidateSet('enterprise', 'frontlineDedicated', 'frontlineShared')][string]$Win365ProvisioningMode = 'enterprise',
     [Parameter()][switch]$IncludeGpuProfile,
+    [Parameter()][switch]$IncludeStaffAiGovernance,
     [Parameter()][switch]$SyncApps,
     [Parameter()][string]$AppsOutputPath = './evergreen-apps-resolved.json',
     [Parameter()][switch]$DryRun,
@@ -623,6 +624,9 @@ $allSettingsCatalogFiles = @(Get-ChildItem -Path $settingsCatalogDir -Filter '*.
 $settingsCatalogFiles = @()
 foreach ($scf in $allSettingsCatalogFiles) {
     if (-not $IncludeGpuProfile.IsPresent -and $scf.Name -eq 'avd-gpu-graphics-encoding.json') {
+        continue
+    }
+    if (-not $IncludeStaffAiGovernance.IsPresent -and $scf.Name -in @('avd-staff-ai-edge-lockdown.json', 'avd-staff-ai-tenant-restrictions-v2.json')) {
         continue
     }
     $scfObj = Get-Content -LiteralPath $scf.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
