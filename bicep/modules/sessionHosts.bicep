@@ -110,6 +110,8 @@ module vm 'br/public:avm/res/compute/virtual-machine:0.22.3' = [
         }
       }
       #disable-next-line use-secure-value-for-secure-inputs // Non-secret break-glass username; localAdminPassword is @secure()
+      // Non-secret break-glass username passed to AVM module parameter marked @secure() in Bicep 0.50+.
+      #disable-next-line use-secure-value-for-secure-inputs
       adminUsername: localAdminUsername
       adminPassword: localAdminPassword
       nicConfigurations: [

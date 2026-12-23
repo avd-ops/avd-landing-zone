@@ -71,6 +71,8 @@ module vault 'br/public:avm/res/key-vault/vault:0.14.2' = {
       }
     ]
     #disable-next-line use-secure-value-for-secure-inputs no-secure-values-in-insecure-inputs // baseSecrets intentionally pairs plain break-glass username and deterministic canary placeholder with @secure() localAdminPassword
+    // Array combines non-secret username/canary metadata with @secure() password; AVM parameter is typed @secure() in Bicep 0.50+.
+    #disable-next-line use-secure-value-for-secure-inputs
     secrets: concat(baseSecrets, tripwireSecrets)
     roleAssignments: [
       {
