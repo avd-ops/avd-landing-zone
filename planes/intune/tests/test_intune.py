@@ -998,9 +998,13 @@ $resolver = {{
         trv2_raw = (PROFILES_DIR / "settings-catalog" / "avd-staff-ai-tenant-restrictions-v2.json").read_text(encoding="utf-8")
         trv2_settings_raw = json.dumps(json.loads(trv2_raw)["settings"])
         for expected in (
+            "payloadcloudid",
             "payloadtenantid",
             "payloadpolicyid",
             "enforcefirewall_0",
+            "payloadhostnamesid",
+            "payloadsubdomainsupportedhostnamesid",
+            "payloadiprangesid",
             "device_vendor_msft_policy_config_admx_terminalserver_ts_client_clipboard_1",
         ):
             self.assertIn(expected, trv2_settings_raw)
