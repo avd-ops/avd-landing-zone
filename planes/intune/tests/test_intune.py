@@ -973,6 +973,63 @@ $resolver = {{
         self.assertIn("device.operatingSystemSKU", isolated["rule"])
         self.assertNotIn("device.osSku", isolated["rule"])
 
+    def test_staff_ai_governance_profiles_opt_in_only(self) -> None:
+        self.assertEqual(validate.run_validation(), [])
+        expected_files = {
+            "avd-staff-ai-edge-lockdown.json",
+            "avd-staff-ai-tenant-restrictions-v2.json",
+        }
+        for fname in sorted(expected_files):
+            profile_path = PROFILES_DIR / "settings-catalog" / fname
+            self.assertTrue(profile_path.is_file(), f"Missing {fname}")
+            raw = profile_path.read_text(encoding="utf-8")
+            data = json.loads(raw)
+            self.assertIn("avd-multisession", data.get("targetFilters", []))
+            self.assertNotIn("physical-desktop", data.get("targetFilters", []))
+            self.assertEqual(validate.scan_text_for_leaks(raw, fname), [])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            entra_path = tmp_path / "entra-manifest.json"
+            entra_path.write_text(json.dumps(SAMPLE_ENTRA_MANIFEST), encoding="utf-8")
+
+            default_out = tmp_path / "default-intune.json"
+            default_run = tmp_path / "default-run.json"
+            proc_default = subprocess.run(
+                [
+                    "pwsh", "-NoProfile", "-File", str(SCRIPTS_DIR / "Deploy-AvdIntune.ps1"),
+                    "-EntraManifestPath", str(entra_path),
+                    "-OutputPath", str(default_out),
+                    "-RunManifestPath", str(default_run),
+                    "-DryRun",
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc_default.returncode, 0, proc_default.stderr + proc_default.stdout)
+            default_manifest = json.loads(default_out.read_text(encoding="utf-8"))
+            self.assertEqual(len(default_manifest["settingsCatalogProfiles"]), 5)
+            default_sources = {r["sourceFile"] for r in json.loads(default_run.read_text(encoding="utf-8"))["resources"]}
+            self.assertTrue(expected_files.isdisjoint(default_sources))
+
+            optin_out = tmp_path / "optin-intune.json"
+            optin_run = tmp_path / "optin-run.json"
+            proc_optin = subprocess.run(
+                [
+                    "pwsh", "-NoProfile", "-File", str(SCRIPTS_DIR / "Deploy-AvdIntune.ps1"),
+                    "-EntraManifestPath", str(entra_path),
+                    "-OutputPath", str(optin_out),
+                    "-RunManifestPath", str(optin_run),
+                    "-IncludeStaffAiGovernance",
+                    "-DryRun",
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc_optin.returncode, 0, proc_optin.stderr + proc_optin.stdout)
+            optin_manifest = json.loads(optin_out.read_text(encoding="utf-8"))
+            self.assertEqual(len(optin_manifest["settingsCatalogProfiles"]), 7)
+            optin_sources = {r["sourceFile"] for r in json.loads(optin_run.read_text(encoding="utf-8"))["resources"]}
+            self.assertTrue(expected_files.issubset(optin_sources))
+
 
 if __name__ == "__main__":
     unittest.main()
