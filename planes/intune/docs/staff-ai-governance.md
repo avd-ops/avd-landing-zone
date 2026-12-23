@@ -28,8 +28,8 @@ Replace these neutral placeholders in a private copy (or tenant override) before
 | File | Setting | Placeholder | Replace with |
 |---|---|---|---|
 | `avd-staff-ai-edge-lockdown.json` | `RestrictSigninToPattern` | `.*@contoso\.com$` | Regex matching your verified Entra domain(s), with literal dots escaped and end anchored |
-| `avd-staff-ai-tenant-restrictions-v2.json` | `trv2_payload` (`TenantId`) | `<tenant-id>` | Your home Entra directory (tenant) ID |
-| `avd-staff-ai-tenant-restrictions-v2.json` | `trv2_payload` (`PolicyId`) | `<policy-id>` | Your Entra cross-tenant access policy ID configured to block the consumer MSA tenant |
+| `avd-staff-ai-tenant-restrictions-v2.json` | `payloadtenantid` | `<tenant-id>` | Your home Entra directory (tenant) ID |
+| `avd-staff-ai-tenant-restrictions-v2.json` | `payloadpolicyid` | `<policy-id>` | Your Entra cross-tenant access policy ID configured to block the consumer MSA tenant |
 
 Do **not** commit real tenant IDs, policy IDs, or private domains to a public repository.
 
@@ -37,7 +37,12 @@ Do **not** commit real tenant IDs, policy IDs, or private domains to a public re
 
 ### 1. Tenant Restrictions v2 (TRv2) firewall protection
 
-Per Microsoft Learn (`Policy CSP - TenantRestrictions`, checked 2026-12-22): **do not enable TRv2 firewall protection unless an App Control for Business policy that tags applications is already deployed to target devices.** Enabling firewall protection without app tagging prevents all applications from reaching Microsoft endpoints. These templates intentionally leave firewall protection disabled and configure only the client-side `TenantRestrictions.admx` (`trv2_payload`) policy.
+Per Microsoft Learn (`Policy CSP - TenantRestrictions`, checked 2026-12-22): **do not enable TRv2 firewall protection unless an App Control for Business policy that tags applications is already deployed to target devices.** Enabling firewall protection without app tagging prevents all applications from reaching Microsoft endpoints. These templates explicitly set `device_vendor_msft_policy_config_tenantrestrictions_configuretenantrestrictions_enforcefirewall` to `_0` (off) and configure the structured `payloadtenantid` and `payloadpolicyid` Settings Catalog child settings verified live against Microsoft Graph (`2026-12-23`).
+
+### 1a. Live Graph Settings Catalog schema notes (verified `2026-12-23`)
+
+- **`DnsOverHttpsMode` (`avd-staff-ai-edge-lockdown.json`):** Lives under `microsoft_edgev83diff~policy~microsoft_edge_dnsoverhttpsmode` (not `microsoft_edge~policy~...`) and uses a `ChoiceSettingInstance` child (`..._dnsoverhttpsmode_off`).
+- **Clipboard & Screen Capture Protection:** Built-in Intune Settings Catalog enforces `device_vendor_msft_policy_config_admx_terminalserver_ts_client_clipboard` (`_1`, full clipboard disable). AVD-specific `fEnableScreenCaptureProtection = 1` and directional clipboard (`SCClipLevel = 0`, server-to-client disabled) are not exposed under those names in the built-in Settings Catalog DB; deploy them by importing `terminalserver-avd.admx` into Intune Administrative Templates, GPO, Custom OMA-URI, or golden image registry policy (`HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services`).
 
 ### 2. Audit-first App Control for Business (WDAC) allowlist for AVD SxS
 
