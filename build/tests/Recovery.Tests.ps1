@@ -13,7 +13,7 @@ BeforeAll {
     if ($Copied) { foreach ($f in $files) { $f.copies = @(@{ target = 'github'; verifiedAt = '2026-10-20T00:00:00Z'; sha256 = ('c' * 64) }) } }
     $ext = @{ kind = $Kind; tier = $Tier }
     if ($Outcome) { $ext.outcome = $Outcome; $ext.measured = @{ rpoMinutes = 300; rtoMinutes = 42 } }
-    @{ schema = 'avd-run-record/v1'; runId = "run-20261020-0000-$($Kind.Substring(0,1))$([int]$HoursAgo)".PadRight(22, 'x').Substring(0, 22); useCase = 'recovery'; level = 'private'
+    @{ schema = 'avd-run-record/v2'; runId = "run-20261020-0000-$($Kind.Substring(0,1))$([int]$HoursAgo)".PadRight(22, 'x').Substring(0, 22); useCase = 'recovery'; level = 'private'
       started = $script:now.AddHours(-$HoursAgo).ToString('o'); files = $files; extensions = @{ recovery = $ext } }
   }
   function Get-Verdict([hashtable] $Extra = @{}) {

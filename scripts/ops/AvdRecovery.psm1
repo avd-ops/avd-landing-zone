@@ -55,7 +55,7 @@ function Get-AvdDeployedCommit {
 
 function Get-AvdRecoveryRun {
   <#
-    The recovery runs in a set of run.json records (avd-run-record/v1, use case 'recovery'): kind,
+    The recovery runs in a set of run.json records (avd-run-record/v2, use case 'recovery'): kind,
     start, tier, items, measurements, and whether every file has a copy read back against the manifest
     (D3). Records of other use cases are left out. Newest first.
   #>
