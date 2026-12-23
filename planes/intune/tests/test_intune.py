@@ -988,6 +988,25 @@ $resolver = {{
             self.assertNotIn("physical-desktop", data.get("targetFilters", []))
             self.assertEqual(validate.scan_text_for_leaks(raw, fname), [])
 
+        edge_raw = (PROFILES_DIR / "settings-catalog" / "avd-staff-ai-edge-lockdown.json").read_text(encoding="utf-8")
+        self.assertIn(
+            "device_vendor_msft_policy_config_microsoft_edgev83diff~policy~microsoft_edge_dnsoverhttpsmode_dnsoverhttpsmode_off",
+            edge_raw,
+        )
+        self.assertNotIn("microsoft_edge~policy~microsoft_edge_dnsoverhttpsmode", edge_raw)
+
+        trv2_raw = (PROFILES_DIR / "settings-catalog" / "avd-staff-ai-tenant-restrictions-v2.json").read_text(encoding="utf-8")
+        trv2_settings_raw = json.dumps(json.loads(trv2_raw)["settings"])
+        for expected in (
+            "payloadtenantid",
+            "payloadpolicyid",
+            "enforcefirewall_0",
+            "device_vendor_msft_policy_config_admx_terminalserver_ts_client_clipboard_1",
+        ):
+            self.assertIn(expected, trv2_settings_raw)
+        self.assertNotIn("trv2_payload", trv2_settings_raw)
+        self.assertNotIn("fenablescreencaptureprotection", trv2_settings_raw.lower())
+
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             entra_path = tmp_path / "entra-manifest.json"
