@@ -5,7 +5,7 @@
   "name": "avd-ops/avd-landing-zone",
   "documentNamespace": "https://github.com/avd-ops/avd-landing-zone/sbom/spdx-2.3",
   "creationInfo": {
-    "created": "2026-12-22T18:01:22Z",
+    "created": "2026-12-24T19:34:47Z",
     "creators": [
       "Organization: avd-ops",
       "Tool: avd-ops-sbom-generator-1.1.0"
@@ -150,9 +150,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-actions-upload-pages-artifact-v5.0.0--fc324d354710",
+      "SPDXID": "SPDXRef-Package-actions-upload-pages-artifact-v5.0.1--184611a94951",
       "name": "actions/upload-pages-artifact",
-      "versionInfo": "v5.0.0 (fc324d354710)",
+      "versionInfo": "v5.0.1 (184611a94951)",
       "downloadLocation": "https://github.com/actions/upload-pages-artifact",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -162,7 +162,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:github/actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9"
+          "referenceLocator": "pkg:github/actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf"
         }
       ]
     },
@@ -184,9 +184,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-avd-ops-avd-ops-main--636583d80597",
+      "SPDXID": "SPDXRef-Package-avd-ops-avd-ops-main--579d561ab6e3",
       "name": "avd-ops/avd-ops",
-      "versionInfo": "main (636583d80597)",
+      "versionInfo": "main (579d561ab6e3)",
       "downloadLocation": "https://github.com/avd-ops/avd-ops",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -196,41 +196,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:github/avd-ops/avd-ops@636583d805976b950acbd2b28c88bcb159135a58"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-Package-avd-ops-avd-ops-main--d71de0ce129b",
-      "name": "avd-ops/avd-ops",
-      "versionInfo": "main (d71de0ce129b)",
-      "downloadLocation": "https://github.com/avd-ops/avd-ops",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:github/avd-ops/avd-ops@d71de0ce129b77e33610b4c9f25d18b5c0371ada"
-        }
-      ]
-    },
-    {
-      "SPDXID": "SPDXRef-Package-avd-ops-avd-second-brain-8545639a4ac5--8545639a4ac5",
-      "name": "avd-ops/avd-second-brain",
-      "versionInfo": "8545639a4ac5",
-      "downloadLocation": "https://github.com/avd-ops/avd-second-brain",
-      "filesAnalyzed": false,
-      "licenseConcluded": "NOASSERTION",
-      "licenseDeclared": "NOASSERTION",
-      "copyrightText": "NOASSERTION",
-      "externalRefs": [
-        {
-          "referenceCategory": "PACKAGE-MANAGER",
-          "referenceType": "purl",
-          "referenceLocator": "pkg:github/avd-ops/avd-second-brain@8545639a4ac56429b7e9142fec1b63987cb0f5ad"
+          "referenceLocator": "pkg:github/avd-ops/avd-ops@579d561ab6e31aa2ffb881c1b62384de6c42bfe9"
         }
       ]
     },
@@ -328,7 +294,7 @@
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
     {
-      "spdxElementId": "SPDXRef-Package-actions-upload-pages-artifact-v5.0.0--fc324d354710",
+      "spdxElementId": "SPDXRef-Package-actions-upload-pages-artifact-v5.0.1--184611a94951",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
@@ -338,17 +304,7 @@
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
     {
-      "spdxElementId": "SPDXRef-Package-avd-ops-avd-ops-main--636583d80597",
-      "relationshipType": "BUILD_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-avd-ops-avd-ops-main--d71de0ce129b",
-      "relationshipType": "BUILD_DEPENDENCY_OF",
-      "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
-    },
-    {
-      "spdxElementId": "SPDXRef-Package-avd-ops-avd-second-brain-8545639a4ac5--8545639a4ac5",
+      "spdxElementId": "SPDXRef-Package-avd-ops-avd-ops-main--579d561ab6e3",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
