@@ -955,3 +955,135 @@ Describe 'Get-AvdSandboxBatchStatus.ps1 and alphanumeric batchId' {
     $routesIdx | Should -BeGreaterThan $runGzIdx
   }
 }
+
+Describe 'Invoke-Bash MSYS2 path-conversion guard' {
+  BeforeAll {
+    $root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
+    $script:BatchScriptPath = Join-Path $root 'scripts/ops/Invoke-AvdSandboxBatch.ps1'
+    $script:BatchAst = [System.Management.Automation.Language.Parser]::ParseFile($script:BatchScriptPath, [ref]$null, [ref]$null)
+    $script:InvokeBashAst = $script:BatchAst.Find({
+        param($n)
+        $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-Bash'
+      }, $true)
+    if (-not $script:InvokeBashAst) { throw 'Could not find Invoke-Bash function AST in Invoke-AvdSandboxBatch.ps1.' }
+    . ([scriptblock]::Create(($script:InvokeBashAst.Extent.Text -replace '^function\s+Invoke-Bash\b', 'function script:Invoke-Bash')))
+  }
+
+  It 'returns 0 for empty or whitespace scripts without spawning bash' {
+    Invoke-Bash $TestDrive '' | Should -Be 0
+    Invoke-Bash $TestDrive "   `r`n  " | Should -Be 0
+  }
+
+  It 'propagates exit codes and enforces timeouts' {
+    Invoke-Bash $TestDrive 'exit 0' | Should -Be 0
+    Invoke-Bash $TestDrive 'exit 7' | Should -Be 7
+    Invoke-Bash $TestDrive 'sleep 10' -TimeoutMinutes 0.005 | Should -Be 124
+  }
+
+  It 'resolves a relative working directory against the current location' {
+    $relDir = Join-Path $TestDrive 'rel-workdir'
+    New-Item -ItemType Directory -Force -Path $relDir | Out-Null
+    Push-Location $TestDrive
+    try {
+      $code = Invoke-Bash 'rel-workdir' 'printf ok > marker.txt'
+      $code | Should -Be 0
+      Test-Path (Join-Path $relDir 'marker.txt') | Should -BeTrue
+      Get-Content (Join-Path $relDir 'marker.txt') -Raw | Should -Be 'ok'
+    }
+    finally {
+      Pop-Location
+    }
+  }
+
+  It 'does not mutate caller MSYS_NO_PATHCONV or MSYS2_ARG_CONV_EXCL environment variables' {
+    $hadConv = Test-Path Env:MSYS_NO_PATHCONV
+    $prevConv = $env:MSYS_NO_PATHCONV
+    $hadExcl = Test-Path Env:MSYS2_ARG_CONV_EXCL
+    $prevExcl = $env:MSYS2_ARG_CONV_EXCL
+    try {
+      Remove-Item Env:MSYS_NO_PATHCONV -ErrorAction SilentlyContinue
+      Remove-Item Env:MSYS2_ARG_CONV_EXCL -ErrorAction SilentlyContinue
+      Invoke-Bash $TestDrive 'exit 0' | Should -Be 0
+      Test-Path Env:MSYS_NO_PATHCONV | Should -BeFalse
+      Test-Path Env:MSYS2_ARG_CONV_EXCL | Should -BeFalse
+
+      $env:MSYS_NO_PATHCONV = 'keep-conv'
+      $env:MSYS2_ARG_CONV_EXCL = 'keep-excl'
+      Invoke-Bash $TestDrive 'exit 0' | Should -Be 0
+      $env:MSYS_NO_PATHCONV | Should -Be 'keep-conv'
+      $env:MSYS2_ARG_CONV_EXCL | Should -Be 'keep-excl'
+    }
+    finally {
+      if ($hadConv) { $env:MSYS_NO_PATHCONV = $prevConv } else { Remove-Item Env:MSYS_NO_PATHCONV -ErrorAction SilentlyContinue }
+      if ($hadExcl) { $env:MSYS2_ARG_CONV_EXCL = $prevExcl } else { Remove-Item Env:MSYS2_ARG_CONV_EXCL -ErrorAction SilentlyContinue }
+    }
+  }
+
+  It 'guards MSYS_NO_PATHCONV=1 and MSYS2_ARG_CONV_EXCL=* under $IsWindows in the AST without mutating $env:' {
+    $winIf = $script:InvokeBashAst.Find({
+        param($n)
+        $n -is [System.Management.Automation.Language.IfStatementAst] -and
+        $n.Clauses[0].Item1.Find({
+            param($v)
+            $v -is [System.Management.Automation.Language.VariableExpressionAst] -and $v.VariablePath.UserPath -eq 'IsWindows'
+          }, $true) -and
+        $n.Clauses[0].Item2.Extent.Text -match 'MSYS_NO_PATHCONV'
+      }, $true)
+    $winIf | Should -Not -BeNullOrEmpty
+
+    $assignments = @($winIf.Clauses[0].Item2.FindAll({
+          param($a)
+          $a -is [System.Management.Automation.Language.AssignmentStatementAst]
+        }, $true))
+    ($assignments | Where-Object { $_.Left.Extent.Text -match "Environment\['MSYS_NO_PATHCONV'\]" -and $_.Right.Extent.Text -eq "'1'" }).Count | Should -Be 1
+    ($assignments | Where-Object { $_.Left.Extent.Text -match "Environment\['MSYS2_ARG_CONV_EXCL'\]" -and $_.Right.Extent.Text -eq "'*'" }).Count | Should -Be 1
+
+    $envMutations = @($script:InvokeBashAst.FindAll({
+          param($a)
+          $a -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+          $a.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+          $a.Left.VariablePath.DriveName -eq 'env'
+        }, $true))
+    $envMutations.Count | Should -Be 0
+  }
+
+  It 'passes MSYS_NO_PATHCONV=1 and MSYS2_ARG_CONV_EXCL=* to Git Bash on Windows without path mangling' -Skip:(-not $IsWindows) {
+    $hadConv = Test-Path Env:MSYS_NO_PATHCONV
+    $prevConv = $env:MSYS_NO_PATHCONV
+    $hadExcl = Test-Path Env:MSYS2_ARG_CONV_EXCL
+    $prevExcl = $env:MSYS2_ARG_CONV_EXCL
+    Remove-Item Env:MSYS_NO_PATHCONV -ErrorAction SilentlyContinue
+    Remove-Item Env:MSYS2_ARG_CONV_EXCL -ErrorAction SilentlyContinue
+    try {
+      $probePs1 = Join-Path $TestDrive 'probe-arg.ps1'
+      @'
+param([string] $Id)
+Write-Output $Id
+'@ | Set-Content -LiteralPath $probePs1 -Encoding utf8NoBOM
+
+      $outFile = Join-Path $TestDrive 'msys-probe.txt'
+      $expectedId = "/subscriptions/$script:Sub/resourceGroups/rg-test"
+      $pwshExe = (Get-Process -Id $PID).Path -replace '\\', '/'
+      $probePs1Posix = $probePs1 -replace '\\', '/'
+      $outFilePosix = $outFile -replace '\\', '/'
+      $bashScript = @"
+{
+  printf 'MSYS_NO_PATHCONV=%s\n' "`${MSYS_NO_PATHCONV:-}"
+  printf 'MSYS2_ARG_CONV_EXCL=%s\n' "`${MSYS2_ARG_CONV_EXCL:-}"
+  "$pwshExe" -NoProfile -File "$probePs1Posix" "$expectedId"
+} > "$outFilePosix"
+"@
+      Invoke-Bash $TestDrive $bashScript | Should -Be 0
+      $lines = Get-Content -LiteralPath $outFile
+      $lines | Should -Contain 'MSYS_NO_PATHCONV=1'
+      $lines | Should -Contain 'MSYS2_ARG_CONV_EXCL=*'
+      $lines | Should -Contain $expectedId
+      Test-Path Env:MSYS_NO_PATHCONV | Should -BeFalse
+      Test-Path Env:MSYS2_ARG_CONV_EXCL | Should -BeFalse
+    }
+    finally {
+      if ($hadConv) { $env:MSYS_NO_PATHCONV = $prevConv } else { Remove-Item Env:MSYS_NO_PATHCONV -ErrorAction SilentlyContinue }
+      if ($hadExcl) { $env:MSYS2_ARG_CONV_EXCL = $prevExcl } else { Remove-Item Env:MSYS2_ARG_CONV_EXCL -ErrorAction SilentlyContinue }
+    }
+  }
+}

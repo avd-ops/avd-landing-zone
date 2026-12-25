@@ -290,8 +290,20 @@ function Invoke-Bash([string] $Dir, [string] $Script, [double] $TimeoutMinutes =
     $gitBash = @("$env:ProgramFiles\Git\bin\bash.exe", "$env:ProgramFiles\Git\usr\bin\bash.exe") | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
     if ($gitBash) { $bashExe = $gitBash }
   }
+  $psi = [System.Diagnostics.ProcessStartInfo]::new($bashExe)
+  if (-not [string]::IsNullOrWhiteSpace($Dir)) {
+    $psi.WorkingDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Dir)
+  }
+  $psi.UseShellExecute = $false
+  $psi.ArgumentList.Add('-e')
+  $psi.ArgumentList.Add($file)
+  if ($IsWindows) {
+    $psi.Environment['MSYS_NO_PATHCONV'] = '1'
+    $psi.Environment['MSYS2_ARG_CONV_EXCL'] = '*'
+  }
+  $p = $null
   try {
-    $p = Start-Process -FilePath $bashExe -ArgumentList '-e', $file -WorkingDirectory $Dir -NoNewWindow -PassThru
+    $p = [System.Diagnostics.Process]::Start($psi)
     $ms = if ($TimeoutMinutes -gt 0) { [int][math]::Min([int]::MaxValue, $TimeoutMinutes * 60000) } else { -1 }
     if (-not $p.WaitForExit($ms)) {
       Write-Host ("    Step passed its limit of {0:N0} minutes; stopping it." -f $TimeoutMinutes) -ForegroundColor Red
@@ -301,7 +313,10 @@ function Invoke-Bash([string] $Dir, [string] $Script, [double] $TimeoutMinutes =
     $p.WaitForExit()
     $p.ExitCode
   }
-  finally { Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue }
+  finally {
+    if ($p) { $p.Dispose() }
+    Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
+  }
 }
 function Save-Keep {
   <#
