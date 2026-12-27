@@ -1,0 +1,56 @@
+# avd-landing-zone: Maintenance-mode AVD landing zone and control-plane overlays
+
+> Maintenance-mode cloud-native Azure Virtual Desktop Bicep landing zone, Cloud Shell lab harness, legacy deployment portal, and optional non-Azure control-plane overlays (`planes/`).
+
+Part of [avd-ops](https://avd-ops.dev/), the open toolkit for Azure Virtual Desktop. Personal community research project, provided "as is" under the MIT License without warranty of any kind, not for production use, and not affiliated with, endorsed by, or supported by the author's employer or Microsoft.
+
+**Status (ADR 0053):** This repository is in **maintenance mode**. [`Azure/FederalAVD`](https://github.com/Azure/FederalAVD) is now the default upstream greenfield Bicep deployer for `avd-ops` (served via the `https://avd-ops.app/deploy/` stepper). `avd-landing-zone` remains maintained for lab validation, its legacy deployment portal, and optional non-Azure `planes/` overlays (`entra`, `intune`, `m365`, `power-platform`, and `security`).
+
+## Documentation
+
+- [README](README.md): Overview, maintenance-mode notice, quick start, repo layout, and entry points
+- [Architecture](docs/architecture.md): Subscription layout, traffic flows, identity, and RBAC model
+- [Deploy guide](docs/deploy.md): Prerequisites, Bicep deployment, post-deployment steps, scaling, and teardown
+- [Design decisions](docs/design-decisions.md): Opinionated design choices and comparison with Microsoft LZA and `Azure/FederalAVD`
+- [Operations guide](docs/operations.md): Cloud Shell preflight (`-Fix`), demo host pool, Well-Architected review, and cleanup
+- [Sandbox runs](docs/sandbox-runs.md): Spend-gated Cloud Shell sandbox batches, cost caps, and teardown evidence
+- [Threat model](docs/threat-model.md): Assets, trust boundaries, identities, and tested mitigations
+- [Images guide](docs/images.md): Golden image Compute Gallery and monthly image build workflow
+- [CI guide](docs/ci.md): Validation, PSRule, Pester, and OIDC deployment pipelines
+- [Gotchas](docs/gotchas.md): Real-run findings and platform caveats
+- [Out of scope](docs/out-of-scope.md): Explicit boundaries of this landing zone
+
+## Bicep and deployment scripts
+
+- [Main Bicep template](bicep/main.bicep): Subscription-scope greenfield cloud-native AVD landing zone template
+- [Demo Bicep template](bicep/demo/main.bicep): Demo host pool and session host template inside a deployed landing zone
+- [Images Bicep template](bicep/images/main.bicep): Golden image gallery and Azure Image Builder template
+- [Dev parameter file](parameters/dev.bicepparam): Development environment parameter file (reads placeholder/env values)
+- [Lab parameter file](parameters/lab.bicepparam): Lab environment parameter file
+- [Deploy script](scripts/deploy/deploy.sh): Provider registration, feature checks, lookups, what-if, and deployment wrapper
+- [Readiness preflight](scripts/ops/Test-AvdLandingZoneReadiness.ps1): Pre-deployment and post-deployment Cloud Shell readiness checker (`-Fix`)
+
+## Control-plane overlays (`planes/`)
+
+- [Entra plane](planes/entra/README.md): Security groups, Conditional Access baselines, and Entra Kerberos overlay
+- [Intune plane](planes/intune/README.md): Intune policy-as-code, enrollment, assignment filters, and Windows 365 overlay
+- [M365 plane](planes/m365/README.md): OneDrive KFM, Teams VDI, and Microsoft 365 Apps baselines
+- [Networking plane](planes/networking/README.md): Optional Hub VNet, Azure Firewall, Private DNS, and hybrid egress overlays
+- [Platform plane](planes/platform/README.md): Serverless alert paging and platform lock recovery helpers
+- [Power Platform plane](planes/power-platform/README.md): Power Platform DLP baseline and governance overlay
+- [Security plane](planes/security/README.md): AVD security posture, near-zero SIEM, and pre-authorized L1 containment overlay
+
+## Contracts and portal
+
+- [Contract pins](contracts/PINS.json): Pinned contract manifest metadata
+- [Control planes map](contracts/control-planes.json): Multi-plane control-plane registry
+- [Cloud environments](contracts/cloud-environments.json): Supported cloud environment definitions
+- [Fact register](contracts/fact-register.json): Pinned `C15` fact register
+- [Target state schema](contracts/schemas/target-state.schema.json): Target-state manifest schema (`C14`)
+- [Wave plan schema](contracts/schemas/wave-plan.schema.json): Migration wave plan schema
+- [Legacy deployment portal](site/portal/index.html): Static Cloud Shell deployment portal (`avd-ops.github.io/avd-landing-zone/portal/`)
+- [Portal docs](site/portal/README.md): Architecture and offline testing notes for the deployment portal
+- [Contributing](CONTRIBUTING.md): Contribution rules, pre-commit secret scan, and local test suite
+- [Changelog](CHANGELOG.md): Release history and merged change log
+- [Security](SECURITY.md): Security policy and vulnerability reporting
+- [License](LICENSE): MIT License
