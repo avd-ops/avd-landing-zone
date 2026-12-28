@@ -1,5 +1,7 @@
 #requires -Version 7.2
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
 .SYNOPSIS
   After teardown: prove the run's resources are gone and close its record (docs/sandbox-runs.md).
@@ -9,6 +11,30 @@
   baseline taken when the run started. Anything new is a leftover: the record stays 'leftovers'
   and the script exits 1. Run it again after cleaning up. Resource groups kept on purpose (for
   the next run) are named with -Keep; they're recorded as kept and their cost becomes standing.
+
+.PARAMETER Sandbox
+  Sandbox label (`^[a-z0-9-]+$`) owning the open spend run.
+
+.PARAMETER RunId
+  Specific run ID to close; defaults to the sandbox's current open run.
+
+.PARAMETER Keep
+  Regex matching resource groups intentionally kept in place after the run.
+
+.PARAMETER SubscriptionId
+  Target sandbox subscription ID.
+
+.PARAMETER RunStoreSubscriptionId
+  Central run store subscription ID when separated from `-SubscriptionId`.
+
+.PARAMETER ExcludeResourceGroup
+  Resource group names excluded from leftover comparison.
+
+.PARAMETER RecordsPath
+  Local records cache directory.
+
+.PARAMETER Local
+  Read and write records on local disk only without syncing the Azure run store.
 
 .EXAMPLE
   ./scripts/ops/Stop-AvdSpendRun.ps1 -Sandbox lab

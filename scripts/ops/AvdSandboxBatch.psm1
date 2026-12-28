@@ -1,5 +1,7 @@
 #requires -Version 7.2
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
   Sandbox batches: pure functions for queue items, batches, the approval and the runner's stop and
   resume rules (docs/sandbox-runs.md, decision 0020). Nothing here calls Azure or GitHub; the

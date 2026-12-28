@@ -4,6 +4,7 @@
 // whose runner died is still torn down at its deadline. Basic SKU: jobs bill past the 500 free
 // minutes a month per subscription; each firing takes a few minutes.
 // Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+// SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark/infra/guard/.
 
 param location string
 param tags object

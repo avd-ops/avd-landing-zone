@@ -1,5 +1,7 @@
 #requires -Version 7.2
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
 .SYNOPSIS
   Publishes the results of a finished sandbox batch group to the private companion queue and back
@@ -17,6 +19,39 @@
 
   Idempotent: records reportedAt in results-<Group>.json once published so a second invocation skips
   already-reported groups unless -Force is passed.
+
+.PARAMETER BatchId
+  Batch ID (for example `b20261021-1700`) to report.
+
+.PARAMETER Group
+  Batch group ID (for example `G1`).
+
+.PARAMETER RecordsPath
+  Local records cache directory.
+
+.PARAMETER SubscriptionId
+  Target sandbox subscription ID for resolving the run store when `-RunStoreSubscriptionId` is omitted.
+
+.PARAMETER RunStoreSubscriptionId
+  Central run store subscription ID when separated from `-SubscriptionId`.
+
+.PARAMETER PrivateRepo
+  Private companion repository (`owner/repo`) holding the sandbox-run queue issues.
+
+.PARAMETER Local
+  Read and write records on local disk only without syncing the Azure run store.
+
+.PARAMETER CloseInitiatingIssue
+  Close the initiating repository issue when its verification test passed.
+
+.PARAMETER OutPath
+  Optional file path to write the generated result report JSON.
+
+.PARAMETER Force
+  Publish again even if `results-<Group>.json` already records `reportedAt`.
+
+.PARAMETER DryRun
+  Build and print the report without calling GitHub.
 
 .EXAMPLE
   ./scripts/ops/Publish-AvdSandboxResult.ps1 -BatchId b20261021-1700 -Group G1 -PrivateRepo $env:AVD_PRIVATE_REPO

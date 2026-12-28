@@ -1,4 +1,6 @@
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
 .SYNOPSIS
   The deadline teardown for a sandbox batch group (decision 0021): runs once, at the group's
@@ -28,6 +30,30 @@
   No modules: ARM and Blob REST with tokens from the managed identity endpoint (or
   Get-AzAccessToken in Cloud Shell). Written for Windows PowerShell 5.1, the Automation sandbox
   default: no PowerShell 7-only syntax (build/lessons/0011).
+
+.PARAMETER SubscriptionId
+  Target Azure subscription ID containing the batch resource groups.
+
+.PARAMETER StorageAccount
+  Run store storage account name (`avdlzruns...`) holding the batch results blob.
+
+.PARAMETER ResultsBlob
+  Blob path in the `records` container for the group's `results-G<n>.json` file.
+
+.PARAMETER BatchId
+  Sandbox batch ID (`bYYYYMMDD-HHMM` or `bYYYYMMDD-<alnum>`).
+
+.PARAMETER Group
+  Batch group ID (for example `G1`).
+
+.PARAMETER ResourceGroupPrefix
+  Landing-zone resource group prefix (`rg-<prefix>-<env>-`) targeted for deadline teardown.
+
+.PARAMETER Action
+  Teardown action when the group has not closed cleanly (`Delete` or `Deallocate`).
+
+.PARAMETER WaitMinutes
+  Maximum minutes to wait for resource group deletions to complete before writing `deadline-<group>.json`.
 
 .EXAMPLE
   ./scripts/automation/Invoke-AvdSandboxDeadline.ps1 -SubscriptionId $sub -StorageAccount avdlzruns0a1b2c3d4e5f `

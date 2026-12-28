@@ -1,5 +1,7 @@
 #requires -Version 7.2
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
 .SYNOPSIS
   Sets up the run store once per subscription: durable storage for recorded runs
@@ -28,6 +30,48 @@
       Checked with the GitHub CLI when it is signed in (gh auth login, device code).
 
   Supports -WhatIf: the checks run, nothing is deployed.
+
+.PARAMETER Location
+  Azure region for the run store (defaults to `$env:AVD_LOCATION`).
+
+.PARAMETER TeardownLogs
+  Log retention action for teardown (`Keep`, `Ask`, or `Delete`).
+
+.PARAMETER PrivateRepo
+  Private companion repository (`owner/repo`; defaults to `$env:AVD_PRIVATE_REPO`).
+
+.PARAMETER AcceptDefenderCharge
+  Acknowledge monthly Defender for Storage billing if the plan is enabled on the subscription.
+
+.PARAMETER NoActivityLogExport
+  Skip configuring Activity Log export to the run store.
+
+.PARAMETER NoDeadlineTeardown
+  Omit the Automation account deadline teardown (`aa-avdlz-runs`).
+
+.PARAMETER DeadlineRunbookUri
+  Raw URI of `Invoke-AvdSandboxDeadline.ps1` at a commit or tag (defaults to `$env:AVD_DEADLINE_RUNBOOK_URI`).
+
+.PARAMETER RunnerPrincipalId
+  Object ID of `id-avdlz-runner` when wiring the central run store or target subscriptions.
+
+.PARAMETER Guard
+  Deploy the guard resource group (`rg-avdlz-guard`, approvals store, `id-avdlz-runner`, `aa-avdlz-guard`).
+
+.PARAMETER GuardRunbookUri
+  Raw URI of `Invoke-AvdDetachedGuardStop.ps1` at a commit or tag (defaults to `$env:AVD_GUARD_RUNBOOK_URI`).
+
+.PARAMETER GuardPrincipalId
+  Object ID of `aa-avdlz-guard` managed identity when binding target subscriptions without `-Guard`.
+
+.PARAMETER DeadlinePrincipalId
+  Object ID of `aa-avdlz-runs` managed identity when binding cross-subscription deadline access.
+
+.PARAMETER TargetSubscriptionId
+  One or more target sandbox subscription IDs to bind with `bicep/recorder/runner-target.bicep`.
+
+.PARAMETER SubscriptionId
+  Subscription ID hosting the run store (or guard resources when `-Guard` is set).
 
 .EXAMPLE
   ./scripts/ops/Initialize-AvdRunStore.ps1 -Location northcentralus -PrivateRepo <owner>/<repo>

@@ -1,6 +1,7 @@
 // =====================================================================
 // Run store for the run recorder (build/specs/run-recorder-spec.md section 6.3)
 // Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+// SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark/infra/guard/.
 //
 // Durable log storage for one subscription, set up once by
 // scripts/ops/Initialize-AvdRunStore.ps1 and reused by every recorded run.

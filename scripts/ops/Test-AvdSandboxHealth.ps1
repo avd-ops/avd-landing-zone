@@ -1,5 +1,7 @@
 #requires -Version 7.2
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
 .SYNOPSIS
   Is the sandbox ready to spend? Read-only checks before a run or a batch group starts, each
@@ -19,6 +21,39 @@
   Invoke-AvdSandboxBatch.ps1 runs it before a group starts.
 
   Exit 0 healthy, 1 a check failed. -JsonPath also writes the results as JSON.
+
+.PARAMETER NamePrefix
+  Landing-zone name prefix (`2..8` alphanumeric characters, defaults to `avdlz`).
+
+.PARAMETER Environment
+  Deployment environment (`dev`, `test`, or `prod`).
+
+.PARAMETER BatchId
+  Optional batch ID context for the health check.
+
+.PARAMETER MonthlyCap
+  Monthly sandbox spend cap in USD (defaults to `$env:SPEND_MONTHLY_CAP`).
+
+.PARAMETER RunCap
+  Per-run spend cap in USD (defaults to `$env:SPEND_RUN_CAP`).
+
+.PARAMETER Estimate
+  Optional estimated run cost in USD to validate against `-RunCap`.
+
+.PARAMETER NeedsRunStore
+  Require the run store storage account and Automation account to be present and reachable.
+
+.PARAMETER SubscriptionId
+  Target sandbox subscription ID.
+
+.PARAMETER RunStoreSubscriptionId
+  Central run store subscription ID when separated from `-SubscriptionId`.
+
+.PARAMETER JsonPath
+  Optional output file path for machine-readable JSON check results.
+
+.PARAMETER Fix
+  Install missing PowerShell modules (`CurrentUser` scope) if needed.
 
 .EXAMPLE
   ./scripts/ops/Test-AvdSandboxHealth.ps1 -MonthlyCap 150 -RunCap 25 -Estimate 2.75

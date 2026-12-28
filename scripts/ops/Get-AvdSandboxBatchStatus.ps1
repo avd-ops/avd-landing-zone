@@ -1,5 +1,7 @@
 #requires -Version 7.2
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
 .SYNOPSIS
   Where your sandbox batches stand: approved or not, each group's outcome, open spend runs, and the
@@ -8,6 +10,30 @@
 .DESCRIPTION
   Read-only. Pulls your records from the run store first (or reads -RecordsPath with -Local), so a
   new Cloud Shell session sees what the last one wrote.
+
+.PARAMETER BatchId
+  Optional batch ID filter (`bYYYYMMDD-HHMM` or `bYYYYMMDD-<alnum>`).
+
+.PARAMETER SubscriptionId
+  Target sandbox subscription ID for resolving the run store when `-RunStoreSubscriptionId` is omitted.
+
+.PARAMETER RunStoreSubscriptionId
+  Central run store subscription ID (defaults to `$env:AVD_RUNSTORE_SUBSCRIPTION_ID`).
+
+.PARAMETER GuardSubscriptionId
+  Guard subscription ID for detached batch status checks (defaults to `$env:AVD_GUARD_SUBSCRIPTION_ID`).
+
+.PARAMETER RecordsPath
+  Local records cache directory.
+
+.PARAMETER Local
+  Read records from local disk only without pulling from the Azure run store.
+
+.PARAMETER Json
+  Emit machine-readable JSON status output.
+
+.PARAMETER Fix
+  Install missing PowerShell modules (`CurrentUser` scope) if needed.
 
 .EXAMPLE
   ./scripts/ops/Get-AvdSandboxBatchStatus.ps1
