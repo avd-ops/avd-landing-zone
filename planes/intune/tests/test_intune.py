@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import tempfile
@@ -532,14 +533,22 @@ $summary = & '{SCRIPTS_DIR / "Remove-AvdIntune.ps1"}' `
     def test_c26_cloud_environments_contract_matches_avd_assess(self) -> None:
         c26_path = ROOT / "contracts" / "cloud-environments.json"
         self.assertTrue(c26_path.is_file(), "contracts/cloud-environments.json must exist")
-        c26 = json.loads(c26_path.read_text(encoding="utf-8"))
+        raw_bytes = c26_path.read_bytes()
+        self.assertEqual(
+            hashlib.sha256(raw_bytes).hexdigest(),
+            "0228685c84a8ae85c886c7f14a0698deefca3bf9c7215c246e090e5f738a269c",
+        )
+        c26 = json.loads(raw_bytes.decode("utf-8"))
         self.assertEqual(c26["schema"], "avd-cloud-environments/v1")
         self.assertEqual(c26["clouds"]["commercial"]["graphEndpoint"], "https://graph.microsoft.com")
         self.assertEqual(c26["clouds"]["usgov"]["graphEndpoint"], "https://graph.microsoft.us")
         self.assertEqual(c26["clouds"]["usgov"]["entraEnvironment"], "USGov")
-        self.assertFalse(c26["clouds"]["usgov"]["capabilities"]["win365MicrosoftHostedNetwork"])
+        self.assertTrue(c26["clouds"]["usgov"]["capabilities"]["win365MicrosoftHostedNetwork"])
         self.assertTrue(c26["clouds"]["usgov"]["capabilities"]["win365AzureNetworkConnection"])
-        self.assertFalse(c26["clouds"]["usgov"]["capabilities"]["win365Frontline"])
+        self.assertTrue(c26["clouds"]["usgov"]["capabilities"]["win365Frontline"])
+        self.assertTrue(c26["clouds"]["usgov"]["capabilities"]["win365Supported"])
+        self.assertFalse(c26["clouds"]["usgov"]["capabilities"]["win365RequiresAnc"])
+        self.assertTrue(c26["clouds"]["usgov"]["capabilities"]["win365CrossCloudAnc"])
 
     def test_usgov_deploy_routes_to_graph_microsoft_us_and_deploys_itar_cui_lockdown(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -650,8 +659,8 @@ $uris | ConvertTo-Json | Set-Content -LiteralPath '{uris_path}' -Encoding UTF8
             self.assertNotEqual(proc_mismatch.returncode, 0)
             self.assertIn("Cloud boundary mismatch", proc_mismatch.stderr + proc_mismatch.stdout)
 
-            # 2. Win365 in usgov without ANC fails closed
-            proc_no_anc = subprocess.run(
+            # 2. Win365 in usgov supports MHN without requiring an ANC per synced C26 capabilities
+            proc_mhn = subprocess.run(
                 [
                     "pwsh",
                     "-NoProfile",
@@ -666,17 +675,21 @@ $uris | ConvertTo-Json | Set-Content -LiteralPath '{uris_path}' -Encoding UTF8
                     "-Cloud",
                     "usgov",
                     "-IncludeWin365",
+                    "-Win365NetworkMode",
+                    "mhn",
                     "-DryRun",
                 ],
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            self.assertNotEqual(proc_no_anc.returncode, 0)
-            self.assertIn("Azure Network Connection", proc_no_anc.stderr + proc_no_anc.stdout)
+            self.assertEqual(proc_mhn.returncode, 0, proc_mhn.stderr + proc_mhn.stdout)
+            mhn_manifest = json.loads((tmp_path / "out2.json").read_text(encoding="utf-8"))
+            self.assertEqual(mhn_manifest["cloud"], "usgov")
+            self.assertEqual(len(mhn_manifest["win365"]["provisioningPolicyIds"]), 1)
 
-            # 3. Win365 in usgov with MHN fails closed
-            proc_mhn = subprocess.run(
+            # 3. Win365 in usgov supports Frontline Shared per synced C26 capabilities
+            proc_fl = subprocess.run(
                 [
                     "pwsh",
                     "-NoProfile",
@@ -691,21 +704,21 @@ $uris | ConvertTo-Json | Set-Content -LiteralPath '{uris_path}' -Encoding UTF8
                     "-Cloud",
                     "usgov",
                     "-IncludeWin365",
-                    "-Win365NetworkMode",
-                    "mhn",
-                    "-Win365AncId",
-                    "00000000-0000-0000-0000-000000000999",
+                    "-Win365ProvisioningMode",
+                    "frontlineShared",
                     "-DryRun",
                 ],
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            self.assertNotEqual(proc_mhn.returncode, 0)
-            self.assertIn("Microsoft Hosted Network (MHN) is not supported", proc_mhn.stderr + proc_mhn.stdout)
+            self.assertEqual(proc_fl.returncode, 0, proc_fl.stderr + proc_fl.stdout)
+            fl_manifest = json.loads((tmp_path / "out3.json").read_text(encoding="utf-8"))
+            self.assertEqual(fl_manifest["cloud"], "usgov")
+            self.assertEqual(len(fl_manifest["win365"]["provisioningPolicyIds"]), 1)
 
-            # 4. Win365 in usgov with Frontline Shared fails closed
-            proc_fl = subprocess.run(
+            # 4. Win365 in usgov accepts explicit -Win365AncId and attaches domainJoinConfigurations
+            proc_anc = subprocess.run(
                 [
                     "pwsh",
                     "-NoProfile",
@@ -720,8 +733,8 @@ $uris | ConvertTo-Json | Set-Content -LiteralPath '{uris_path}' -Encoding UTF8
                     "-Cloud",
                     "usgov",
                     "-IncludeWin365",
-                    "-Win365ProvisioningMode",
-                    "frontlineShared",
+                    "-Win365NetworkMode",
+                    "anc",
                     "-Win365AncId",
                     "00000000-0000-0000-0000-000000000999",
                     "-DryRun",
@@ -730,8 +743,10 @@ $uris | ConvertTo-Json | Set-Content -LiteralPath '{uris_path}' -Encoding UTF8
                 text=True,
                 check=False,
             )
-            self.assertNotEqual(proc_fl.returncode, 0)
-            self.assertIn("Frontline", proc_fl.stderr + proc_fl.stdout)
+            self.assertEqual(proc_anc.returncode, 0, proc_anc.stderr + proc_anc.stdout)
+            anc_manifest = json.loads((tmp_path / "out4.json").read_text(encoding="utf-8"))
+            self.assertEqual(anc_manifest["cloud"], "usgov")
+            self.assertEqual(len(anc_manifest["win365"]["provisioningPolicyIds"]), 1)
 
     def test_usgov_cloud_ps1_suite_passes(self) -> None:
         proc = subprocess.run(

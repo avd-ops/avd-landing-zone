@@ -1,8 +1,45 @@
 # Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
+
+<#
+.SYNOPSIS
+Removes Intune and Windows 365 policies previously created by Deploy-AvdIntune.ps1.
+
+.DESCRIPTION
+Reads intune-run-manifest.json and deletes only resources marked created=true whose displayName starts with
+the manifest stampPrefix, enforcing cloud, tenant, strict GUID resource ID, and -DiscardLastCopy guards.
+
+.PARAMETER RunManifestPath
+Path to intune-run-manifest.json emitted by Deploy-AvdIntune.ps1.
+
+.PARAMETER Cloud
+Target cloud environment ('commercial' or 'usgov').
+
+.PARAMETER TenantId
+Optional Entra tenant ID to pin Graph and Az contexts against intune-run-manifest.json.
+
+.PARAMETER ComplianceProfile
+Optional compliance profile override ('standard' or 'itar-cui').
+
+.PARAMETER DiscardLastCopy
+Required explicit confirmation flag before deleting Intune resources.
+
+.PARAMETER DryRun
+Simulate Graph DELETE operations without mutating Intune.
+
+.PARAMETER FilterDeleteMaxAttempts
+Maximum retry attempts when deleting assignment filters hits Intune 5001 eventual consistency.
+
+.PARAMETER FilterDeleteRetryDelaySeconds
+Base delay in seconds between assignment filter delete retries.
+
+.PARAMETER GraphInvoker
+Optional scriptblock invoker used for offline unit testing.
+#>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
     [Parameter()][string]$RunManifestPath = './intune-run-manifest.json',
     [Parameter()][ValidateSet('commercial', 'usgov')][string]$Cloud = 'commercial',
+    [Parameter()][string]$TenantId = '',
     [Parameter()][ValidateSet('standard', 'itar-cui')][string]$ComplianceProfile = '',
     [Parameter()][switch]$DiscardLastCopy,
     [Parameter()][switch]$DryRun,
@@ -37,8 +74,10 @@ function Assert-AvdCloudContextMatch {
     param(
         [Parameter(Mandatory)][object]$CloudEnv,
         [Parameter(Mandatory)][string]$TargetCloud,
+        [Parameter()][string]$ExpectedTenantId = '',
         [Parameter()][bool]$SkipSessionCheck = $false
     )
+    $normalizedExpectedTenant = if (-not [string]::IsNullOrWhiteSpace($ExpectedTenantId)) { $ExpectedTenantId.Trim() } else { '' }
     $getAzCtxCmd = Get-Item -LiteralPath 'Function:Get-AzContext' -ErrorAction SilentlyContinue
     if ($null -eq $getAzCtxCmd -and -not $SkipSessionCheck -and $null -ne (Get-Module -Name 'Az.Accounts')) {
         $getAzCtxCmd = Get-Command 'Get-AzContext' -ErrorAction SilentlyContinue
@@ -49,6 +88,12 @@ function Assert-AvdCloudContextMatch {
             $activeAzEnv = [string]$azCtx.Environment.Name
             if (-not [string]::IsNullOrWhiteSpace($activeAzEnv) -and $activeAzEnv -ne [string]$CloudEnv.psEnvironmentName) {
                 throw "Cloud boundary mismatch: active Az PowerShell environment is '$activeAzEnv', but target cloud '$TargetCloud' requires '$($CloudEnv.psEnvironmentName)'."
+            }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($normalizedExpectedTenant) -and $null -ne $azCtx -and $null -ne $azCtx.PSObject.Properties['Tenant'] -and $null -ne $azCtx.Tenant -and $null -ne $azCtx.Tenant.PSObject.Properties['Id']) {
+            $activeAzTenant = [string]$azCtx.Tenant.Id
+            if (-not [string]::IsNullOrWhiteSpace($activeAzTenant) -and $activeAzTenant.Trim() -ne $normalizedExpectedTenant) {
+                throw "Tenant boundary mismatch: active Az PowerShell tenant is '$activeAzTenant', but target tenant '$normalizedExpectedTenant' is pinned."
             }
         }
     }
@@ -64,6 +109,12 @@ function Assert-AvdCloudContextMatch {
                 throw "Cloud boundary mismatch: active MgGraph environment is '$activeMgEnv', but target cloud '$TargetCloud' requires '$($CloudEnv.entraEnvironment)' (Connect-MgGraph -Environment $($CloudEnv.entraEnvironment))."
             }
         }
+        if (-not [string]::IsNullOrWhiteSpace($normalizedExpectedTenant) -and $null -ne $mgCtx -and $null -ne $mgCtx.PSObject.Properties['TenantId']) {
+            $activeMgTenant = [string]$mgCtx.TenantId
+            if (-not [string]::IsNullOrWhiteSpace($activeMgTenant) -and $activeMgTenant.Trim() -ne $normalizedExpectedTenant) {
+                throw "Tenant boundary mismatch: active MgGraph tenant is '$activeMgTenant', but target tenant '$normalizedExpectedTenant' is pinned (Connect-MgGraph -TenantId $normalizedExpectedTenant)."
+            }
+        }
     }
     if (Test-Path -LiteralPath 'Alias:Invoke-GraphRequest') {
         Remove-Item -LiteralPath 'Alias:Invoke-GraphRequest' -Force -ErrorAction SilentlyContinue
@@ -73,8 +124,10 @@ function Assert-AvdCloudContextMatch {
 function Initialize-IntuneGraphSession {
     param(
         [Parameter(Mandatory)][object]$CloudEnv,
-        [Parameter()][bool]$IncludeWin365Scopes = $false
+        [Parameter()][bool]$IncludeWin365Scopes = $false,
+        [Parameter()][string]$ExpectedTenantId = ''
     )
+    $normalizedExpectedTenant = if (-not [string]::IsNullOrWhiteSpace($ExpectedTenantId)) { $ExpectedTenantId.Trim() } else { '' }
     $requiredScopes = @(
         'Organization.Read.All',
         'DeviceManagementServiceConfig.ReadWrite.All',
@@ -111,6 +164,15 @@ function Initialize-IntuneGraphSession {
                 break
             }
         }
+        if (-not $needsConnect -and -not [string]::IsNullOrWhiteSpace($normalizedExpectedTenant)) {
+            $activeTenant = if ($null -ne $mgCtx.PSObject.Properties['TenantId']) { ([string]$mgCtx.TenantId).Trim() } else { '' }
+            if (-not [string]::IsNullOrWhiteSpace($activeTenant) -and $activeTenant -ne $normalizedExpectedTenant) {
+                throw "Tenant boundary mismatch: active MgGraph tenant is '$activeTenant', but target tenant '$normalizedExpectedTenant' is pinned (Connect-MgGraph -TenantId $normalizedExpectedTenant)."
+            }
+            if ([string]::IsNullOrWhiteSpace($activeTenant)) {
+                $needsConnect = $true
+            }
+        }
     }
 
     if ($needsConnect) {
@@ -118,8 +180,23 @@ function Initialize-IntuneGraphSession {
         if ($null -eq $connectMgCmd) {
             return $false
         }
-        & $connectMgCmd -Environment ([string]$CloudEnv.entraEnvironment) -Scopes $requiredScopes -NoWelcome | Out-Null
+        $connectParams = @{
+            Environment = [string]$CloudEnv.entraEnvironment
+            Scopes      = $requiredScopes
+            NoWelcome   = $true
+        }
+        if (-not [string]::IsNullOrWhiteSpace($normalizedExpectedTenant)) {
+            $connectParams['TenantId'] = $normalizedExpectedTenant
+        }
+        & $connectMgCmd @connectParams | Out-Null
         $mgCtx = if ($null -ne $getMgCtxCmd) { & $getMgCtxCmd -ErrorAction SilentlyContinue } else { $null }
+    }
+
+    if ($null -ne $mgCtx -and -not [string]::IsNullOrWhiteSpace($normalizedExpectedTenant)) {
+        $postConnectTenant = if ($null -ne $mgCtx.PSObject.Properties['TenantId']) { ([string]$mgCtx.TenantId).Trim() } else { '' }
+        if ($postConnectTenant -ne $normalizedExpectedTenant) {
+            throw "Tenant boundary mismatch: active MgGraph tenant is '$postConnectTenant', but target tenant '$normalizedExpectedTenant' is pinned."
+        }
     }
 
     return [bool]($null -ne $mgCtx)
@@ -145,7 +222,8 @@ function Invoke-GraphDeleteRequest {
         [Parameter()][bool]$IsDryRun = $false,
         [Parameter()][scriptblock]$CustomInvoker = $null,
         [Parameter()][string]$GraphResource = '',
-        [Parameter()][bool]$UseMgGraph = $script:UseMgGraph
+        [Parameter()][bool]$UseMgGraph = ([bool](Get-Variable -Name 'UseMgGraph' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)),
+        [Parameter()][bool]$RequireMgGraph = $false
     )
     if ($null -ne $CustomInvoker) {
         return (& $CustomInvoker 'DELETE' $Uri $null)
@@ -155,6 +233,9 @@ function Invoke-GraphDeleteRequest {
     }
     if ($UseMgGraph) {
         return (Invoke-MgGraphRequest -Method 'DELETE' -Uri $Uri -OutputType 'PSObject' -ErrorAction 'Stop')
+    }
+    if ($RequireMgGraph -or $Uri -match '/virtualEndpoint/') {
+        throw 'Win365 Graph operations require Microsoft.Graph (Connect-MgGraph); az rest fallback is disabled.'
     }
     $azArgs = @('rest', '--method', 'DELETE', '--uri', $Uri)
     if (-not [string]::IsNullOrWhiteSpace($GraphResource)) {
@@ -197,11 +278,29 @@ if (-not [string]::IsNullOrWhiteSpace($manifestCloud) -and $manifestCloud -ne $r
 
 $cloudEnv = Resolve-AvdCloudEnvironment -CloudName $resolvedCloud
 $graphBaseUri = ([string]$cloudEnv.graphEndpoint).TrimEnd('/')
-Assert-AvdCloudContextMatch -CloudEnv $cloudEnv -TargetCloud $resolvedCloud -SkipSessionCheck ($isDryRun -or $null -ne $GraphInvoker)
+$manifestTenantId = if ($null -ne $runManifest.PSObject.Properties['tenantId'] -and -not [string]::IsNullOrWhiteSpace([string]$runManifest.tenantId)) {
+    ([string]$runManifest.tenantId).Trim()
+} else {
+    ''
+}
+$paramTenantId = if (-not [string]::IsNullOrWhiteSpace($TenantId)) { $TenantId.Trim() } else { '' }
+if (-not [string]::IsNullOrWhiteSpace($paramTenantId) -and -not [string]::IsNullOrWhiteSpace($manifestTenantId) -and $paramTenantId -ne $manifestTenantId) {
+    throw "Tenant boundary mismatch: intune-run-manifest.json declares tenantId='$manifestTenantId', but Remove-AvdIntune.ps1 was invoked with -TenantId '$paramTenantId'."
+}
+$expectedTenantId = if (-not [string]::IsNullOrWhiteSpace($paramTenantId)) {
+    $paramTenantId
+} else {
+    $manifestTenantId
+}
+Assert-AvdCloudContextMatch -CloudEnv $cloudEnv -TargetCloud $resolvedCloud -ExpectedTenantId $expectedTenantId -SkipSessionCheck ($isDryRun -or $null -ne $GraphInvoker)
 
 if (-not $isDryRun -and $null -eq $GraphInvoker) {
     $hasWin365Resources = @($runManifest.resources | Where-Object { [string]$_.resourceType -like 'cloudPc*' }).Count -gt 0
-    $script:UseMgGraph = Initialize-IntuneGraphSession -CloudEnv $cloudEnv -IncludeWin365Scopes $hasWin365Resources
+    $script:UseMgGraph = Initialize-IntuneGraphSession -CloudEnv $cloudEnv -IncludeWin365Scopes $hasWin365Resources -ExpectedTenantId $expectedTenantId
+    Assert-AvdCloudContextMatch -CloudEnv $cloudEnv -TargetCloud $resolvedCloud -ExpectedTenantId $expectedTenantId -SkipSessionCheck $false
+    if ($hasWin365Resources -and -not $script:UseMgGraph) {
+        throw 'Win365 Graph operations require Microsoft.Graph (Connect-MgGraph); az rest fallback is disabled.'
+    }
 }
 
 $resolvedComplianceProfile = if ($PSBoundParameters.ContainsKey('ComplianceProfile') -and -not [string]::IsNullOrWhiteSpace($ComplianceProfile)) {
@@ -232,10 +331,10 @@ $orderedResources = @(
     @($runManifest.resources | Where-Object { [string]$_.resourceType -eq 'assignmentFilter' })
 )
 foreach ($res in $orderedResources) {
-    $resId = [string]$res.id
-    $displayName = [string]$res.displayName
-    $resType = [string]$res.resourceType
-    $wasCreated = ($res.created -eq $true)
+    $resId = if ($null -ne $res.PSObject.Properties['id'] -and $null -ne $res.id) { [string]$res.id } else { '' }
+    $displayName = if ($null -ne $res.PSObject.Properties['displayName'] -and $null -ne $res.displayName) { [string]$res.displayName } else { '' }
+    $resType = if ($null -ne $res.PSObject.Properties['resourceType'] -and $null -ne $res.resourceType) { [string]$res.resourceType } else { '' }
+    $wasCreated = ($null -ne $res.PSObject.Properties['created'] -and $res.created -eq $true)
 
     if (-not $wasCreated) {
         Write-Verbose "Skipping '$displayName' ($resId): created=false (pre-existing resource)."
@@ -249,6 +348,11 @@ foreach ($res in $orderedResources) {
         continue
     }
 
+    if ([string]::IsNullOrWhiteSpace($resId) -or $resId -notmatch '\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z') {
+        throw "Unsafe or invalid resource id '$resId' for resource '$displayName' ($resType); expected strict GUID before DELETE."
+    }
+
+    $isWin365Resource = $resType -in @('cloudPcProvisioningPolicy', 'cloudPcUserSetting')
     $deleteUri = switch ($resType) {
         'configurationPolicy' { "$graphBaseUri/beta/deviceManagement/configurationPolicies/$resId" }
         'deviceConfiguration' { "$graphBaseUri/v1.0/deviceManagement/deviceConfigurations/$resId" }
@@ -263,7 +367,7 @@ foreach ($res in $orderedResources) {
         $maxAttempts = if ($resType -eq 'assignmentFilter') { $FilterDeleteMaxAttempts } else { 1 }
         for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
             try {
-                $null = Invoke-GraphDeleteRequest -Uri $deleteUri -IsDryRun $isDryRun -CustomInvoker $GraphInvoker -GraphResource $graphBaseUri
+                $null = Invoke-GraphDeleteRequest -Uri $deleteUri -IsDryRun $isDryRun -CustomInvoker $GraphInvoker -GraphResource $graphBaseUri -RequireMgGraph $isWin365Resource
                 $removedIds += $resId
                 break
             } catch {
