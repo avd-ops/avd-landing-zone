@@ -117,9 +117,12 @@ Describe 'US Gov / GCC High (C26) Static AST and Contract Guards' {
         $c26.clouds.commercial.graphEndpoint | Should -Be 'https://graph.microsoft.com'
         $c26.clouds.usgov.graphEndpoint | Should -Be 'https://graph.microsoft.us'
         $c26.clouds.usgov.entraEnvironment | Should -Be 'USGov'
-        $c26.clouds.usgov.capabilities.win365MicrosoftHostedNetwork | Should -BeFalse
+        $c26.clouds.usgov.capabilities.win365MicrosoftHostedNetwork | Should -BeTrue
         $c26.clouds.usgov.capabilities.win365AzureNetworkConnection | Should -BeTrue
-        $c26.clouds.usgov.capabilities.win365Frontline | Should -BeFalse
+        $c26.clouds.usgov.capabilities.win365Frontline | Should -BeTrue
+        $c26.clouds.usgov.capabilities.win365Supported | Should -BeTrue
+        $c26.clouds.usgov.capabilities.win365RequiresAnc | Should -BeFalse
+        $c26.clouds.usgov.capabilities.win365CrossCloudAnc | Should -BeTrue
     }
 
     It 'has zero hardcoded commercial Graph or ARM endpoints in PowerShell scripts' {
@@ -268,58 +271,83 @@ Describe 'US Gov / GCC High (C26) Static AST and Contract Guards' {
         }
     }
 
-    It 'enforces Windows 365 Government ANC requirement and blocks MHN and Frontline in usgov' {
+    It 'allows Windows 365 Government MHN, Frontline, and explicit ANC per C26 capabilities in usgov' {
         $entraFile = Join-Path $TestDrive 'entra-w365-gov.json'
         ($script:SampleEntraUsGov | ConvertTo-Json -Depth 10) | Set-Content -LiteralPath $entraFile -Encoding UTF8
 
-        {
-            & $script:DeployScript `
-                -EntraManifestPath $entraFile `
-                -OutputPath (Join-Path $TestDrive 'w365-noanc.json') `
-                -RunManifestPath (Join-Path $TestDrive 'w365-noanc-run.json') `
-                -Cloud 'usgov' `
-                -IncludeWin365 `
-                -DryRun
-        } | Should -Throw '*requires an Azure Network Connection*'
-
-        {
-            & $script:DeployScript `
-                -EntraManifestPath $entraFile `
-                -OutputPath (Join-Path $TestDrive 'w365-mhn.json') `
-                -RunManifestPath (Join-Path $TestDrive 'w365-mhn-run.json') `
-                -Cloud 'usgov' `
-                -IncludeWin365 `
-                -Win365NetworkMode 'mhn' `
-                -Win365AncId '00000000-0000-0000-0000-000000000999' `
-                -DryRun
-        } | Should -Throw '*Microsoft Hosted Network (MHN) is not supported*'
-
-        {
-            & $script:DeployScript `
-                -EntraManifestPath $entraFile `
-                -OutputPath (Join-Path $TestDrive 'w365-fl.json') `
-                -RunManifestPath (Join-Path $TestDrive 'w365-fl-run.json') `
-                -Cloud 'usgov' `
-                -IncludeWin365 `
-                -Win365ProvisioningMode 'frontlineShared' `
-                -Win365AncId '00000000-0000-0000-0000-000000000999' `
-                -DryRun
-        } | Should -Throw '*Frontline*'
-
-        $okOut = Join-Path $TestDrive 'w365-ok.json'
-        $okRun = Join-Path $TestDrive 'w365-ok-run.json'
+        $mhnOut = Join-Path $TestDrive 'w365-mhn.json'
+        $mhnRun = Join-Path $TestDrive 'w365-mhn-run.json'
         & $script:DeployScript `
             -EntraManifestPath $entraFile `
-            -OutputPath $okOut `
-            -RunManifestPath $okRun `
+            -OutputPath $mhnOut `
+            -RunManifestPath $mhnRun `
+            -Cloud 'usgov' `
+            -IncludeWin365 `
+            -Win365NetworkMode 'mhn' `
+            -DryRun
+
+        $mhnManifest = Get-Content -LiteralPath $mhnOut -Raw -Encoding UTF8 | ConvertFrom-Json
+        $mhnManifest.cloud | Should -Be 'usgov'
+        $mhnManifest.win365.provisioningPolicyIds.Count | Should -Be 1
+
+        $flOut = Join-Path $TestDrive 'w365-fl.json'
+        $flRun = Join-Path $TestDrive 'w365-fl-run.json'
+        & $script:DeployScript `
+            -EntraManifestPath $entraFile `
+            -OutputPath $flOut `
+            -RunManifestPath $flRun `
+            -Cloud 'usgov' `
+            -IncludeWin365 `
+            -Win365ProvisioningMode 'frontlineShared' `
+            -DryRun
+
+        $flManifest = Get-Content -LiteralPath $flOut -Raw -Encoding UTF8 | ConvertFrom-Json
+        $flManifest.cloud | Should -Be 'usgov'
+        $flManifest.win365.provisioningPolicyIds.Count | Should -Be 1
+
+        $ancOut = Join-Path $TestDrive 'w365-anc.json'
+        $ancRun = Join-Path $TestDrive 'w365-anc-run.json'
+        $recordedProvBodies = [System.Collections.Generic.List[object]]::new()
+        $invoker = {
+            param($Method, $Uri, $Body)
+            if ($Method -eq 'GET' -and $Uri -like '*/subscribedSkus*') {
+                return [pscustomobject]@{
+                    value = @([pscustomobject]@{
+                        skuPartNumber    = 'SPE_E5_GOV'
+                        capabilityStatus = 'Enabled'
+                        servicePlans     = @([pscustomobject]@{
+                            servicePlanName    = 'INTUNE_A'
+                            provisioningStatus = 'Success'
+                        })
+                    })
+                }
+            }
+            if ($Method -eq 'GET') {
+                return [pscustomobject]@{ value = @() }
+            }
+            if ($Method -eq 'POST' -and $Uri -like '*/virtualEndpoint/provisioningPolicies') {
+                $recordedProvBodies.Add($Body)
+            }
+            if ($Method -eq 'POST' -and $Uri -notlike '*/assign') {
+                return [pscustomobject]@{ id = [guid]::NewGuid().ToString() }
+            }
+            return [pscustomobject]@{ status = 'ok' }
+        }.GetNewClosure()
+
+        & $script:DeployScript `
+            -EntraManifestPath $entraFile `
+            -OutputPath $ancOut `
+            -RunManifestPath $ancRun `
             -Cloud 'usgov' `
             -IncludeWin365 `
             -Win365AncId '00000000-0000-0000-0000-000000000999' `
-            -DryRun
+            -GraphInvoker $invoker
 
-        $okManifest = Get-Content -LiteralPath $okOut -Raw -Encoding UTF8 | ConvertFrom-Json
-        $okManifest.cloud | Should -Be 'usgov'
-        $okManifest.win365.provisioningPolicyIds.Count | Should -Be 1
+        $ancManifest = Get-Content -LiteralPath $ancOut -Raw -Encoding UTF8 | ConvertFrom-Json
+        $ancManifest.cloud | Should -Be 'usgov'
+        $ancManifest.win365.provisioningPolicyIds.Count | Should -Be 1
+        $recordedProvBodies.Count | Should -Be 1
+        $recordedProvBodies[0].domainJoinConfigurations[0].onPremisesConnectionId | Should -Be '00000000-0000-0000-0000-000000000999'
     }
 
     It 'routes Remove-AvdIntune.ps1 DELETE requests to https://graph.microsoft.us when cloud is usgov' {

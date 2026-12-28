@@ -1,4 +1,70 @@
 # Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
+
+<#
+.SYNOPSIS
+Deploys AVD and optional Windows 365 Intune baselines, compliance policies, and assignment filters.
+
+.DESCRIPTION
+Idempotently deploys Settings Catalog, Custom OMA-URI, device compliance, assignment filters, and optional
+Windows 365 Cloud PC policies to Microsoft Intune using Microsoft Graph, pinned by cloud and tenant boundaries.
+
+.PARAMETER EntraManifestPath
+Path to the entra-manifest.json handoff file.
+
+.PARAMETER OutputPath
+Path where intune-manifest.json is written.
+
+.PARAMETER RunManifestPath
+Path where intune-run-manifest.json is written for teardown and audit tracking.
+
+.PARAMETER ProfilesDirectory
+Optional override directory containing settings-catalog, compliance, custom-oma-uri, filters, and win365 templates.
+
+.PARAMETER Prefix
+Optional naming prefix override for stamped Intune objects.
+
+.PARAMETER Cloud
+Target cloud environment ('commercial' or 'usgov').
+
+.PARAMETER TenantId
+Optional Entra tenant ID to pin Graph and Az contexts and record in intune-run-manifest.json.
+
+.PARAMETER ComplianceProfile
+Optional compliance profile override ('standard' or 'itar-cui').
+
+.PARAMETER DeployAssignmentFilters
+Deploy Intune platform assignment filters and require resolved filters on policy assignments.
+
+.PARAMETER IncludeWin365
+Include Windows 365 Cloud PC scopes, preflight checks, assignment filters, and provisioning policies.
+
+.PARAMETER Win365AncId
+Optional Windows 365 Azure Network Connection ID.
+
+.PARAMETER Win365NetworkMode
+Optional Windows 365 network mode ('anc' or 'mhn').
+
+.PARAMETER Win365ProvisioningMode
+Windows 365 provisioning mode ('enterprise', 'frontlineDedicated', or 'frontlineShared').
+
+.PARAMETER IncludeGpuProfile
+Include the optional GPU graphics encoding Settings Catalog profile.
+
+.PARAMETER IncludeStaffAiGovernance
+Include optional staff AI governance Settings Catalog profiles.
+
+.PARAMETER SyncApps
+Run Sync-EvergreenApps.ps1 after Intune deployment completes.
+
+.PARAMETER AppsOutputPath
+Output path passed to Sync-EvergreenApps.ps1 when -SyncApps is specified.
+
+.PARAMETER DryRun
+Simulate Graph operations without mutating Intune.
+
+.PARAMETER GraphInvoker
+Optional scriptblock invoker used for offline unit testing.
+#>
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [Parameter()][string]$EntraManifestPath = './entra-manifest.json',
@@ -7,6 +73,7 @@ param(
     [Parameter()][string]$ProfilesDirectory = '',
     [Parameter()][string]$Prefix = '',
     [Parameter()][ValidateSet('commercial', 'usgov')][string]$Cloud = 'commercial',
+    [Parameter()][string]$TenantId = '',
     [Parameter()][ValidateSet('standard', 'itar-cui')][string]$ComplianceProfile = '',
     [Parameter()][switch]$DeployAssignmentFilters,
     [Parameter()][switch]$IncludeWin365,
@@ -23,6 +90,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $script:UseMgGraph = $false
+$script:Win365Active = $false
 
 function Resolve-AvdCloudEnvironment {
     param(
@@ -47,8 +115,10 @@ function Assert-AvdCloudContextMatch {
     param(
         [Parameter(Mandatory)][object]$CloudEnv,
         [Parameter(Mandatory)][string]$TargetCloud,
+        [Parameter()][string]$ExpectedTenantId = '',
         [Parameter()][bool]$SkipSessionCheck = $false
     )
+    $normalizedExpectedTenant = if (-not [string]::IsNullOrWhiteSpace($ExpectedTenantId)) { $ExpectedTenantId.Trim() } else { '' }
     $getAzCtxCmd = Get-Item -LiteralPath 'Function:Get-AzContext' -ErrorAction SilentlyContinue
     if ($null -eq $getAzCtxCmd -and -not $SkipSessionCheck -and $null -ne (Get-Module -Name 'Az.Accounts')) {
         $getAzCtxCmd = Get-Command 'Get-AzContext' -ErrorAction SilentlyContinue
@@ -59,6 +129,12 @@ function Assert-AvdCloudContextMatch {
             $activeAzEnv = [string]$azCtx.Environment.Name
             if (-not [string]::IsNullOrWhiteSpace($activeAzEnv) -and $activeAzEnv -ne [string]$CloudEnv.psEnvironmentName) {
                 throw "Cloud boundary mismatch: active Az PowerShell environment is '$activeAzEnv', but target cloud '$TargetCloud' requires '$($CloudEnv.psEnvironmentName)'."
+            }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($normalizedExpectedTenant) -and $null -ne $azCtx -and $null -ne $azCtx.PSObject.Properties['Tenant'] -and $null -ne $azCtx.Tenant -and $null -ne $azCtx.Tenant.PSObject.Properties['Id']) {
+            $activeAzTenant = [string]$azCtx.Tenant.Id
+            if (-not [string]::IsNullOrWhiteSpace($activeAzTenant) -and $activeAzTenant.Trim() -ne $normalizedExpectedTenant) {
+                throw "Tenant boundary mismatch: active Az PowerShell tenant is '$activeAzTenant', but target tenant '$normalizedExpectedTenant' is pinned."
             }
         }
     }
@@ -72,6 +148,12 @@ function Assert-AvdCloudContextMatch {
             $activeMgEnv = [string]$mgCtx.Environment
             if (-not [string]::IsNullOrWhiteSpace($activeMgEnv) -and $activeMgEnv -ne [string]$CloudEnv.entraEnvironment) {
                 throw "Cloud boundary mismatch: active MgGraph environment is '$activeMgEnv', but target cloud '$TargetCloud' requires '$($CloudEnv.entraEnvironment)' (Connect-MgGraph -Environment $($CloudEnv.entraEnvironment))."
+            }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($normalizedExpectedTenant) -and $null -ne $mgCtx -and $null -ne $mgCtx.PSObject.Properties['TenantId']) {
+            $activeMgTenant = [string]$mgCtx.TenantId
+            if (-not [string]::IsNullOrWhiteSpace($activeMgTenant) -and $activeMgTenant.Trim() -ne $normalizedExpectedTenant) {
+                throw "Tenant boundary mismatch: active MgGraph tenant is '$activeMgTenant', but target tenant '$normalizedExpectedTenant' is pinned (Connect-MgGraph -TenantId $normalizedExpectedTenant)."
             }
         }
     }
@@ -95,13 +177,25 @@ function New-GroupAssignmentPayload {
     param(
         [Parameter(Mandatory)][object]$PolicyObject,
         [Parameter(Mandatory)][string]$TargetGroupId,
-        [Parameter(Mandatory)][System.Collections.IDictionary]$AssignmentFilterMap
+        [Parameter()][System.Collections.IDictionary]$AssignmentFilterMap = @{},
+        [Parameter()][bool]$RequireResolvedFilters = $false
     )
     $requestedFilters = @('avd-multisession')
     if ($null -ne $PolicyObject.PSObject.Properties['targetFilters'] -and $null -ne $PolicyObject.targetFilters) {
-        $requestedFilters = @($PolicyObject.targetFilters | ForEach-Object { [string]$_ })
+        $requestedFilters = @($PolicyObject.targetFilters | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     }
-    $matchedFilters = @($requestedFilters | Where-Object { $AssignmentFilterMap.Contains($_) })
+    $mustResolveFilters = $RequireResolvedFilters -or ($AssignmentFilterMap.Count -gt 0)
+    if ($mustResolveFilters) {
+        if ($requestedFilters.Count -eq 0) {
+            throw 'Assignment filter required by policy could not be resolved: targetFilters is empty.'
+        }
+        foreach ($filterKey in $requestedFilters) {
+            if (-not $AssignmentFilterMap.Contains($filterKey) -or [string]::IsNullOrWhiteSpace([string]$AssignmentFilterMap[$filterKey])) {
+                throw "Assignment filter '$filterKey' required by policy could not be resolved in AssignmentFilterMap."
+            }
+        }
+    }
+    $matchedFilters = @($requestedFilters | Where-Object { $AssignmentFilterMap.Contains($_) -and -not [string]::IsNullOrWhiteSpace([string]$AssignmentFilterMap[$_]) })
     $assignments = @()
     if ($matchedFilters.Count -eq 1) {
         $assignments += [ordered]@{
@@ -115,7 +209,7 @@ function New-GroupAssignmentPayload {
     } elseif ($matchedFilters.Count -gt 1) {
         # Intune /assign rejects duplicate groupId entries in assignments. When multiple VDI filters
         # are requested on one group, exclude physical-desktop if present, else include the primary filter.
-        if ($AssignmentFilterMap.Contains('physical-desktop') -and ($matchedFilters -notcontains 'physical-desktop')) {
+        if ($AssignmentFilterMap.Contains('physical-desktop') -and -not [string]::IsNullOrWhiteSpace([string]$AssignmentFilterMap['physical-desktop']) -and ($matchedFilters -notcontains 'physical-desktop')) {
             $assignments += [ordered]@{
                 target = [ordered]@{
                     '@odata.type'                              = '#microsoft.graph.groupAssignmentTarget'
@@ -136,6 +230,9 @@ function New-GroupAssignmentPayload {
         }
     }
     if ($assignments.Count -eq 0) {
+        if ($mustResolveFilters) {
+            throw 'Assignment filter required by policy could not be resolved.'
+        }
         $assignments = @(
             [ordered]@{
                 target = [ordered]@{
@@ -241,8 +338,10 @@ function Get-DeterministicDryRunId {
 function Initialize-IntuneGraphSession {
     param(
         [Parameter(Mandatory)][object]$CloudEnv,
-        [Parameter()][bool]$IncludeWin365Scopes = $false
+        [Parameter()][bool]$IncludeWin365Scopes = $false,
+        [Parameter()][string]$ExpectedTenantId = ''
     )
+    $normalizedExpectedTenant = if (-not [string]::IsNullOrWhiteSpace($ExpectedTenantId)) { $ExpectedTenantId.Trim() } else { '' }
     $requiredScopes = @(
         'Organization.Read.All',
         'DeviceManagementServiceConfig.ReadWrite.All',
@@ -279,6 +378,15 @@ function Initialize-IntuneGraphSession {
                 break
             }
         }
+        if (-not $needsConnect -and -not [string]::IsNullOrWhiteSpace($normalizedExpectedTenant)) {
+            $activeTenant = if ($null -ne $mgCtx.PSObject.Properties['TenantId']) { ([string]$mgCtx.TenantId).Trim() } else { '' }
+            if (-not [string]::IsNullOrWhiteSpace($activeTenant) -and $activeTenant -ne $normalizedExpectedTenant) {
+                throw "Tenant boundary mismatch: active MgGraph tenant is '$activeTenant', but target tenant '$normalizedExpectedTenant' is pinned (Connect-MgGraph -TenantId $normalizedExpectedTenant)."
+            }
+            if ([string]::IsNullOrWhiteSpace($activeTenant)) {
+                $needsConnect = $true
+            }
+        }
     }
 
     if ($needsConnect) {
@@ -286,8 +394,23 @@ function Initialize-IntuneGraphSession {
         if ($null -eq $connectMgCmd) {
             return $false
         }
-        & $connectMgCmd -Environment ([string]$CloudEnv.entraEnvironment) -Scopes $requiredScopes -NoWelcome | Out-Null
+        $connectParams = @{
+            Environment = [string]$CloudEnv.entraEnvironment
+            Scopes      = $requiredScopes
+            NoWelcome   = $true
+        }
+        if (-not [string]::IsNullOrWhiteSpace($normalizedExpectedTenant)) {
+            $connectParams['TenantId'] = $normalizedExpectedTenant
+        }
+        & $connectMgCmd @connectParams | Out-Null
         $mgCtx = if ($null -ne $getMgCtxCmd) { & $getMgCtxCmd -ErrorAction SilentlyContinue } else { $null }
+    }
+
+    if ($null -ne $mgCtx -and -not [string]::IsNullOrWhiteSpace($normalizedExpectedTenant)) {
+        $postConnectTenant = if ($null -ne $mgCtx.PSObject.Properties['TenantId']) { ([string]$mgCtx.TenantId).Trim() } else { '' }
+        if ($postConnectTenant -ne $normalizedExpectedTenant) {
+            throw "Tenant boundary mismatch: active MgGraph tenant is '$postConnectTenant', but target tenant '$normalizedExpectedTenant' is pinned."
+        }
     }
 
     return [bool]($null -ne $mgCtx)
@@ -301,7 +424,8 @@ function Invoke-GraphRequest {
         [Parameter()][bool]$IsDryRun = $false,
         [Parameter()][scriptblock]$CustomInvoker = $null,
         [Parameter()][string]$GraphResource = '',
-        [Parameter()][bool]$UseMgGraph = $script:UseMgGraph
+        [Parameter()][bool]$UseMgGraph = ([bool](Get-Variable -Name 'UseMgGraph' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)),
+        [Parameter()][bool]$Win365Active = ([bool](Get-Variable -Name 'Win365Active' -Scope Script -ValueOnly -ErrorAction SilentlyContinue))
     )
     if ($null -ne $CustomInvoker) {
         return (& $CustomInvoker $Method $Uri $Body)
@@ -373,6 +497,10 @@ function Invoke-GraphRequest {
             return [pscustomobject]@{}
         }
         return $resp
+    }
+
+    if ($Win365Active -or $Uri -match '/virtualEndpoint/') {
+        throw 'Win365 Graph operations require Microsoft.Graph (Connect-MgGraph); az rest fallback is disabled.'
     }
 
     $azArgs = @('rest', '--method', $Method, '--uri', $Uri)
@@ -459,7 +587,22 @@ if (-not [string]::IsNullOrWhiteSpace($manifestCloud) -and $manifestCloud -ne $r
 
 $cloudEnv = Resolve-AvdCloudEnvironment -CloudName $resolvedCloud
 $graphBaseUri = ([string]$cloudEnv.graphEndpoint).TrimEnd('/')
-Assert-AvdCloudContextMatch -CloudEnv $cloudEnv -TargetCloud $resolvedCloud -SkipSessionCheck ($isDryRun -or $null -ne $GraphInvoker)
+$manifestTenantId = if ($null -ne $entraManifest.PSObject.Properties['tenantId'] -and -not [string]::IsNullOrWhiteSpace([string]$entraManifest.tenantId)) {
+    ([string]$entraManifest.tenantId).Trim()
+} else {
+    ''
+}
+$paramTenantId = if (-not [string]::IsNullOrWhiteSpace($TenantId)) { $TenantId.Trim() } else { '' }
+if (-not [string]::IsNullOrWhiteSpace($paramTenantId) -and -not [string]::IsNullOrWhiteSpace($manifestTenantId) -and $paramTenantId -ne $manifestTenantId) {
+    throw "Tenant boundary mismatch: entra-manifest.json declares tenantId='$manifestTenantId', but Deploy-AvdIntune.ps1 was invoked with -TenantId '$paramTenantId'."
+}
+$expectedTenantId = if (-not [string]::IsNullOrWhiteSpace($paramTenantId)) {
+    $paramTenantId
+} else {
+    $manifestTenantId
+}
+$script:Win365Active = $IncludeWin365.IsPresent
+Assert-AvdCloudContextMatch -CloudEnv $cloudEnv -TargetCloud $resolvedCloud -ExpectedTenantId $expectedTenantId -SkipSessionCheck ($isDryRun -or $null -ne $GraphInvoker)
 
 $manifestComplianceProfile = if ($null -ne $entraManifest.PSObject.Properties['complianceProfile'] -and -not [string]::IsNullOrWhiteSpace([string]$entraManifest.complianceProfile)) {
     ([string]$entraManifest.complianceProfile).Trim().ToLowerInvariant()
@@ -560,7 +703,37 @@ if (-not $PSCmdlet.ShouldProcess("Microsoft Intune ($stampPrefix, cloud=$resolve
 }
 
 if (-not $isDryRun -and $null -eq $GraphInvoker) {
-    $script:UseMgGraph = Initialize-IntuneGraphSession -CloudEnv $cloudEnv -IncludeWin365Scopes $IncludeWin365.IsPresent
+    $script:UseMgGraph = Initialize-IntuneGraphSession -CloudEnv $cloudEnv -IncludeWin365Scopes $IncludeWin365.IsPresent -ExpectedTenantId $expectedTenantId
+    Assert-AvdCloudContextMatch -CloudEnv $cloudEnv -TargetCloud $resolvedCloud -ExpectedTenantId $expectedTenantId -SkipSessionCheck $false
+    if ($IncludeWin365.IsPresent -and -not $script:UseMgGraph) {
+        throw 'Win365 Graph operations require Microsoft.Graph (Connect-MgGraph); az rest fallback is disabled.'
+    }
+}
+
+$resolvedTenantId = $expectedTenantId
+if ([string]::IsNullOrWhiteSpace($resolvedTenantId)) {
+    $getMgCtxCmd = Get-Item -LiteralPath 'Function:Get-MgContext' -ErrorAction SilentlyContinue
+    if ($null -eq $getMgCtxCmd -and -not $isDryRun -and $null -ne (Get-Module -Name 'Microsoft.Graph.Authentication')) {
+        $getMgCtxCmd = Get-Command 'Get-MgContext' -ErrorAction SilentlyContinue
+    }
+    if ($null -ne $getMgCtxCmd) {
+        $mgCtxNow = & $getMgCtxCmd -ErrorAction SilentlyContinue
+        if ($null -ne $mgCtxNow -and $null -ne $mgCtxNow.PSObject.Properties['TenantId'] -and -not [string]::IsNullOrWhiteSpace([string]$mgCtxNow.TenantId)) {
+            $resolvedTenantId = ([string]$mgCtxNow.TenantId).Trim()
+        }
+    }
+}
+if ([string]::IsNullOrWhiteSpace($resolvedTenantId)) {
+    $getAzCtxCmd = Get-Item -LiteralPath 'Function:Get-AzContext' -ErrorAction SilentlyContinue
+    if ($null -eq $getAzCtxCmd -and -not $isDryRun -and $null -ne (Get-Module -Name 'Az.Accounts')) {
+        $getAzCtxCmd = Get-Command 'Get-AzContext' -ErrorAction SilentlyContinue
+    }
+    if ($null -ne $getAzCtxCmd) {
+        $azCtxNow = & $getAzCtxCmd -ErrorAction SilentlyContinue
+        if ($null -ne $azCtxNow -and $null -ne $azCtxNow.PSObject.Properties['Tenant'] -and $null -ne $azCtxNow.Tenant -and $null -ne $azCtxNow.Tenant.PSObject.Properties['Id'] -and -not [string]::IsNullOrWhiteSpace([string]$azCtxNow.Tenant.Id)) {
+            $resolvedTenantId = ([string]$azCtxNow.Tenant.Id).Trim()
+        }
+    }
 }
 
 # 1. Preflight check: Intune licensing (read-only check; never purchases licenses)
@@ -742,7 +915,7 @@ foreach ($profileFile in $settingsCatalogFiles) {
         $wasCreated = $true
     }
 
-    $assignPayload = New-GroupAssignmentPayload -PolicyObject $profileObj -TargetGroupId $targetDeviceGroupId -AssignmentFilterMap $assignmentFilterMap
+    $assignPayload = New-GroupAssignmentPayload -PolicyObject $profileObj -TargetGroupId $targetDeviceGroupId -AssignmentFilterMap $assignmentFilterMap -RequireResolvedFilters $useAssignmentFilters
     $assignUri = "$graphBaseUri/beta/deviceManagement/configurationPolicies/$policyId/assign"
     $null = Invoke-GraphRequest -Method 'POST' -Uri $assignUri -Body $assignPayload -IsDryRun $isDryRun -CustomInvoker $GraphInvoker -GraphResource $graphBaseUri
 
@@ -791,7 +964,7 @@ if (Test-Path -LiteralPath $customOmaDir) {
             $omaId = [string]$createdOma.id
             $omaCreated = $true
         }
-        $omaAssignPayload = New-GroupAssignmentPayload -PolicyObject $omaObj -TargetGroupId $targetDeviceGroupId -AssignmentFilterMap $assignmentFilterMap
+        $omaAssignPayload = New-GroupAssignmentPayload -PolicyObject $omaObj -TargetGroupId $targetDeviceGroupId -AssignmentFilterMap $assignmentFilterMap -RequireResolvedFilters $useAssignmentFilters
         $omaAssignUri = "$graphBaseUri/v1.0/deviceManagement/deviceConfigurations/$omaId/assign"
         $null = Invoke-GraphRequest -Method 'POST' -Uri $omaAssignUri -Body $omaAssignPayload -IsDryRun $isDryRun -CustomInvoker $GraphInvoker -GraphResource $graphBaseUri
 
@@ -852,7 +1025,7 @@ foreach ($compFile in $complianceFiles) {
         $wasCreated = $true
     }
 
-    $assignPayload = New-GroupAssignmentPayload -PolicyObject $compObj -TargetGroupId $targetDeviceGroupId -AssignmentFilterMap $assignmentFilterMap
+    $assignPayload = New-GroupAssignmentPayload -PolicyObject $compObj -TargetGroupId $targetDeviceGroupId -AssignmentFilterMap $assignmentFilterMap -RequireResolvedFilters $useAssignmentFilters
     $assignUri = "$graphBaseUri/beta/deviceManagement/deviceCompliancePolicies/$compPolicyId/assign"
     $null = Invoke-GraphRequest -Method 'POST' -Uri $assignUri -Body $assignPayload -IsDryRun $isDryRun -CustomInvoker $GraphInvoker -GraphResource $graphBaseUri
 
@@ -998,6 +1171,9 @@ if ($IncludeWin365.IsPresent) {
             dryRun                          = [bool]$isDryRun
             resources                       = $runManifestResources
         }
+        if (-not [string]::IsNullOrWhiteSpace($resolvedTenantId)) {
+            $partialManifest['tenantId'] = $resolvedTenantId
+        }
         $partialJson = $partialManifest | ConvertTo-Json -Depth 10
         $partialParent = Split-Path -Parent $RunManifestPath
         if ($partialParent -and -not (Test-Path -LiteralPath $partialParent)) {
@@ -1021,6 +1197,9 @@ $runManifest = [ordered]@{
     generatedAtUtc                = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
     dryRun                        = [bool]$isDryRun
     resources                     = $runManifestResources
+}
+if (-not [string]::IsNullOrWhiteSpace($resolvedTenantId)) {
+    $runManifest['tenantId'] = $resolvedTenantId
 }
 
 $runJson = $runManifest | ConvertTo-Json -Depth 10

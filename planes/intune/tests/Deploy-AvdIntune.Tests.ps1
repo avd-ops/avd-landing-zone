@@ -489,4 +489,320 @@ Describe 'Deploy-AvdIntune and Remove-AvdIntune MgGraph Auth & Win365 Preflight 
             & $script:RemoveScript -RunManifestPath $runFile -DiscardLastCopy -GraphInvoker $invoker -FilterDeleteMaxAttempts 2 -FilterDeleteRetryDelaySeconds 0 -Confirm:$false
         } | Should -Throw '*5001*'
     }
+
+    It 'enforces TenantId pinning, passes -TenantId to Connect-MgGraph, and records tenantId only in intune-run-manifest.json' {
+        $pinnedTenant = '00000000-0000-0000-0000-00000000aaaa'
+        $wrongTenant = '00000000-0000-0000-0000-00000000bbbb'
+
+        $entraWithTenant = [ordered]@{}
+        foreach ($k in $script:SampleEntra.Keys) { $entraWithTenant[$k] = $script:SampleEntra[$k] }
+        $entraWithTenant['tenantId'] = $pinnedTenant
+
+        $entraFile = Join-Path $TestDrive 'entra-tenant.json'
+        $outFile = Join-Path $TestDrive 'intune-tenant.json'
+        $runFile = Join-Path $TestDrive 'intune-run-tenant.json'
+        ($entraWithTenant | ConvertTo-Json -Depth 10) | Set-Content -LiteralPath $entraFile -Encoding UTF8
+
+        # 1. Parameter -TenantId mismatch against entra-manifest.json fails closed
+        {
+            & $script:DeployScript `
+                -EntraManifestPath $entraFile `
+                -OutputPath $outFile `
+                -RunManifestPath $runFile `
+                -TenantId $wrongTenant `
+                -DryRun
+        } | Should -Throw '*Tenant boundary mismatch*'
+
+        # 2. Active Get-MgContext TenantId mismatch fails closed
+        function global:Get-MgContext {
+            return [pscustomobject]@{
+                Environment = 'Global'
+                TenantId    = $wrongTenant
+                Scopes      = @('Organization.Read.All', 'DeviceManagementServiceConfig.ReadWrite.All', 'DeviceManagementConfiguration.ReadWrite.All')
+            }
+        }
+        try {
+            {
+                & $script:DeployScript `
+                    -EntraManifestPath $entraFile `
+                    -OutputPath $outFile `
+                    -RunManifestPath $runFile `
+                    -DryRun
+            } | Should -Throw '*Tenant boundary mismatch*'
+        } finally {
+            Remove-Item -Path 'Function:\Get-MgContext' -Force -ErrorAction SilentlyContinue
+        }
+
+        # 3. Live Connect-MgGraph receives -TenantId and round-trips tenantId to intune-run-manifest.json only
+        $global:IntuneTenantTestState = @{
+            MgContext    = $null
+            ConnectCalls = [System.Collections.Generic.List[object]]::new()
+            DeleteCalls  = [System.Collections.Generic.List[string]]::new()
+            IdCounter    = 200
+        }
+        function global:Get-MgContext {
+            return $global:IntuneTenantTestState.MgContext
+        }
+        function global:Connect-MgGraph {
+            param([string]$Environment, [string[]]$Scopes, [string]$TenantId, [switch]$NoWelcome)
+            $global:IntuneTenantTestState.ConnectCalls.Add([pscustomobject]@{
+                Environment = $Environment
+                Scopes      = @($Scopes)
+                TenantId    = $TenantId
+            })
+            $global:IntuneTenantTestState.MgContext = [pscustomobject]@{
+                Environment = $Environment
+                Scopes      = @($Scopes)
+                TenantId    = $TenantId
+            }
+        }
+        function global:Invoke-MgGraphRequest {
+            param([string]$Method, [string]$Uri, [string]$Body = $null, [string]$ContentType = $null, [string]$OutputType = 'HashTable', [string]$ErrorAction = 'Stop')
+            if ($Method -eq 'DELETE') {
+                $global:IntuneTenantTestState.DeleteCalls.Add($Uri)
+                return [pscustomobject]@{ status = 'deleted' }
+            }
+            if ($Method -eq 'GET' -and $Uri -like '*/subscribedSkus*') {
+                return [pscustomobject]@{
+                    value = @([pscustomobject]@{
+                        skuPartNumber    = 'SPB'
+                        capabilityStatus = 'Enabled'
+                        servicePlans     = @([pscustomobject]@{ servicePlanName = 'INTUNE_A'; provisioningStatus = 'Success' })
+                    })
+                }
+            }
+            if ($Method -eq 'GET') { return [pscustomobject]@{ value = @() } }
+            if ($Method -eq 'POST' -and $Uri -notlike '*/assign') {
+                $global:IntuneTenantTestState.IdCounter++
+                return [pscustomobject]@{ id = "00000000-0000-0000-0000-000000000$($global:IntuneTenantTestState.IdCounter)" }
+            }
+            return [pscustomobject]@{ status = 'ok' }
+        }
+
+        try {
+            & $script:DeployScript `
+                -EntraManifestPath $entraFile `
+                -OutputPath $outFile `
+                -RunManifestPath $runFile `
+                -Cloud 'commercial' `
+                -TenantId $pinnedTenant.ToUpperInvariant() `
+                -Confirm:$false
+
+            $global:IntuneTenantTestState.ConnectCalls.Count | Should -Be 1
+            $global:IntuneTenantTestState.ConnectCalls[0].TenantId | Should -Be $pinnedTenant.ToUpperInvariant()
+
+            $handoff = Get-Content -LiteralPath $outFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            ($null -eq $handoff.PSObject.Properties['tenantId']) | Should -BeTrue
+
+            $run = Get-Content -LiteralPath $runFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            $run.tenantId | Should -Be $pinnedTenant.ToUpperInvariant()
+
+            # 4. Remove-AvdIntune rejects mismatched -TenantId against run manifest
+            {
+                & $script:RemoveScript -RunManifestPath $runFile -TenantId $wrongTenant -DiscardLastCopy -DryRun -Confirm:$false
+            } | Should -Throw '*Tenant boundary mismatch*'
+
+            # 5. Remove-AvdIntune succeeds when -TenantId matches case-insensitively and MgContext matches
+            $remRes = & $script:RemoveScript -RunManifestPath $runFile -TenantId $pinnedTenant -DiscardLastCopy -Confirm:$false
+            ($remRes.removedIds.Count -gt 0) | Should -BeTrue
+            ($global:IntuneTenantTestState.DeleteCalls.Count -gt 0) | Should -BeTrue
+        } finally {
+            Remove-Variable -Name 'IntuneTenantTestState' -Scope Global -ErrorAction SilentlyContinue
+            Remove-Item -Path 'Function:\Get-MgContext', 'Function:\Connect-MgGraph', 'Function:\Invoke-MgGraphRequest' -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'fails closed in New-GroupAssignmentPayload and Deploy-AvdIntune when required assignment filters are missing' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:DeployScript, [ref]$null, [ref]$null)
+        $fnAst = $ast.Find({
+            param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'New-GroupAssignmentPayload'
+        }, $true)
+        ($null -ne $fnAst) | Should -BeTrue
+        . ([scriptblock]::Create($fnAst.Extent.Text))
+
+        $policyDefault = [pscustomobject]@{ name = 'Default Policy' }
+        $policyMulti = [pscustomobject]@{ name = 'Multi Policy'; targetFilters = @('avd-multisession', 'win365-cloudpc') }
+        $groupId = '00000000-0000-0000-0000-000000000012'
+
+        # Unfiltered preserved when RequireResolvedFilters=$false and AssignmentFilterMap is empty
+        $unfiltered = New-GroupAssignmentPayload -PolicyObject $policyDefault -TargetGroupId $groupId
+        ($null -eq $unfiltered.assignments[0].target['deviceAndAppManagementAssignmentFilterId']) | Should -BeTrue
+
+        # Fail closed when RequireResolvedFilters=$true and map is empty
+        {
+            New-GroupAssignmentPayload -PolicyObject $policyDefault -TargetGroupId $groupId -AssignmentFilterMap @{} -RequireResolvedFilters $true
+        } | Should -Throw '*could not be resolved*'
+
+        # Fail closed when one of multiple declared targetFilters is missing
+        {
+            New-GroupAssignmentPayload -PolicyObject $policyMulti -TargetGroupId $groupId -AssignmentFilterMap @{ 'avd-multisession' = '00000000-0000-0000-0000-00000000f001' } -RequireResolvedFilters $true
+        } | Should -Throw "*'win365-cloudpc'*could not be resolved*"
+
+        # Full Deploy-AvdIntune -DeployAssignmentFilters and -IncludeWin365 fail closed when filters/ directory is missing
+        $profilesRoot = Join-Path $TestDrive 'profiles-no-filters'
+        $srcProfiles = Join-Path $script:RepoRoot 'profiles'
+        foreach ($sub in @('settings-catalog', 'compliance', 'custom-oma-uri', 'win365')) {
+            Copy-Item -LiteralPath (Join-Path $srcProfiles $sub) -Destination (Join-Path $profilesRoot $sub) -Recurse -Force
+        }
+        $entraFile = Join-Path $TestDrive 'entra-nofilters.json'
+        ($script:SampleEntra | ConvertTo-Json -Depth 10) | Set-Content -LiteralPath $entraFile -Encoding UTF8
+
+        {
+            & $script:DeployScript `
+                -EntraManifestPath $entraFile `
+                -ProfilesDirectory $profilesRoot `
+                -OutputPath (Join-Path $TestDrive 'out-nf1.json') `
+                -RunManifestPath (Join-Path $TestDrive 'run-nf1.json') `
+                -DeployAssignmentFilters `
+                -DryRun
+        } | Should -Throw '*Assignment filter*could not be resolved*'
+
+        {
+            & $script:DeployScript `
+                -EntraManifestPath $entraFile `
+                -ProfilesDirectory $profilesRoot `
+                -OutputPath (Join-Path $TestDrive 'out-nf2.json') `
+                -RunManifestPath (Join-Path $TestDrive 'run-nf2.json') `
+                -IncludeWin365 `
+                -DryRun
+        } | Should -Throw '*Assignment filter*could not be resolved*'
+    }
+
+    It 'rejects malformed or path-traversal resource IDs in Remove-AvdIntune before DELETE while preserving created/prefix guards' {
+        $deleteCalls = [System.Collections.Generic.List[string]]::new()
+        $invoker = {
+            param($Method, $Uri, $Body)
+            $deleteCalls.Add([string]$Uri)
+            return [pscustomobject]@{ status = 'deleted' }
+        }.GetNewClosure()
+
+        # Non-created or non-matching prefix resources are still skipped without failing
+        $skipRunFile = Join-Path $TestDrive 'remove-skip-nonowned.json'
+        $skipManifest = [ordered]@{
+            schema      = 'avd-ops-intune-run-manifest/v1'
+            stampPrefix = '[avd-ops-contoso-dev]'
+            environment = 'dev'
+            cloud       = 'commercial'
+            prefix      = 'contoso'
+            resources   = @(
+                [ordered]@{
+                    resourceType = 'configurationPolicy'
+                    id           = '../not-a-guid'
+                    displayName  = '[avd-ops-contoso-dev] Preexisting'
+                    created      = $false
+                },
+                [ordered]@{
+                    resourceType = 'configurationPolicy'
+                    id           = 'bad/id'
+                    displayName  = '[other-prefix] Unrelated'
+                    created      = $true
+                }
+            )
+        }
+        ($skipManifest | ConvertTo-Json -Depth 10) | Set-Content -LiteralPath $skipRunFile -Encoding UTF8
+        $skipRes = & $script:RemoveScript -RunManifestPath $skipRunFile -DiscardLastCopy -GraphInvoker $invoker -Confirm:$false
+        $skipRes.removedIds.Count | Should -Be 0
+        $skipRes.skippedIds.Count | Should -Be 2
+        $deleteCalls.Count | Should -Be 0
+
+        # Owned (created=true, matching stampPrefix) malformed/traversal IDs fail closed before any DELETE call
+        foreach ($badId in @('', '../escape', '00000000-0000-0000-0000-000000000001/extra', '00000000-0000-0000-0000-000000000001?x=1', "00000000-0000-0000-0000-000000000001`n")) {
+            $badRunFile = Join-Path $TestDrive ("remove-bad-" + [guid]::NewGuid().ToString('N') + '.json')
+            $badManifest = [ordered]@{
+                schema      = 'avd-ops-intune-run-manifest/v1'
+                stampPrefix = '[avd-ops-contoso-dev]'
+                environment = 'dev'
+                cloud       = 'commercial'
+                prefix      = 'contoso'
+                resources   = @(
+                    [ordered]@{
+                        resourceType = 'cloudPcProvisioningPolicy'
+                        id           = $badId
+                        displayName  = '[avd-ops-contoso-dev] Bad Win365 Policy'
+                        created      = $true
+                    }
+                )
+            }
+            ($badManifest | ConvertTo-Json -Depth 10) | Set-Content -LiteralPath $badRunFile -Encoding UTF8
+
+            {
+                & $script:RemoveScript -RunManifestPath $badRunFile -DiscardLastCopy -GraphInvoker $invoker -Confirm:$false
+            } | Should -Throw '*Unsafe or invalid resource id*'
+            $deleteCalls.Count | Should -Be 0
+        }
+    }
+
+    It 'fails closed without az rest fallback when UseMgGraph is false on Win365 paths' {
+        $deployAst = [System.Management.Automation.Language.Parser]::ParseFile($script:DeployScript, [ref]$null, [ref]$null)
+        $invokeGraphAst = $deployAst.Find({
+            param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-GraphRequest'
+        }, $true)
+        $removeAst = [System.Management.Automation.Language.Parser]::ParseFile($script:RemoveScript, [ref]$null, [ref]$null)
+        $invokeDeleteAst = $removeAst.Find({
+            param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-GraphDeleteRequest'
+        }, $true)
+        . ([scriptblock]::Create($invokeGraphAst.Extent.Text))
+        . ([scriptblock]::Create($invokeDeleteAst.Extent.Text))
+
+        $global:AzFallbackCalls = 0
+        function global:az {
+            $global:AzFallbackCalls++
+            throw 'az rest must never be called for Win365'
+        }
+        function global:Invoke-MgGraphRequest { }
+        function global:Get-MgContext { return $null }
+        function global:Connect-MgGraph { }
+
+        try {
+            {
+                Invoke-GraphRequest -Method 'GET' -Uri 'https://graph.microsoft.com/v1.0/deviceManagement/virtualEndpoint/cloudPCs' -UseMgGraph $false
+            } | Should -Throw '*az rest fallback is disabled*'
+            $global:AzFallbackCalls | Should -Be 0
+
+            {
+                Invoke-GraphDeleteRequest -Uri 'https://graph.microsoft.com/v1.0/deviceManagement/virtualEndpoint/provisioningPolicies/00000000-0000-0000-0000-000000000001' -UseMgGraph $false
+            } | Should -Throw '*az rest fallback is disabled*'
+            $global:AzFallbackCalls | Should -Be 0
+
+            $entraFile = Join-Path $TestDrive 'entra-no-mggraph.json'
+            ($script:SampleEntra | ConvertTo-Json -Depth 10) | Set-Content -LiteralPath $entraFile -Encoding UTF8
+            {
+                & $script:DeployScript `
+                    -EntraManifestPath $entraFile `
+                    -OutputPath (Join-Path $TestDrive 'out-nomg.json') `
+                    -RunManifestPath (Join-Path $TestDrive 'run-nomg.json') `
+                    -IncludeWin365 `
+                    -Confirm:$false
+            } | Should -Throw '*az rest fallback is disabled*'
+            $global:AzFallbackCalls | Should -Be 0
+
+            $win365RunFile = Join-Path $TestDrive 'remove-win365-nomg.json'
+            $win365Manifest = [ordered]@{
+                schema      = 'avd-ops-intune-run-manifest/v1'
+                stampPrefix = '[avd-ops-contoso-dev]'
+                environment = 'dev'
+                cloud       = 'commercial'
+                prefix      = 'contoso'
+                resources   = @(
+                    [ordered]@{
+                        resourceType = 'cloudPcProvisioningPolicy'
+                        id           = '00000000-0000-0000-0000-000000000601'
+                        displayName  = '[avd-ops-contoso-dev] Win365 Policy'
+                        created      = $true
+                    }
+                )
+            }
+            ($win365Manifest | ConvertTo-Json -Depth 10) | Set-Content -LiteralPath $win365RunFile -Encoding UTF8
+            {
+                & $script:RemoveScript -RunManifestPath $win365RunFile -DiscardLastCopy -Confirm:$false
+            } | Should -Throw '*az rest fallback is disabled*'
+            $global:AzFallbackCalls | Should -Be 0
+        } finally {
+            Remove-Variable -Name 'AzFallbackCalls' -Scope Global -ErrorAction SilentlyContinue
+            Remove-Item -Path 'Function:\az', 'Function:\Invoke-MgGraphRequest', 'Function:\Get-MgContext', 'Function:\Connect-MgGraph' -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
