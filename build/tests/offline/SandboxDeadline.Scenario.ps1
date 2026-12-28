@@ -102,6 +102,24 @@ Invoke-ScenarioStep 'runbook-deallocate' { & ./scripts/automation/Invoke-AvdSand
 $d = $global:St.records["$dir/deadline-G9.json"].content | ConvertFrom-Json
 Write-Host "RESULT runbook-deallocate outcome=$($d.outcome) deallocated=$($d.deallocated -join ',') rgLeft=$((Get-Content $inv -Raw) -match $rg)"
 pwsh -NoProfile -File (Join-Path $work 'del-rg.ps1') $rg
+
+# Non-prefix resource groups matched via ADR-0011 batch-id tag while protecting standing RGs by name or tag.
+$tagRows = @(
+  @{ id = "/subscriptions/x/resourcegroups/rg-custom-ext-usc"; type = 'microsoft.resources/subscriptions/resourcegroups'; resourceGroup = 'rg-custom-ext-usc'; name = 'rg-custom-ext-usc'; tags = @{ 'batch-id' = $batchId } },
+  @{ id = "/subscriptions/x/resourcegroups/rg-custom-other-usc"; type = 'microsoft.resources/subscriptions/resourcegroups'; resourceGroup = 'rg-custom-other-usc'; name = 'rg-custom-other-usc'; tags = @{ 'batch-id' = 'b20261021-9999' } },
+  @{ id = "/subscriptions/x/resourcegroups/rg-avdlz-images"; type = 'microsoft.resources/subscriptions/resourcegroups'; resourceGroup = 'rg-avdlz-images'; name = 'rg-avdlz-images'; tags = @{ 'batch-id' = $batchId } },
+  @{ id = "/subscriptions/x/resourcegroups/rg-standing-custom"; type = 'microsoft.resources/subscriptions/resourcegroups'; resourceGroup = 'rg-standing-custom'; name = 'rg-standing-custom'; tags = @{ 'batch-id' = $batchId; 'standing' = 'true' } }
+)
+$curRows = @(if (Test-Path $inv) { Get-Content $inv -Raw | ConvertFrom-Json | ForEach-Object { $_ } })
+ConvertTo-Json -Depth 6 @($curRows + $tagRows) | Set-Content $inv
+$p = & $rb G8 Delete; $p.ResultsBlob = "$dir/results-G8.json"
+Invoke-ScenarioStep 'runbook-tag-match' { & ./scripts/automation/Invoke-AvdSandboxDeadline.ps1 @p }
+$d = $global:St.records["$dir/deadline-G8.json"].content | ConvertFrom-Json
+$leftNames = @(Get-Content $inv -Raw | ConvertFrom-Json | ForEach-Object { $_.name })
+Write-Host "RESULT runbook-tag-match outcome=$($d.outcome) found=$(@($d.found) -join ',') deleted=$(@($d.deleted) -join ',') extLeft=$($leftNames -contains 'rg-custom-ext-usc') otherLeft=$($leftNames -contains 'rg-custom-other-usc') imagesLeft=$($leftNames -contains 'rg-avdlz-images') standingLeft=$($leftNames -contains 'rg-standing-custom')"
+foreach ($cleanupRg in @('rg-custom-other-usc', 'rg-avdlz-images', 'rg-standing-custom')) {
+  pwsh -NoProfile -File (Join-Path $work 'del-rg.ps1') $cleanupRg
+}
 Remove-Item env:IDENTITY_ENDPOINT, env:IDENTITY_HEADER
 
 # G3's block: G2's runner is gone, so it closes G2 first (teardown and spend close, with evidence),
