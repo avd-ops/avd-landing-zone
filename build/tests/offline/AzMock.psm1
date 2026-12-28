@@ -87,7 +87,11 @@ function Invoke-AzRestMethod { param($Path,$Method,$Payload,$ErrorAction,$Uri)
     }
     $rows = { @(if ($sp.inventoryFile -and (Test-Path $sp.inventoryFile)) { Get-Content $sp.inventoryFile -Raw | ConvertFrom-Json | ForEach-Object { $_ } }) }
     if ($Method -eq 'GET' -and $Path -match '^/subscriptions/[^/]+/resourcegroups\?') {
-      $baseRgs = @(& $rows | Where-Object { $_.type -eq 'microsoft.resources/subscriptions/resourcegroups' } | ForEach-Object { @{ name = $_.name; id = "$S/resourceGroups/$($_.name)" } })
+      $baseRgs = @(& $rows | Where-Object { $_.type -eq 'microsoft.resources/subscriptions/resourcegroups' } | ForEach-Object {
+        $rgObj = @{ name = $_.name; id = "$S/resourceGroups/$($_.name)" }
+        if ($_.tags) { $rgObj.tags = $_.tags }
+        $rgObj
+      })
       $dtRgs = @(if ($global:St.detached -and $global:St.detached.runnerRgs) { $global:St.detached.runnerRgs.Keys | ForEach-Object { @{ name = $_; id = "$S/resourceGroups/$_" } } })
       return & $ok @{ value=@($baseRgs + $dtRgs) } }
     if ($Method -eq 'DELETE' -and $Path -match '^/subscriptions/[^/]+/resourceGroups/([^/?]+)\?') {

@@ -1127,6 +1127,10 @@ Describe 'Offline: teardown that does not depend on the shell (decision 0021)' {
     Get-StepExit $out 'runbook-deallocate' | Should -Be 0
     $out | Should -Match 'RESULT runbook-deallocate outcome=deallocated deallocated=avdlzdsh-001 rgLeft=True'
   }
+  It 'deletes non-prefix resource groups tagged with batch-id while protecting standing groups by name or tag' {
+    Get-StepExit $out 'runbook-tag-match' | Should -Be 0
+    $out | Should -Match 'RESULT runbook-tag-match outcome=torn-down found=rg-custom-ext-usc deleted=rg-custom-ext-usc extLeft=False otherLeft=True imagesLeft=True standingLeft=True'
+  }
   It 'closes a group whose runner is gone as part of the next block, before deciding anything else' {
     Get-StepExit $out 'g3' | Should -Be 2
     $out | Should -Match 'Group G2 stopped part way and its runner is gone: tearing it down'

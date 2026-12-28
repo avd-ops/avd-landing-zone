@@ -13,14 +13,16 @@
     1. Reads the group's results from the run store's records container. A group that closed
        clean needs nothing: it says so and stops.
     2. Finds the resource groups named <ResourceGroupPrefix>* (the group's landing zone, by its
-       naming convention).
+       naming convention) or tagged batch-id=<BatchId>, skipping standing/protected resource groups.
     3. Action Delete (the approved teardown passes -DiscardLastCopy): deletes them and waits until
        they are gone. Log Analytics workspaces go to their 14-day soft delete, recoverable.
        Action Deallocate (it doesn't): deallocates their VMs, which stops the compute meter and
        keeps every disk, share and log for the person to tear down.
     4. Writes deadline-<group>.json next to the results: what it found, what it did, what is left.
 
-  It never touches the run store's own resource group, and never anything outside the prefix.
+  It never touches standing or protected resource groups (avdlz-runs-rg, rg-avdlz-guard,
+  rg-avdlz-images, rg-avdlz-images-staging, NetworkWatcherRG, DefaultResourceGroup-*, or any
+  resource group tagged standing=true), and never anything outside the prefix or batch-id tag.
   The next block run for the batch closes the spend run with teardown evidence.
 
   No modules: ARM and Blob REST with tokens from the managed identity endpoint (or
@@ -48,7 +50,46 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $apiRg = '2021-04-01'; $apiVm = '2024-07-01'; $blobVersion = '2021-08-06'
-$protected = 'avdlz-runs-rg'
+$protectedNames = @('avdlz-runs-rg', 'rg-avdlz-guard', 'rg-avdlz-images', 'rg-avdlz-images-staging', 'NetworkWatcherRG')
+
+function Get-RgTagValue {
+  param(
+    [Parameter(Mandatory)] $Group,
+    [Parameter(Mandatory)][string] $Key
+  )
+  $tags = $Group.tags
+  if (-not $tags) { return $null }
+  if ($tags -is [System.Collections.IDictionary]) {
+    foreach ($k in $tags.Keys) {
+      if ("$k" -ieq $Key) { return [string]$tags[$k] }
+    }
+    return $null
+  }
+  foreach ($prop in $tags.PSObject.Properties) {
+    if ($prop.Name -ieq $Key) { return [string]$prop.Value }
+  }
+  return $null
+}
+
+function Test-ProtectedResourceGroup {
+  param([Parameter(Mandatory)] $Group)
+  $name = [string]$Group.name
+  if (-not $name) { return $true }
+  if ($protectedNames -contains $name) { return $true }
+  if ($name -like 'DefaultResourceGroup-*') { return $true }
+  $standing = Get-RgTagValue -Group $Group -Key 'standing'
+  if ($standing -and $standing.Trim() -ieq 'true') { return $true }
+  return $false
+}
+
+function Test-TargetResourceGroup {
+  param([Parameter(Mandatory)] $Group)
+  if (Test-ProtectedResourceGroup -Group $Group) { return $false }
+  if ([string]$Group.name -like "$ResourceGroupPrefix*") { return $true }
+  $tagBatch = Get-RgTagValue -Group $Group -Key 'batch-id'
+  if ($tagBatch -and $tagBatch.Trim() -ieq $BatchId) { return $true }
+  return $false
+}
 
 # ---------------------------------------------------------------- tokens
 function Get-Token {
@@ -146,7 +187,7 @@ $report = [ordered]@{
   schema = 'sandbox-deadline/v1'; batchId = $BatchId; group = $Group; firedAt = (Get-Date).ToUniversalTime().ToString('o')
   action = $Action; resourceGroupPrefix = $ResourceGroupPrefix; outcome = $null; found = @(); deleted = @(); deallocated = @(); remaining = @(); errors = @()
 }
-Write-Output "Deadline teardown: batch $BatchId group $Group, $Action $ResourceGroupPrefix*"
+Write-Output "Deadline teardown: batch $BatchId group $Group, $Action (prefix $ResourceGroupPrefix* or tag batch-id=$BatchId)"
 
 $results = $null
 try { $results = Read-Record -Name $ResultsBlob }
@@ -157,9 +198,9 @@ if (Test-ClosedClean $results) {
 }
 else {
   if ($results) { Write-Output "  The group did not close clean (outcome: $($results.outcome)); its runner is past its deadline and teardown budget." }
-  $groups = @(Get-ArmList -Path "/subscriptions/$SubscriptionId/resourcegroups?api-version=$apiRg" | Where-Object { $_.name -like "$ResourceGroupPrefix*" -and $_.name -ne $protected })
+  $groups = @(Get-ArmList -Path "/subscriptions/$SubscriptionId/resourcegroups?api-version=$apiRg" | Where-Object { Test-TargetResourceGroup -Group $_ })
   $report.found = @($groups | ForEach-Object { $_.name })
-  if (-not $groups.Count) { Write-Output "  No resource group named $ResourceGroupPrefix* is left." }
+  if (-not $groups.Count) { Write-Output "  No resource group matching prefix $ResourceGroupPrefix* or tag batch-id=$BatchId is left." }
   $deleting = @()
   foreach ($g in $groups) {
     $rgPath = "/subscriptions/$SubscriptionId/resourceGroups/$($g.name)"
