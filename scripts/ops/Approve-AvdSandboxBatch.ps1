@@ -1,5 +1,7 @@
 #requires -Version 7.2
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
 .SYNOPSIS
   Records a person's go on a sandbox batch: checks "go batch <id> $<total>" against batch.json and
@@ -12,6 +14,45 @@
 
   -Via environment is for a CI job whose protected environment a reviewer approved; the job passes
   the phrase. A model or an agent never approves: it can build and price a batch, never type the go.
+
+.PARAMETER BatchId
+  Batch ID (`bYYYYMMDD-HHMM` or `bYYYYMMDD-<alnum>`) to approve from records.
+
+.PARAMETER BatchPath
+  Path to an explicit `batch.json` file to approve instead of resolving by `-BatchId`.
+
+.PARAMETER Phrase
+  Optional approval phrase (`go batch <id> $<total>`); prompted interactively when omitted.
+
+.PARAMETER ApprovedBy
+  Operator label recorded in `approval.json` (defaults to `operator`).
+
+.PARAMETER Via
+  Approval channel (`cloudshell` or `environment`).
+
+.PARAMETER SubscriptionId
+  Target sandbox subscription ID for resolving the run store when `-RunStoreSubscriptionId` is omitted.
+
+.PARAMETER RunStoreSubscriptionId
+  Central run store subscription ID (defaults to `$env:AVD_RUNSTORE_SUBSCRIPTION_ID`).
+
+.PARAMETER GuardSubscriptionId
+  Guard subscription ID for detached batch approvals (defaults to `$env:AVD_GUARD_SUBSCRIPTION_ID`).
+
+.PARAMETER RecordsPath
+  Local records cache directory.
+
+.PARAMETER RecordsPrefix
+  Optional run-store blob prefixes to pull instead of listing every historical record.
+
+.PARAMETER Local
+  Read and write records on local disk only without syncing the Azure run store.
+
+.PARAMETER Now
+  Override timestamp used when recording approval metadata.
+
+.PARAMETER Fix
+  Install missing PowerShell modules (`CurrentUser` scope) if needed.
 
 .EXAMPLE
   ./scripts/ops/Approve-AvdSandboxBatch.ps1 -BatchId b20261021-1700

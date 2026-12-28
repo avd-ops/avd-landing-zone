@@ -1,6 +1,7 @@
 // =====================================================================
 // Target sandbox RBAC for detached runs
 // Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+// SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark/infra/guard/.
 //
 // Deployed at SUBSCRIPTION scope in each batchable sandbox subscription.
 // Grants id-avdlz-runner Contributor + conditioned RBAC Administrator (cannot self-assign or

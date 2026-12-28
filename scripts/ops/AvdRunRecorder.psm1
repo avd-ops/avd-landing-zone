@@ -1,5 +1,7 @@
 #requires -Version 7.2
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
   The run recorder's rules (build/specs/run-recorder-spec.md sections 6.5, 9.2, 9.3 and 9.3a), as
   pure functions that take data and return data, tested offline (build/tests/RunRecorder.Tests.ps1).

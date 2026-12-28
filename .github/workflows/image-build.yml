@@ -10,11 +10,6 @@ name: image-build
 # prints step inputs and env values, unmasked unless they are secrets. The identity is federated to
 # that environment only.
 on:
-  schedule:
-    # About a week after Patch Tuesday, on the third Monday. Cron combines a day-of-month
-    # range and a day-of-week as OR, so this runs daily on days 15-21 and the job skips
-    # every day but Monday.
-    - cron: '0 6 15-21 * *'
   workflow_dispatch:
     inputs:
       force:

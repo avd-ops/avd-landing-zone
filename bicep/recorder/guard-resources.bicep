@@ -2,6 +2,7 @@
 // Guard resources (guard.bicep in this folder): approvals store, detached runner identity,
 // and Layer 4 guard stop Automation account.
 // Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+// SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark/infra/guard/.
 // =====================================================================
 
 param location string

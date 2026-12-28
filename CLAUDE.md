@@ -1,5 +1,7 @@
 @AGENTS.md
 
+> **MAINTENANCE MODE (ADR 0053 / ADR 0066):** `avd-landing-zone` is in **maintenance mode** per `avd-ops/lifecycle.json` and **ADR 0053** (`Azure/FederalAVD` is the default deployer). Legacy sandbox, detached, and spend scripts (`scripts/automation/`, `scripts/ops/*Sandbox*`, `*Detached*`, `*Spend*`, `bicep/recorder/`) are superseded by `avd-benchmark` (`scripts/runner/` and `infra/guard/`) per **ADR 0066**.
+
 # CLAUDE.md
 
 Cloud-native Azure Virtual Desktop landing zone: Bicep at subscription scope (`bicep/`), a deploy script (`scripts/deploy/deploy.sh`), and PowerShell ops scripts for Azure Cloud Shell (`scripts/ops/`): pre-deployment and post-deployment preflight with `-Fix`, demo host pool, cleanup.

@@ -1,5 +1,7 @@
 #requires -Version 7.2
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
 .SYNOPSIS
   Runs the 10-point free pre-flight gate (P1-P10) for a detached sandbox batch group.
@@ -9,6 +11,39 @@
   ABAC (no runner delete, no probe/approval overwrite), target RBAC restrictions, ACI quota,
   costs and caps, pinned runner commit and image digest, sandbox health, and zero conflicting
   runner groups or schedules. Writes redacted gate-<Group>.json to the guard approvals container.
+
+.PARAMETER BatchId
+  Batch ID (`bYYYYMMDD-HHMM` or `bYYYYMMDD-<alnum>`) to evaluate.
+
+.PARAMETER BatchPath
+  Path to an explicit `batch.json` file instead of resolving by `-BatchId`.
+
+.PARAMETER Group
+  Batch group ID (for example `G1`).
+
+.PARAMETER MonthlyCap
+  Monthly sandbox spend cap in USD (defaults to `$env:SPEND_MONTHLY_CAP`).
+
+.PARAMETER RunCap
+  Per-run spend cap in USD (defaults to `$env:SPEND_RUN_CAP`).
+
+.PARAMETER SubscriptionId
+  Target sandbox subscription ID.
+
+.PARAMETER RunStoreSubscriptionId
+  Central run store subscription ID when separated from `-SubscriptionId`.
+
+.PARAMETER GuardSubscriptionId
+  Guard subscription ID hosting the approvals store and `aa-avdlz-guard`.
+
+.PARAMETER RecordsPath
+  Local records cache directory.
+
+.PARAMETER SkipHealth
+  Skip the pre-group `Test-AvdSandboxHealth.ps1` check.
+
+.PARAMETER Json
+  Emit machine-readable JSON gate output.
 #>
 [CmdletBinding()]
 param(

@@ -1,5 +1,7 @@
 #requires -Version 7.2
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
   Sandbox spend: a run estimate from the preflight, the cap gate, teardown evidence and run cost
   (docs/sandbox-runs.md, decision 0020). Pure functions take data and return data; the ARM and

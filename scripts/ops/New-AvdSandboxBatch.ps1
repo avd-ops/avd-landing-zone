@@ -1,5 +1,7 @@
 #requires -Version 7.2
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
 .SYNOPSIS
   Builds a sandbox batch from the ready queue items: pins sources to commits, groups items that can
@@ -20,6 +22,87 @@
   Depends on need the GitHub CLI signed in (gh auth login), or -PinsPath offline.
 
   The run recorder comes from this checkout's own commit, so the approval covers it too.
+
+.PARAMETER ItemsPath
+  Folder of `sandbox-run/v1` JSON item files.
+
+.PARAMETER Repo
+  Initiating repository (`owner/repo`) queried for open `sandbox-run` + `queue:ready` issues.
+
+.PARAMETER IssuesPath
+  Offline JSON export of GitHub queue issues.
+
+.PARAMETER PinsPath
+  Offline JSON map of resolved commit pins and dependencies.
+
+.PARAMETER DefaultRegion
+  Default Azure region for items that do not specify an override reason.
+
+.PARAMETER BatchCap
+  Maximum estimated total cost in USD per batch (defaults to `$env:QUEUE_BATCH_CAP` or `10`).
+
+.PARAMETER MonthlyCap
+  Monthly sandbox spend cap in USD (defaults to `$env:SPEND_MONTHLY_CAP`).
+
+.PARAMETER RunCap
+  Per-run spend cap in USD (defaults to `$env:SPEND_RUN_CAP`).
+
+.PARAMETER MonthToDate
+  Override month-to-date spend in USD instead of querying Cost Management (`-1` queries Azure).
+
+.PARAMETER SubscriptionId
+  Target sandbox subscription ID.
+
+.PARAMETER RunStoreSubscriptionId
+  Central run store subscription ID when separated from `-SubscriptionId`.
+
+.PARAMETER GuardSubscriptionId
+  Guard subscription ID for detached `sandbox-batch/v2` batches.
+
+.PARAMETER Sandbox
+  Optional sandbox name to filter items, scope open-run warnings, and bind `targetSandbox`.
+
+.PARAMETER RecordsPath
+  Local records cache directory.
+
+.PARAMETER Local
+  Write batch artifacts to local disk only without syncing the Azure run store.
+
+.PARAMETER Detached
+  Mark unattended groups as detached ACI runs (`sandbox-batch/v2`).
+
+.PARAMETER DetachedGroup
+  Specific group IDs (for example `G1`) to mark as detached runs.
+
+.PARAMETER RunnerCommit
+  Pinned 40-hex runner commit SHA for detached `sandbox-batch/v2` runs.
+
+.PARAMETER ContainerImageDigest
+  Pinned container image digest for detached `sandbox-batch/v2` runs.
+
+.PARAMETER RunnerRates
+  Optional ACI pricing override hashtable (`vcpuPerHour`, `gbPerHour`) for dry runs and tests.
+
+.PARAMETER Now
+  Override timestamp used when generating the batch ID and pricing metadata.
+
+.PARAMETER RecorderRepo
+  Run recorder source repository (`owner/repo`); defaults to the current checkout's origin.
+
+.PARAMETER RecorderSha
+  Run recorder commit SHA; defaults to the current checkout's `HEAD`.
+
+.PARAMETER PostIssue
+  Open a batch tracking issue in `-Repo` via GitHub CLI.
+
+.PARAMETER DryRun
+  Build and validate the batch plan without writing records or opening issues.
+
+.PARAMETER Json
+  Emit machine-readable JSON output.
+
+.PARAMETER Fix
+  Install missing PowerShell modules (`CurrentUser` scope) if needed.
 
 .EXAMPLE
   ./scripts/ops/New-AvdSandboxBatch.ps1 -ItemsPath ~/clouddrive/queue -MonthlyCap 150 -RunCap 25

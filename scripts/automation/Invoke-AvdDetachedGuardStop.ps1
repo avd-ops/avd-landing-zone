@@ -1,4 +1,6 @@
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
 .SYNOPSIS
   Layer 4 hard stop for detached ACI container groups.
@@ -10,6 +12,18 @@
 
   No modules: ARM REST with tokens from the managed identity endpoint (or Get-AzAccessToken).
   Written for Windows PowerShell 5.1, the Automation sandbox default.
+
+.PARAMETER SubscriptionId
+  Target Azure subscription ID hosting the ephemeral detached runner container group.
+
+.PARAMETER ResourceGroupName
+  Ephemeral runner resource group name (`rg-avdlz-runner-b...-G...`).
+
+.PARAMETER ContainerGroupName
+  ACI container group name (`aci-avdlz-runner-b...-G...`) to stop at `T_stop`.
+
+.PARAMETER MaxRetries
+  Maximum ARM REST retry attempts when stopping the container group.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(

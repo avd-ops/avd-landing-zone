@@ -1,5 +1,7 @@
 #requires -Version 7.2
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
 .SYNOPSIS
   Displays and clears a detached failure hold (hold-<Item>.json) once the root cause is fixed.
@@ -8,6 +10,18 @@
   Reads hold-<Item>.json from the guard approvals store, prints the batch/group failure reason and
   central log path, requires a non-empty -Reason, and removes the hold blob so the item can be
   included in a future batch build.
+
+.PARAMETER Item
+  Numeric queue item ID whose `hold-<Item>.json` record should be cleared.
+
+.PARAMETER Reason
+  Non-empty remediation note explaining why the failure hold is safe to clear.
+
+.PARAMETER GuardSubscriptionId
+  Guard subscription ID hosting the approvals store (defaults to `$env:AVD_GUARD_SUBSCRIPTION_ID`).
+
+.PARAMETER SubscriptionId
+  Fallback subscription ID used when `-GuardSubscriptionId` is omitted.
 #>
 [CmdletBinding()]
 param(

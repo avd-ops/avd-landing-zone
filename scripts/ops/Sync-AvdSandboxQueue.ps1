@@ -1,5 +1,7 @@
 #requires -Version 7.2
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
 .SYNOPSIS
   Syncs sandbox-run/v1 test items from an initiating repository's open issues (or a folder of item
@@ -19,6 +21,33 @@
 
   Refuses any non-private target repository, any item with validation errors, or any item holding
   GUIDs, emails, or tenant domains.
+
+.PARAMETER SourceRepo
+  Initiating repository (`owner/repo`) whose open issues carry `sandbox-run/v1` blocks.
+
+.PARAMETER ItemsPath
+  Folder of `sandbox-run/v1` JSON item files.
+
+.PARAMETER IssuesPath
+  Offline JSON file of initiating issues.
+
+.PARAMETER IssueNumber
+  Optional filter to sync only specific item or issue numbers.
+
+.PARAMETER PrivateRepo
+  Private companion repository (`owner/repo`) where sandbox-run queue issues live.
+
+.PARAMETER HeadSha
+  40-hex commit SHA to resolve `@HEAD` in item sources.
+
+.PARAMETER DefaultRegion
+  Default Azure region; items in another region must include `regionReason`.
+
+.PARAMETER OutPath
+  Optional file path to write the rendered queue issues as JSON.
+
+.PARAMETER DryRun
+  Validate and print the queue issues without calling GitHub.
 
 .EXAMPLE
   ./scripts/ops/Sync-AvdSandboxQueue.ps1 -SourceRepo avd-ops/avd-landing-zone -PrivateRepo $env:AVD_PRIVATE_REPO

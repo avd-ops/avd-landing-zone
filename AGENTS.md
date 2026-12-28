@@ -1,5 +1,7 @@
 # Instructions for AI agents
 
+> **MAINTENANCE MODE (ADR 0053 / ADR 0066):** This repository is in **maintenance mode** per `avd-ops/lifecycle.json` and **ADR 0053** (`avd-ops`). `Azure/FederalAVD` is the default AVD deployer; only bug fixes, security fixes, docs/CI hygiene, and `planes/` overlay alignment are in scope. Benchmark, lab, and detached-runner automation (`scripts/automation/`, `scripts/ops/*Sandbox*`, `*Detached*`, `*Spend*`, `bicep/recorder/`) is superseded by `avd-benchmark` (`scripts/runner/` and `infra/guard/`) per **ADR 0066**.
+
 For any coding agent: Claude Code, Gemini CLI, Codex and others. Read this file first, then
 [CLAUDE.md](CLAUDE.md), which holds this repo's checks, rules and lessons. Claude Code loads
 both on its own; Gemini CLI loads this file through [GEMINI.md](GEMINI.md). Where they differ,
@@ -63,16 +65,7 @@ These hold in every AVD repo. The repo's own rules below and in CLAUDE.md add to
 
 ## The family
 
-- **avd-landing-zone** deploys and operates the AVD estate (Bicep, PowerShell). With
-  avd-current-state it is a self-contained pair that never depends on the layers above.
-- **avd-hcl** deploys and operates native AVD with Terraform and Packer (the enterprise HCL path alongside Bicep).
-- **avd-current-state** collects and validates what is deployed (facts, drift, reports).
-- **avd-assess** is the map and the dictionary: method, standards and the shared contracts.
-- **avd-second-brain** is the family knowledge base and reasoning; it never holds a write credential.
-- **avd-swarm** acts, only through plans a person approves; it changes together with the brain.
-- **avd-linecheck** is the end-user browser network check.
-- **avd-ops** is the front door: the website and docs at avd-ops.dev.
-- **avd-liquidware** is the optional Liquidware tier.
+Repository roles, maturity, and lifecycle states (`active`, `maintenance`, `dormant`, `archived`) are defined centrally in `avd-ops` (`avd-ops/repos.json` and `avd-ops/lifecycle.json`). `avd-landing-zone` is in **maintenance mode** (`ADR 0053`); benchmark and lab orchestration lives in `avd-benchmark` (`ADR 0066`).
 
 ## This repo
 

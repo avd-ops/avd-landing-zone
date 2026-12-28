@@ -14,9 +14,6 @@ on:
     paths:
       - 'site/**'
       - '.github/workflows/pages.yml'
-  # Daily, so a new release reaches the portal without a site change (avd-ops decision 0008).
-  schedule:
-    - cron: '17 6 * * *'
   workflow_dispatch:
 
 permissions:

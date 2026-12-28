@@ -1,5 +1,7 @@
 #requires -Version 7.2
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
 .SYNOPSIS
   Starts a gated detached ACI runner for a single batch group and waits for initial smoke heartbeat.
@@ -10,6 +12,45 @@
   ephemeral ACI container with id-avdlz-runner (zero secrets in container env), and polls up to
   HeartbeatTimeoutMinutes (default 15) for smoke verification. On start failure before claim, cleans
   up the runner RG, writes failed-start-$Group.json ($0.00 unapproved), sets hold-<item>.json, and exits 2.
+
+.PARAMETER BatchId
+  Batch ID (`bYYYYMMDD-HHMM` or `bYYYYMMDD-<alnum>`) to launch.
+
+.PARAMETER BatchPath
+  Path to an explicit `batch.json` file instead of resolving by `-BatchId`.
+
+.PARAMETER Group
+  Batch group ID (for example `G1`).
+
+.PARAMETER MonthlyCap
+  Monthly sandbox spend cap in USD (defaults to `$env:SPEND_MONTHLY_CAP`).
+
+.PARAMETER RunCap
+  Per-run spend cap in USD (defaults to `$env:SPEND_RUN_CAP`).
+
+.PARAMETER SubscriptionId
+  Target sandbox subscription ID.
+
+.PARAMETER RunStoreSubscriptionId
+  Central run store subscription ID when separated from `-SubscriptionId`.
+
+.PARAMETER GuardSubscriptionId
+  Guard subscription ID hosting the approvals store and `aa-avdlz-guard`.
+
+.PARAMETER RunnerRepo
+  Repository (`owner/repo`) cloned inside the detached ACI runner container.
+
+.PARAMETER RecordsPath
+  Local records cache directory.
+
+.PARAMETER HeartbeatTimeoutMinutes
+  Minutes to wait for initial runner heartbeat before failing start (`1..30`, defaults to `15`).
+
+.PARAMETER PollIntervalSeconds
+  Seconds between heartbeat polling checks (`1..60`, defaults to `20`).
+
+.PARAMETER NoWait
+  Provision the detached runner and exit without waiting for initial heartbeat.
 #>
 [CmdletBinding()]
 param(

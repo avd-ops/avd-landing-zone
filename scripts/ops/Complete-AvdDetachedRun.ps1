@@ -1,5 +1,7 @@
 #requires -Version 7.2
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
 .SYNOPSIS
   Collects logs/results from a finished detached ACI runner, verifies hashes, cleans up, and sets holds on failure.
@@ -10,6 +12,33 @@
   cleanup so the last copy is never deleted), strictly validates results-<Group>.json, sets
   hold-<item>.json in guard approvals on non-success/missing results, publishes queue results when
   requested, and deletes rg-avdlz-runner-* and disarms Layer 4 only after verified log persistence.
+
+.PARAMETER BatchId
+  Batch ID (`bYYYYMMDD-HHMM` or `bYYYYMMDD-<alnum>`) for the detached run to collect.
+
+.PARAMETER BatchPath
+  Path to an explicit `batch.json` file instead of resolving by `-BatchId`.
+
+.PARAMETER Group
+  Batch group ID (for example `G1`).
+
+.PARAMETER SubscriptionId
+  Target sandbox subscription ID.
+
+.PARAMETER RunStoreSubscriptionId
+  Central run store subscription ID when separated from `-SubscriptionId`.
+
+.PARAMETER GuardSubscriptionId
+  Guard subscription ID hosting the approvals store and `aa-avdlz-guard`.
+
+.PARAMETER RecordsPath
+  Local records cache directory.
+
+.PARAMETER PrivateRepo
+  Private companion repository (`owner/repo`) used when `-PublishResult` is passed.
+
+.PARAMETER PublishResult
+  Publish finished group results to the private queue and initiating repo issues.
 #>
 [CmdletBinding()]
 param(

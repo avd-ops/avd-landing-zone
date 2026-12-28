@@ -1,5 +1,7 @@
 #requires -Version 7.2
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
 .SYNOPSIS
   Before a sandbox run: estimate its cost, check it against your caps, snapshot what exists, and
@@ -17,6 +19,81 @@
 
   Records go to the run store's records container (Initialize-AvdRunStore.ps1), which survives
   an ephemeral Cloud Shell, with a local cache in -RecordsPath. -Local keeps them on this disk only.
+
+.PARAMETER Sandbox
+  Sandbox label (`^[a-z0-9-]+$`) owning the run record.
+
+.PARAMETER Kind
+  Run category (`avd`, `image`, or `other`).
+
+.PARAMETER Purpose
+  Short human-readable description of the run.
+
+.PARAMETER Hours
+  Estimated duration from deploy to teardown completion (`0.5..744`).
+
+.PARAMETER PreflightOutput
+  File path or `AVDLZ-STATE` text from pre-deployment preflight used to extract cost estimates.
+
+.PARAMETER Region
+  Azure region used when pricing directly without `-PreflightOutput`.
+
+.PARAMETER VmSize
+  Session host VM SKU (defaults to `Standard_E4as_v5`).
+
+.PARAMETER Hosts
+  Number of session host VMs to price (defaults to `1`).
+
+.PARAMETER ProfileQuotaGiB
+  FSLogix profile share quota in GiB (defaults to `100`).
+
+.PARAMETER ProfileStorageSku
+  Profile share storage SKU (defaults to `Premium_LRS`).
+
+.PARAMETER ManualAmount
+  Manual cost estimate in USD for non-preflight runs.
+
+.PARAMETER ManualNote
+  Explanation accompanying `-ManualAmount`.
+
+.PARAMETER UsageAllowancePercent
+  Percentage buffer added to estimated run cost (defaults to `20`).
+
+.PARAMETER MonthlyCap
+  Monthly sandbox spend cap in USD (defaults to `$env:SPEND_MONTHLY_CAP`).
+
+.PARAMETER RunCap
+  Per-run spend cap in USD (defaults to `$env:SPEND_RUN_CAP`).
+
+.PARAMETER Funding
+  Funding label (such as `personal` or `team`; defaults to `$env:SPEND_FUNDING`).
+
+.PARAMETER SubscriptionId
+  Target sandbox subscription ID.
+
+.PARAMETER RunStoreSubscriptionId
+  Central run store subscription ID when separated from `-SubscriptionId`.
+
+.PARAMETER RecordsPath
+  Local records cache directory.
+
+.PARAMETER Local
+  Write records on local disk only without syncing the Azure run store.
+
+.PARAMETER ResourceGroupPattern
+  Regex matching pre-existing resource groups reused and attributed to this run.
+
+.PARAMETER ExcludeResourceGroup
+  Resource group names excluded from the baseline snapshot.
+
+.PARAMETER AllowUnpriced
+  Permit opening a run even when some cost lines could not be priced.
+
+.PARAMETER EstimateOnly
+  Print the cost estimate and cap check without signing in or opening a run record.
+
+.PARAMETER ReconcileEmptyLeftovers
+  Reconcile prior open runs whose leftover resource groups are now empty before opening.
 
 .EXAMPLE
   ./scripts/ops/Start-AvdSpendRun.ps1 -Sandbox lab -Purpose 'FSLogix retest' -Hours 6 -PreflightOutput ~/preflight.txt -MonthlyCap 150 -RunCap 25

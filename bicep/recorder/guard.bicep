@@ -1,6 +1,7 @@
 // =====================================================================
 // Guard scope for detached sandbox runs
 // Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+// SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark/infra/guard/.
 //
 // Deployed at SUBSCRIPTION scope in the dedicated non-batchable plumbing/guard subscription.
 // Holds the detached runner identity (id-avdlz-runner), the approvals store (approvals

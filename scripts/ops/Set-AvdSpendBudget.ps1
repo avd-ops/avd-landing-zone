@@ -1,5 +1,7 @@
 #requires -Version 7.2
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
 .SYNOPSIS
   Creates or updates a sandbox subscription's standing cost budget, named sandbox-spend, so Azure
@@ -8,6 +10,18 @@
 .DESCRIPTION
   A write: run it yourself in Azure Cloud Shell (PowerShell). Remove-AvdDemo.ps1 deletes only the
   landing zone's own budget-<name>, never this one. Supports -WhatIf.
+
+.PARAMETER Amount
+  Monthly budget amount in USD (`1..100000`).
+
+.PARAMETER Email
+  One or more email addresses notified by budget alerts.
+
+.PARAMETER SubscriptionId
+  Target Azure subscription ID.
+
+.PARAMETER Name
+  Subscription budget resource name (defaults to `sandbox-spend`).
 
 .EXAMPLE
   ./scripts/ops/Set-AvdSpendBudget.ps1 -Amount 150 -Email you@contoso.com -WhatIf

@@ -1,5 +1,7 @@
 #requires -Version 7.2
 # Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# SUPERSEDED (ADR 0066): Superseded for benchmark and FederalAVD lab runs by avd-benchmark (scripts/runner/ and infra/guard/).
+
 <#
 .SYNOPSIS
   Runs one group of an approved sandbox batch: opens the spend run, deploys at the pinned commit,
@@ -34,6 +36,81 @@
   Exit codes: 0 the group closed clean and every test passed; 3 closed clean with a failed test or
   a failed deploy (the next group may run); 2 stop the batch (the spend run didn't open, the close
   found leftovers, the deadline passed, output couldn't be kept, or it refused to start).
+
+.PARAMETER BatchId
+  Batch ID (`bYYYYMMDD-HHMM` or `bYYYYMMDD-<alnum>`) to execute from records.
+
+.PARAMETER BatchPath
+  Path to an explicit `batch.json` file instead of resolving by `-BatchId`.
+
+.PARAMETER ApprovalPath
+  Path to `approval.json` (defaults to next to `batch.json`).
+
+.PARAMETER Group
+  Batch group ID to run (for example `G1`).
+
+.PARAMETER MonthlyCap
+  Monthly sandbox spend cap in USD (defaults to `$env:SPEND_MONTHLY_CAP`).
+
+.PARAMETER RunCap
+  Per-run spend cap in USD (defaults to `$env:SPEND_RUN_CAP`).
+
+.PARAMETER SubscriptionId
+  Target sandbox subscription ID.
+
+.PARAMETER RunStoreSubscriptionId
+  Central run store subscription ID when separated from `-SubscriptionId`.
+
+.PARAMETER RunnerResourceGroup
+  Optional ephemeral runner resource group name excluded from spend baseline and leftover checks.
+
+.PARAMETER StopOnFirstFailure
+  Stop running remaining test items in a multi-item group on the first test failure.
+
+.PARAMETER TargetSandbox
+  Expected target sandbox name; refuses to run if the batch or group targets another sandbox.
+
+.PARAMETER RecordsPath
+  Local records cache directory.
+
+.PARAMETER RecordsPrefix
+  Optional run-store blob prefixes to pull instead of listing every historical record.
+
+.PARAMETER Local
+  Read and write records on local disk only without syncing the Azure run store.
+
+.PARAMETER WorkRoot
+  Directory where pinned source repositories are checked out (defaults to `~/avd-batch-src`).
+
+.PARAMETER CloneBase
+  Git clone base URL (defaults to `https://github.com`).
+
+.PARAMETER RequireUnattended
+  Refuse to run any group containing steps that require interactive operator input.
+
+.PARAMETER Resume
+  Resume an interrupted group run from saved step results.
+
+.PARAMETER TeardownOnly
+  Keep evidence, tear down deployed resources, and close the spend run without running tests.
+
+.PARAMETER ContinueAfterStop
+  Allow starting this group after an earlier group stopped the batch.
+
+.PARAMETER SkipHealth
+  Skip the pre-group `Test-AvdSandboxHealth.ps1` check.
+
+.PARAMETER NoDeadlineTeardown
+  Run without arming the Automation deadline teardown schedule.
+
+.PARAMETER PrivateRepo
+  Private companion repository (`owner/repo`) where recorded runs are copied after close.
+
+.PARAMETER PublishResult
+  Publish finished group results to the private queue and initiating repo issues.
+
+.PARAMETER Fix
+  Install missing PowerShell modules (`CurrentUser` scope) if needed.
 
 .EXAMPLE
   ./scripts/ops/Invoke-AvdSandboxBatch.ps1 -BatchId b20261021-1700 -Group G1 -MonthlyCap 150 -RunCap 25
