@@ -183,13 +183,14 @@ function Format-TenantHardeningRedaction {
         return (& $getToken 'domain' $m.Value)
       })
   }
-  $out = [regex]::Replace($out, '(?i)\b(?!(?:[a-z0-9-]+\.)*(?:microsoft\.com|microsoft\.us|microsoftonline\.com|microsoftonline\.us|azure\.com|azure\.us|azure\.net|windows\.net|usgovcloudapi\.net|sharepoint\.com|sharepoint\.us|cloud\.microsoft|contoso\.com|example\.com|github\.com|github\.io|dynamics\.com|appsplatform\.us|protection\.outlook\.com|protection\.office365\.us|avd-ops\.dev)\b)(?:[a-z0-9-]+\.)+[a-z]{2,24}\b', {
+  $out = [regex]::Replace($out, '(?i)(?<![A-Za-z0-9.-])(?!(?:[a-z0-9-]+\.)*(?:microsoft\.com|microsoft\.us|microsoftonline\.com|microsoftonline\.us|azure\.com|azure\.us|azure\.net|windows\.net|usgovcloudapi\.net|sharepoint\.com|sharepoint\.us|cloud\.microsoft|contoso\.com|example\.com|github\.com|github\.io|dynamics\.com|appsplatform\.us|protection\.outlook\.com|protection\.office365\.us|outlook\.com|office365\.us|avd-ops\.dev)\b)(?:[a-z0-9-]+\.)+[a-z]{2,24}\b', {
       param($m)
       $lower = $m.Value.ToLowerInvariant()
       if ($lower -match '\.onmicrosoft\.(?:com|us)$' -or
         $lower -match '^v\d+\.' -or
-        $lower -match '^(?:microsoft\.graph|system\.|avd-ops\.|policy\.|directory\.|rolemanagement\.|devicemanagement|sharepointtenantsettings\.|cloudpc\.|domain\.|application\.|group\.|device\.|delegatedpermissiongrant\.)' -or
-        $lower -match '\.(?:all|read|write|json|jsonl|md|ps1|psm1|psd1|py|mjs|cjs|yml|yaml|txt|pst|ost|zip|exe|dll|csv|xml|log|bicep|bicepparam|enabled|isEnabled)$') {
+        $lower -match '^(?:microsoft\.graph|system\.|avd-ops\.|policy\.|directory\.|rolemanagement\.|devicemanagement|sharepointtenantsettings\.|cloudpc\.|domain\.|application\.|group\.|device\.|delegatedpermissiongrant\.|networkacls\.|idlesessionsignout\.|organizationconfig\.|restorepointsetting\.|defaultuserrolepermissions\.|retentionpolicy\.)' -or
+        $lower -match '\.(?:all|read|write|json|jsonl|md|ps1|psm1|psd1|py|mjs|cjs|yml|yaml|txt|pst|ost|zip|exe|dll|csv|xml|log|bicep|bicepparam|enabled|isEnabled)$' -or
+        $m.Value -cmatch '\.[a-z]+[A-Z]') {
         return $m.Value
       }
       return (& $getToken 'domain' $m.Value)
@@ -615,6 +616,22 @@ function Invoke-TenantHardeningTeams {
   return (& $cmd @Parameters)
 }
 
+function ConvertFrom-ResolveDnsNameRecord {
+  <# Filters Resolve-DnsName output safely under StrictMode (skips SOA/authority/other non-matching record types). #>
+  [CmdletBinding()]
+  param(
+    [object[]] $Records = @(),
+    [ValidateSet('TXT', 'CNAME', 'MX')][string] $RecordType = 'TXT'
+  )
+  if ($RecordType -eq 'TXT') {
+    return @($Records | Where-Object { $null -ne $_ -and $null -ne $_.PSObject.Properties['Strings'] -and (-not $_.PSObject.Properties['Type'] -or [string]$_.Type -eq 'TXT') } | ForEach-Object { ($_.Strings -join '') } | Where-Object { $_ })
+  }
+  if ($RecordType -eq 'CNAME') {
+    return @($Records | Where-Object { $null -ne $_ -and $null -ne $_.PSObject.Properties['NameHost'] -and (-not $_.PSObject.Properties['Type'] -or [string]$_.Type -eq 'CNAME') } | ForEach-Object { $_.NameHost } | Where-Object { $_ })
+  }
+  return @($Records | Where-Object { $null -ne $_ -and $null -ne $_.PSObject.Properties['NameExchange'] -and (-not $_.PSObject.Properties['Type'] -or [string]$_.Type -eq 'MX') } | ForEach-Object { $_.NameExchange } | Where-Object { $_ })
+}
+
 function Invoke-TenantHardeningDns {
   <# Cross-platform read-only DNS lookup using Resolve-DnsName on Windows or dig on Linux/Cloud Shell. #>
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Required public module function name.')]
@@ -632,14 +649,16 @@ function Invoke-TenantHardeningDns {
     if (-not $cmd) {
       throw 'BlockedDependency: Resolve-DnsName is not available on this Windows host.'
     }
-    $records = @(& $cmd -Name $Name -Type $RecordType -ErrorAction Stop)
-    if ($RecordType -eq 'TXT') {
-      return @($records | ForEach-Object { ($_.Strings -join '') } | Where-Object { $_ })
+    try {
+      $records = @(& $cmd -Name $Name -Type $RecordType -ErrorAction Stop)
     }
-    if ($RecordType -eq 'CNAME') {
-      return @($records | ForEach-Object { $_.NameHost } | Where-Object { $_ })
+    catch {
+      if ($_.Exception.Message -match '(?i)DNS name does not exist|DNS_ERROR_RCODE_NAME_ERROR|No records found') {
+        return @()
+      }
+      throw
     }
-    return @($records | ForEach-Object { $_.NameExchange } | Where-Object { $_ })
+    return ConvertFrom-ResolveDnsNameRecord -Records $records -RecordType $RecordType
   }
 
   $dig = Get-Command 'dig' -ErrorAction SilentlyContinue
@@ -1119,16 +1138,19 @@ function Get-ControlLicenseGateStatus {
   )
   if ($RequiredKeys.Count -eq 0) { return 'Licensed' }
   $vals = @($RequiredKeys | ForEach-Object { $Capabilities.$_ })
+  $hasTrue = @($vals | Where-Object { $_ -is [bool] -and $_ -eq $true }).Count -gt 0
+  $hasFalse = @($vals | Where-Object { $_ -is [bool] -and $_ -eq $false }).Count -gt 0
+  $hasUnknown = @($vals | Where-Object { $_ -is [string] -and $_ -eq 'Unknown' }).Count -gt 0
   if ($Mode -eq 'any') {
-    if ($vals -contains $true) { return 'Licensed' }
-    if ($vals -contains 'Unknown') {
+    if ($hasTrue) { return 'Licensed' }
+    if ($hasUnknown) {
       return $(if ($Capabilities.skuProbeStatus -eq 'BlockedPermission') { 'BlockedPermission' } else { 'Unknown' })
     }
     return 'NotApplicable'
   }
   # 'all'
-  if (@($vals | Where-Object { $_ -eq $false }).Count -gt 0) { return 'NotApplicable' }
-  if ($vals -contains 'Unknown') {
+  if ($hasFalse) { return 'NotApplicable' }
+  if ($hasUnknown) {
     return $(if ($Capabilities.skuProbeStatus -eq 'BlockedPermission') { 'BlockedPermission' } else { 'Unknown' })
   }
   return 'Licensed'
@@ -2245,7 +2267,10 @@ function Invoke-TenantHardeningAudit {
                 $hasLogs = $true
                 $ret = Get-PropValue $lg 'retentionPolicy' $null
                 if (-not $ret -or -not (Get-PropValue $ret 'enabled' $false) -or [int](Get-PropValue $ret 'days' 0) -lt $minDays) {
-                  $retWarn.Add("Activity Log diagnostic setting '$dsName' retention is unverified or below $minDays days.")
+                  $warnMsg = "Activity Log diagnostic setting '$dsName' retention is unverified or below $minDays days."
+                  if (-not $retWarn.Contains($warnMsg)) {
+                    $retWarn.Add($warnMsg)
+                  }
                 }
               }
             }

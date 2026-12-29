@@ -1575,3 +1575,84 @@ Describe 'Gate 2 Regression Guards' {
     }
   }
 }
+
+# =====================================================================
+# Real-Run Audit Bug Regressions
+# =====================================================================
+Describe 'Real-Run Audit Bug Regressions' {
+  It 'filters non-matching Resolve-DnsName records safely under StrictMode (M365-07)' {
+    InModuleScope AvdTenantHardening {
+      $mixed = @(
+        [pscustomobject]@{ Name = 'fabricam-test.example'; Type = 'SOA'; PrimaryServer = 'ns1.fabricam-test.example' },
+        [pscustomobject]@{ Name = 'fabricam-test.example'; Type = 'TXT'; Strings = @('v=spf1 include:', 'spf.protection.outlook.com -all') },
+        [pscustomobject]@{ Name = 'selector1._domainkey.fabricam-test.example'; Type = 'CNAME'; NameHost = 'selector1-fabricam._domainkey.contoso.onmicrosoft.com' },
+        [pscustomobject]@{ Name = 'fabricam-test.example'; Type = 'MX'; NameExchange = 'fabricam-test.mail.protection.outlook.com' }
+      )
+      @(ConvertFrom-ResolveDnsNameRecord -Records $mixed -RecordType 'TXT') | Should -Be @('v=spf1 include:spf.protection.outlook.com -all')
+      @(ConvertFrom-ResolveDnsNameRecord -Records $mixed -RecordType 'CNAME') | Should -Be @('selector1-fabricam._domainkey.contoso.onmicrosoft.com')
+      @(ConvertFrom-ResolveDnsNameRecord -Records $mixed -RecordType 'MX') | Should -Be @('fabricam-test.mail.protection.outlook.com')
+    }
+  }
+
+  It 'preserves dotted API/config properties and public mail hosts while redacting private domains (AZURE-05, M365-07)' {
+    $txt = "KeyVault 'kv-demo' networkAcls.defaultAction=Allow; SPF target=spf.protection.outlook.com; GCC=spf.protection.office365.us; idleSessionSignOut.isEnabled=false; OrganizationConfig.IsDehydrated=true; corp.example.org; sub.private-tenant.net"
+    $red = Format-TenantHardeningRedaction -Text $txt
+    $red | Should -Match "networkAcls\.defaultAction=Allow"
+    $red | Should -Match 'spf\.protection\.outlook\.com'
+    $red | Should -Match 'spf\.protection\.office365\.us'
+    $red | Should -Match 'idleSessionSignOut\.isEnabled=false'
+    $red | Should -Match 'OrganizationConfig\.IsDehydrated=true'
+    $red | Should -Not -Match 'corp\.example\.org'
+    $red | Should -Not -Match 'private-tenant\.net'
+  }
+
+  It 'deduplicates Activity Log retention warnings per diagnostic setting (AZURE-04)' {
+    $b = New-StatefulMockBackend
+    $armDup = {
+      param($M, $P, $B)
+      $null = $M, $B
+      if ($P -match 'diagnosticSettings') {
+        $cats = @('Administrative', 'Security', 'ServiceHealth', 'Alert', 'Recommendation', 'Policy', 'Autoscale', 'ResourceHealth')
+        $logs = @($cats | ForEach-Object {
+            [pscustomobject]@{ category = $_; enabled = $true; retentionPolicy = [pscustomobject]@{ enabled = $false; days = 0 } }
+          })
+        return [pscustomobject]@{ value = @([pscustomobject]@{ name = 'avdlz-activity-log'; properties = [pscustomobject]@{ logs = $logs } }) }
+      }
+      return [pscustomobject]@{ value = @() }
+    }
+    $preflight = Test-TenantHardeningPreflight -Domains @('azure') -MgContext (New-MockMgContext) -AzContext (New-MockAzContext) -GraphInvoker $b.GraphInvoker -OutputDir (Join-Path $TestDrive 'az04-out') -SnapshotPath (Join-Path $TestDrive 'az04-snap')
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $audit = Invoke-TenantHardeningAudit -Domains @('azure') -ControlIds @('AZURE-04') -Preflight $preflight -Capabilities $caps -Baselines (Get-TenantHardeningBaseline) -GraphInvoker $b.GraphInvoker -ArmInvoker $armDup
+    $ctrl = $audit.Controls | Where-Object controlId -eq 'AZURE-04'
+    $ctrl.status | Should -Be 'Compliant'
+    @($ctrl.warnings).Count | Should -Be 1
+  }
+
+  It 'uses strict type checks in Get-ControlLicenseGateStatus Mode=all so M365-03 evaluates when licensed' {
+    InModuleScope AvdTenantHardening {
+      $allTrue = [pscustomobject]@{ intune = $true; m365AppsDesktop = $true; skuProbeStatus = 'Succeeded' }
+      $oneUnknown = [pscustomobject]@{ intune = $true; m365AppsDesktop = 'Unknown'; skuProbeStatus = 'Succeeded' }
+      $oneFalse = [pscustomobject]@{ intune = $true; m365AppsDesktop = $false; skuProbeStatus = 'Succeeded' }
+      (Get-ControlLicenseGateStatus -Capabilities $allTrue -RequiredKeys @('intune', 'm365AppsDesktop') -Mode 'all') | Should -Be 'Licensed'
+      (Get-ControlLicenseGateStatus -Capabilities $oneUnknown -RequiredKeys @('intune', 'm365AppsDesktop') -Mode 'all') | Should -Be 'Unknown'
+      (Get-ControlLicenseGateStatus -Capabilities $oneFalse -RequiredKeys @('intune', 'm365AppsDesktop') -Mode 'all') | Should -Be 'NotApplicable'
+    }
+
+    $b = New-StatefulMockBackend
+    $preflight = Test-TenantHardeningPreflight -Domains @('m365') -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker -OutputDir (Join-Path $TestDrive 'm36503-out') -SnapshotPath (Join-Path $TestDrive 'm36503-snap')
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+
+    $auditOk = Invoke-TenantHardeningAudit -Domains @('m365') -ControlIds @('M365-03') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker
+    ($auditOk.Controls | Where-Object controlId -eq 'M365-03').status | Should -Be 'Compliant'
+
+    $inner = $b.GraphInvoker
+    $driftInv = {
+      param($M, $U, $B)
+      if ($U -match 'microsoft365Apps/installationOptions') { return [pscustomobject]@{ updateChannel = 'Current' } }
+      return (& $inner $M $U $B)
+    }.GetNewClosure()
+    $auditDrift = Invoke-TenantHardeningAudit -Domains @('m365') -ControlIds @('M365-03') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $driftInv
+    ($auditDrift.Controls | Where-Object controlId -eq 'M365-03').status | Should -Be 'Drift'
+  }
+}
