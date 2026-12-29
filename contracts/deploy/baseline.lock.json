@@ -135,7 +135,7 @@
     "scripts/deploy/MissionLzDeploy.psm1": {
       "sourcePath": "scripts/deploy/MissionLzDeploy.psm1",
       "sourceSha256": "c21d70bcd5c988335f7a1f76171e25e92619ae3369f1e2f68d070580722082b6",
-      "migratedSha256": "75ac50d047925f3fc827cbd5a1735ec785f05430b69518b83c7849487a9eb8ae",
+      "migratedSha256": "92c18bb3df4911d03363e1fc3b1562fea5b7a9a8c87d7dcf0fca7bdf8f11dff9",
       "parityMode": "path-resolution-fallback"
     },
     "scripts/deploy/FederalAvdDeploy.psm1": {
