@@ -1,0 +1,104 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "customFirewallRuleCollectionGroups": {
+      "type": "array",
+      "defaultValue": [],
+      "metadata": {
+        "description": "Optional: Provide your own Firewall Policy rule collection groups. When non-empty, these override the default VGW-OnPrem group built by this template."
+      }
+    },
+    "deploymentNameSuffix": {
+      "type": "string",
+      "defaultValue": "[utcNow()]",
+      "metadata": {
+        "description": "A suffix to use for naming deployments uniquely."
+      }
+    },
+    "environmentAbbreviation": {
+      "type": "string",
+      "defaultValue": "dev",
+      "allowedValues": [
+        "dev",
+        "prod",
+        "test"
+      ],
+      "metadata": {
+        "description": "[dev/prod/test] The abbreviation for the target environment."
+      }
+    },
+    "hubVirtualNetworkResourceId": {
+      "type": "string",
+      "metadata": {
+        "description": "The resource ID of the hub virtual network."
+      }
+    },
+    "identifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 5,
+      "metadata": {
+        "description": "1-5 alphanumeric characters without whitespace, used to name resources and generate uniqueness for resources within your subscription. Ideally, the value should represent an organization, department, or business unit."
+      }
+    },
+    "localAddressPrefixes": {
+      "type": "array",
+      "metadata": {
+        "description": "Address prefixes of the Local Network which will be routable through the VPN Gateway"
+      }
+    },
+    "localGatewayIpAddress": {
+      "type": "string",
+      "metadata": {
+        "description": "IP Address of the Local Network Gateway, must be a public IP address reachable from the MLZ network"
+      }
+    },
+    "operationsLogAnalyticsWorkspaceResourceId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the Operations Log Analytics Workspace where diagnostics should be sent."
+      }
+    },
+    "sharedKey": {
+      "type": "securestring",
+      "defaultValue": "[newGuid()]",
+      "metadata": {
+        "description": "The shared key to use for the VPN connection. If not provided, a random GUID will be generated."
+      }
+    },
+    "virtualNetworkGatewaySku": {
+      "type": "string",
+      "defaultValue": "VpnGw2",
+      "allowedValues": [
+        "VpnGw2",
+        "VpnGw3",
+        "VpnGw4",
+        "VpnGw5"
+      ],
+      "metadata": {
+        "description": "The SKU of the virtual network gateway."
+      }
+    },
+    "virtualNetworkResourceIdList": {
+      "type": "array",
+      "metadata": {
+        "description": "List of peered networks that should use the VPN Gateway once configured."
+      }
+    },
+    "natConfiguration": {
+      "type": "object",
+      "defaultValue": {
+        "natRules": [],
+        "ingressNatRuleNames": [],
+        "egressNatRuleNames": []
+      },
+      "metadata": {
+        "description": "Optional configuration for VPN NAT (Network Address Translation). Defines rules and their association with the connection."
+      }
+    }
+  },
+  "variables": {},
+  "resources": [],
+  "outputs": {}
+}

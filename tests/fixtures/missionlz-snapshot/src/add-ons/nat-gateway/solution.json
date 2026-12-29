@@ -1,0 +1,78 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "deploymentNameSuffix": {
+      "type": "string",
+      "defaultValue": "[utcNow()]",
+      "metadata": {
+        "description": "A suffix to use for naming deployments uniquely. Default value = \"utcNow()\"."
+      }
+    },
+    "environmentAbbreviation": {
+      "type": "string",
+      "defaultValue": "dev",
+      "allowedValues": [
+        "dev",
+        "prod",
+        "test"
+      ],
+      "metadata": {
+        "description": "[dev/prod/test] The abbreviation for the target environment."
+      }
+    },
+    "hubVirtualNetworkResourceId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the Hub virtual network that contains AzureFirewallSubnet."
+      }
+    },
+    "identifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 5,
+      "metadata": {
+        "description": "1-5 alphanumeric characters without whitespace, used to name resources and generate uniqueness for resources within your subscription. Ideally, the value should represent an organization, department, or business unit."
+      }
+    },
+    "publicIpPrefixLength": {
+      "type": "int",
+      "defaultValue": 30,
+      "metadata": {
+        "description": "The length of the public IP prefix for the NAT Gateway."
+      }
+    },
+    "tcpIdleTimeout": {
+      "type": "int",
+      "defaultValue": 4,
+      "minValue": 4,
+      "maxValue": 120,
+      "metadata": {
+        "description": "TCP idle timeout in minutes for the NAT Gateway."
+      }
+    },
+    "zone": {
+      "type": "string",
+      "defaultValue": "",
+      "allowedValues": [
+        "",
+        "1",
+        "2",
+        "3"
+      ],
+      "metadata": {
+        "description": "Zone for the NAT Gateway. Use \"\" for no zone, or \"1\", \"2\", \"3\" for specific zones."
+      }
+    }
+  },
+  "variables": {
+    "hubSplitExprs": [
+      "split(parameters('hubVirtualNetworkResourceId'), '/')[10]",
+      "split(parameters('hubVirtualNetworkResourceId'), '/')[2]",
+      "split(parameters('hubVirtualNetworkResourceId'), '/')[4]",
+      "split(parameters('hubVirtualNetworkResourceId'), '/')[8]"
+    ]
+  },
+  "resources": [],
+  "outputs": {}
+}

@@ -56,7 +56,8 @@ Repo-native skills and prompts under `.claude/skills/` and `.github/prompts/` ar
 
 1. **Hosted browser stepper (zero network):** Open [`https://avd-ops.app/workbench/deploy/`](https://avd-ops.app/workbench/deploy/) to configure your Hub/Spoke contract, review pricing, and copy commands to run in your own shell.
 2. **Read-only AI planning skills:** Use `.claude/skills/avd-deploy-plan/`, `.claude/skills/win365-readiness/`, or `.claude/skills/landing-zone-teardown-review/` (or the matching `.github/prompts/*.prompt.md` files) to draft inert contracts and preflight checklists.
-3. **Control-plane overlays (`planes/`):** Each folder under `planes/` (`entra/`, `intune/`, `m365/`, `networking/`, `platform/`, `power-platform/`, `security/`) is self-contained with its own README, contracts, and tests.
+3. **Standalone CLI deployment harnesses (`scripts/deploy/`):** Run `ConvertFrom-AvdIntakeToDeployConfig.ps1` to turn a `C19` intake manifest into a `deploy-config/v2` file, then run `Invoke-MissionLzDeploy.ps1` (Hub/Platform) and `Invoke-FederalAvdDeploy.ps1` (AVD Spoke) directly in `pwsh 7` or Azure Cloud Shell against vendored SHA-256-locked contracts under `contracts/deploy/` (`baseline.lock.json`).
+4. **Control-plane overlays (`planes/`):** Each folder under `planes/` (`entra/`, `intune/`, `m365/`, `networking/`, `platform/`, `power-platform/`, `security/`) is self-contained with its own README, contracts, and tests.
 
 ## Legacy root Bicep archive, teardown, and budget shutdown
 
@@ -84,12 +85,17 @@ avd-landing-zone/
 ├── .claude/skills/                # read-only agent skills (CI-checked by check_skill_safety.py)
 ├── .github/prompts/               # read-only Copilot prompt files (CI-checked)
 ├── contracts/                     # pinned contract manifests and schemas
+│   └── deploy/                    # vendored SHA-256-locked deploy contracts & baseline.lock.json
 ├── bicep/                         # remaining non-competing templates (images/, bootstrap/, portal/)
 │                                  # Note: bicep/recorder/ is frozen under ADR 0066 superseded_paths
 ├── parameters/                    # images.bicepparam, images-build.bicepparam
 ├── scripts/
-│   ├── ci/check_skill_safety.py   # stdlib CI guard banning mutators in skills/prompts
-│   ├── deploy/                    # deploy helpers and control-plane orchestrator
+│   ├── ci/
+│   │   ├── check_skill_safety.py  # stdlib CI guard banning mutators in skills/prompts
+│   │   └── check_deploy_contracts.py # stdlib CI guard verifying contracts/deploy/ & baseline.lock.json
+│   ├── deploy/                    # CLI deploy harnesses (Invoke-MissionLzDeploy.ps1,
+│   │                              # Invoke-FederalAvdDeploy.ps1, ConvertFrom-AvdIntakeToDeployConfig.ps1)
+│   │                              # and control-plane orchestrator (Invoke-AvdControlPlanes.ps1)
 │   ├── ops/                       # ops utilities + shared redaction (redact.mjs, redact-core.cjs)
 │   ├── automation/                # legacy auto-shutdown runbook (Invoke-AvdPowerAction.ps1)
 │   ├── image/                     # golden image customization steps

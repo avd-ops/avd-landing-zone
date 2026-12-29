@@ -1,0 +1,31 @@
+{
+  "parameters": {
+    "identifier": { "type": "string", "maxLength": 16 },
+    "virtualMachineNamePrefix": { "type": "string", "minLength": 1, "maxLength": 14 },
+    "appGroupSecurityGroups": { "type": "array" },
+    "virtualMachineAdminUserName": { "type": "securestring" },
+    "virtualMachineAdminPassword": { "type": "securestring" },
+    "deployFSLogixStorage": { "type": "bool", "defaultValue": true },
+    "enableMonitoring": { "type": "bool", "defaultValue": false },
+    "virtualMachineSize": { "type": "string", "defaultValue": "Standard_D4ads_v5" },
+    "tags": { "type": "object", "defaultValue": {} }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Resources/resourceGroups",
+      "apiVersion": "2024-03-01"
+    },
+    {
+      "type": "Microsoft.DesktopVirtualization/hostPools",
+      "apiVersion": "2024-04-03"
+    },
+    {
+      "type": "Microsoft.Compute/virtualMachines",
+      "apiVersion": "2024-03-01"
+    }
+  ],
+  "outputs": {
+    "hostPoolResourceId": { "type": "string" },
+    "hostResourceGroupId": { "type": "string" }
+  }
+}

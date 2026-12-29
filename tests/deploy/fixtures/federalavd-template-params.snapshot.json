@@ -1,0 +1,3295 @@
+{
+  "schema": "federalavd-template-params-snapshot/v1",
+  "source": "https://github.com/Azure/FederalAVD",
+  "ref": "83fd7b29e25311a0761f48c06b45209946de55cf",
+  "anfPoolSizeTiBDefault": 4,
+  "templates": {
+    "networking": {
+      "path": "deployments/networking/networking.json",
+      "tagParamShape": "flat",
+      "totalParams": 43,
+      "requiredParams": [],
+      "secureStringParams": [],
+      "outputs": [
+        "privateDnsZoneResourceIds",
+        "subnetResourceIds",
+        "vnetResourceId"
+      ],
+      "resourceTypes": [
+        "Microsoft.Insights/diagnosticSettings",
+        "Microsoft.Network/ddosProtectionPlans",
+        "Microsoft.Network/natGateways",
+        "Microsoft.Network/networkSecurityGroups",
+        "Microsoft.Network/privateDnsZones",
+        "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+        "Microsoft.Network/publicIPAddresses",
+        "Microsoft.Network/routeTables",
+        "Microsoft.Network/virtualNetworks",
+        "Microsoft.Network/virtualNetworks/subnets",
+        "Microsoft.Network/virtualNetworks/virtualNetworkPeerings",
+        "Microsoft.Resources/deployments",
+        "Microsoft.Resources/resourceGroups"
+      ],
+      "parameters": {
+        "avdFeedZoneId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "avdGlobalFeedZoneId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "azureRecoveryServicesGeoCode": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "backupPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "blobPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "createAvdFeedZone": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "createAvdGlobalFeedZone": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "createAzureBackupZone": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "createAzureBlobZone": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "createAzureFilesZone": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "createAzureKeyVaultZone": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "createAzureQueueZone": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "createAzureTableZone": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "createAzureWebAppZone": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "customDNSServers": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "defaultRouting": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "nat",
+          "allowedValues": [
+            "default",
+            "nva",
+            "nat"
+          ]
+        },
+        "deployDDoSNetworkProtection": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "deployPrivateDNSZonesResourceGroup": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "deployVnet": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "deployVnetResourceGroup": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "filePrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "hubVnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "includeAvdBypassRoutes": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "linkPrivateDnsZonesToNewVnet": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "location": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[deployment().location]"
+        },
+        "logAnalyticsWorkspaceResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "namingConvention": {
+          "type": "object",
+          "required": false,
+          "secureString": false,
+          "defaultValue": {
+            "components": [
+              "resourceType",
+              "workload",
+              "purpose",
+              "location"
+            ],
+            "delimiter": "-",
+            "workload": "avd"
+          }
+        },
+        "nvaIPAddress": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "privateDNSZonesResourceGroupName": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "privateDNSZonesSubscriptionId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[subscription().subscriptionId]"
+        },
+        "privateDnsZonesVnetId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "queuePrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "rdpShortpathManagedNetworks": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "rdpShortpathPublicNetworks": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "subnets": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "tablePrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "tags": {
+          "type": "object",
+          "required": false,
+          "secureString": false,
+          "defaultValue": {}
+        },
+        "vaultPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "virtualNetworkGatewayOnHub": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "vnetAddressPrefixes": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "vnetName": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "vnetResourceGroupName": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "websitesPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        }
+      }
+    },
+    "sharedServices": {
+      "path": "deployments/sharedServices/sharedServices.json",
+      "tagParamShape": "scoped-resourceGroups",
+      "totalParams": 58,
+      "requiredParams": [],
+      "secureStringParams": [
+        "domainJoinUserPassword",
+        "domainJoinUserPrincipalName",
+        "virtualMachineAdminPassword",
+        "virtualMachineAdminUserName"
+      ],
+      "outputs": [
+        "avdControlPlaneResourceGroupName",
+        "avdControlPlaneResourceGroupResourceId",
+        "avdInsightsDataCollectionRuleResourceId",
+        "avdWorkspaceResourceId",
+        "azureMonitorPrivateLinkScopeResourceId",
+        "dataCollectionEndpointResourceId",
+        "fslogixBackupPolicyName",
+        "fslogixBackupPolicyResourceId",
+        "fslogixBackupVaultResourceId",
+        "globalFeedPrivateEndpointResourceId",
+        "globalFeedWorkspaceResourceId",
+        "keyVaultResourceId",
+        "logAnalyticsWorkspaceName",
+        "logAnalyticsWorkspaceResourceId",
+        "monitoringResourceGroupName",
+        "resourceGroupName",
+        "workspaceFeedPrivateEndpointResourceId"
+      ],
+      "resourceTypes": [
+        "Microsoft.DesktopVirtualization/workspaces",
+        "Microsoft.Insights/dataCollectionEndpoints",
+        "Microsoft.Insights/dataCollectionRules",
+        "Microsoft.Insights/diagnosticSettings",
+        "Microsoft.Insights/privateLinkScopes/scopedResources",
+        "Microsoft.KeyVault/vaults",
+        "Microsoft.KeyVault/vaults/secrets",
+        "Microsoft.Network/privateEndpoints",
+        "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+        "Microsoft.Network/virtualNetworks",
+        "Microsoft.OperationalInsights/workspaces",
+        "Microsoft.OperationalInsights/workspaces/tables",
+        "Microsoft.RecoveryServices/vaults",
+        "Microsoft.RecoveryServices/vaults/backupPolicies",
+        "Microsoft.RecoveryServices/vaults/backupconfig",
+        "Microsoft.RecoveryServices/vaults/backupstorageconfig",
+        "Microsoft.Resources/deployments",
+        "Microsoft.Resources/resourceGroups"
+      ],
+      "parameters": {
+        "avdControlPlaneResourceGroupNameOverride": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "avdPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "avdWorkspaceFriendlyName": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "avdWorkspaceMode": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Create",
+          "allowedValues": [
+            "Create",
+            "Update"
+          ]
+        },
+        "avdWorkspaceNameOverride": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "avdWorkspacePublicNetworkAccess": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[if(empty(parameters('workspaceFeedPrivateEndpointSubnetResourceId')), 'Enabled', 'Disabled')]",
+          "allowedValues": [
+            "Disabled",
+            "Enabled"
+          ]
+        },
+        "azureBackupPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "azureBlobPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "azureKeyVaultPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "azureMonitorPrivateLinkScopeResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "azureQueuePrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "backupPrivateDnsZoneIntegration": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "backupPrivateEndpoint": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "backupPublicNetworkAccess": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[if(parameters('backupPrivateEndpoint'), 'Disabled', 'Enabled')]",
+          "allowedValues": [
+            "Disabled",
+            "Enabled"
+          ]
+        },
+        "consolidatedResourceGroupName": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "deployFSLogixBackupVault": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "deployKeyVault": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "deployMonitoring": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "domainJoinUserPassword": {
+          "type": "securestring",
+          "required": false,
+          "secureString": true
+        },
+        "domainJoinUserPrincipalName": {
+          "type": "securestring",
+          "required": false,
+          "secureString": true
+        },
+        "existingAVDInsightsDataCollectionRuleResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "existingAvdWorkspaceResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "existingDataCollectionEndpointResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "existingEncryptionKeyVaultResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "existingFSLogixBackupPolicyName": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "filesharepolicy"
+        },
+        "existingFSLogixBackupVaultResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "existingGlobalAvdWorkspaceResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "existingLogAnalyticsWorkspaceResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "existingSecretsKeyVaultResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "fslogixBackupPolicyName": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "filesharepolicy"
+        },
+        "fslogixBackupRetentionDays": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 30,
+          "minValue": 1,
+          "maxValue": 200
+        },
+        "fslogixBackupTimeZone": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "UTC"
+        },
+        "globalAvdWorkspaceMode": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Create",
+          "allowedValues": [
+            "Create",
+            "Update"
+          ]
+        },
+        "globalFeedPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "globalFeedPrivateEndpointSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "globalFeedResourceGroupNameOverride": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "globalFeedWorkspaceNameOverride": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "keyVaultEnablePurgeProtection": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "keyVaultEnableSoftDelete": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "keyVaultNameOverride": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "",
+          "maxLength": 24
+        },
+        "keyVaultPublicNetworkAccess": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Disabled",
+          "allowedValues": [
+            "Auto",
+            "Disabled",
+            "Enabled",
+            "EnabledWithRestrictions"
+          ]
+        },
+        "keyVaultRetentionInDays": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 90,
+          "minValue": 7,
+          "maxValue": 90
+        },
+        "keyVaultServiceEndpointSubnetResourceIds": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "keyVaultSupportsCustomerManagedKeys": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "location": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[deployment().location]"
+        },
+        "logAnalyticsWorkspaceRetentionInDays": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 30,
+          "minValue": 30,
+          "maxValue": 730
+        },
+        "logAnalyticsWorkspaceSku": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "PerGB2018"
+        },
+        "logAnalyticsWorkspaceSubscriptionId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "manageAvdWorkspace": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "manageGlobalAvdWorkspace": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "namingConvention": {
+          "type": "object",
+          "required": false,
+          "secureString": false,
+          "defaultValue": {
+            "components": [
+              "resourceType",
+              "workload",
+              "purpose",
+              "location"
+            ],
+            "delimiter": "-",
+            "workload": "avd"
+          }
+        },
+        "permittedIPs": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "privateEndpoint": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "privateEndpointSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "tags": {
+          "type": "object",
+          "required": false,
+          "secureString": false,
+          "defaultValue": {}
+        },
+        "virtualMachineAdminPassword": {
+          "type": "securestring",
+          "required": false,
+          "secureString": true
+        },
+        "virtualMachineAdminUserName": {
+          "type": "securestring",
+          "required": false,
+          "secureString": true
+        },
+        "workspaceFeedPrivateEndpointSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        }
+      }
+    },
+    "hostpoolPoc": {
+      "path": "deployments/hostpoolPoc/hostpoolPoc.json",
+      "tagParamShape": "scoped-resourceGroups",
+      "totalParams": 17,
+      "requiredParams": [
+        "appGroupSecurityGroups",
+        "identifier",
+        "virtualMachineAdminPassword",
+        "virtualMachineAdminUserName",
+        "virtualMachineNamePrefix"
+      ],
+      "secureStringParams": [
+        "virtualMachineAdminPassword",
+        "virtualMachineAdminUserName"
+      ],
+      "outputs": [
+        "avdInsightsDataCollectionRuleResourceId",
+        "dataCollectionEndpointResourceId",
+        "fslogixLocalOfficeStorageAccountResourceIds",
+        "fslogixLocalProfileStorageAccountResourceIds",
+        "hostPoolResourceId",
+        "hostResourceGroupId",
+        "logAnalyticsWorkspaceResourceId",
+        "sessionHostSubnetResourceId",
+        "virtualMachineNames",
+        "virtualNetworkResourceId",
+        "workspaceResourceId"
+      ],
+      "resourceTypes": [
+        "Microsoft.Authorization/roleAssignments",
+        "Microsoft.Compute/availabilitySets",
+        "Microsoft.Compute/disks",
+        "Microsoft.Compute/virtualMachines",
+        "Microsoft.Compute/virtualMachines/extensions",
+        "Microsoft.Compute/virtualMachines/runCommands",
+        "Microsoft.DesktopVirtualization/applicationGroups",
+        "Microsoft.DesktopVirtualization/hostPools",
+        "Microsoft.DesktopVirtualization/scalingPlans",
+        "Microsoft.DesktopVirtualization/scalingPlans/personalSchedules",
+        "Microsoft.DesktopVirtualization/workspaces",
+        "Microsoft.Insights/dataCollectionEndpoints",
+        "Microsoft.Insights/dataCollectionRuleAssociations",
+        "Microsoft.Insights/dataCollectionRules",
+        "Microsoft.Insights/diagnosticSettings",
+        "Microsoft.Insights/privateLinkScopes/scopedResources",
+        "Microsoft.KeyVault/vaults",
+        "Microsoft.KeyVault/vaults/keys",
+        "Microsoft.ManagedIdentity/userAssignedIdentities",
+        "Microsoft.NetApp/netAppAccounts",
+        "Microsoft.NetApp/netAppAccounts/capacityPools",
+        "Microsoft.NetApp/netAppAccounts/capacityPools/volumes",
+        "Microsoft.Network/ddosProtectionPlans",
+        "Microsoft.Network/natGateways",
+        "Microsoft.Network/networkInterfaces",
+        "Microsoft.Network/networkSecurityGroups",
+        "Microsoft.Network/privateEndpoints",
+        "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+        "Microsoft.Network/publicIPAddresses",
+        "Microsoft.Network/routeTables",
+        "Microsoft.Network/virtualNetworks",
+        "Microsoft.Network/virtualNetworks/subnets",
+        "Microsoft.Network/virtualNetworks/virtualNetworkPeerings",
+        "Microsoft.OperationalInsights/workspaces",
+        "Microsoft.OperationalInsights/workspaces/tables",
+        "Microsoft.RecoveryServices/vaults",
+        "Microsoft.RecoveryServices/vaults/backupFabrics/protectionContainers",
+        "Microsoft.RecoveryServices/vaults/backupFabrics/protectionContainers/protectedItems",
+        "Microsoft.RecoveryServices/vaults/backupPolicies",
+        "Microsoft.RecoveryServices/vaults/backupconfig",
+        "Microsoft.RecoveryServices/vaults/backupstorageconfig",
+        "Microsoft.Resources/deployments",
+        "Microsoft.Resources/resourceGroups",
+        "Microsoft.Storage/storageAccounts",
+        "Microsoft.Storage/storageAccounts/fileServices",
+        "Microsoft.Storage/storageAccounts/fileServices/fileshares",
+        "Microsoft.Storage/storageAccounts/fileServices/shares",
+        "Microsoft.recoveryServices/vaults/backupFabrics/protectionContainers/protectedItems"
+      ],
+      "parameters": {
+        "appGroupSecurityGroups": {
+          "type": "array",
+          "required": true,
+          "secureString": false
+        },
+        "deployFSLogixStorage": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "enableMonitoring": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "fslogixProfileStorageBillingModel": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Legacy",
+          "allowedValues": [
+            "Legacy",
+            "ProvisionedV2"
+          ]
+        },
+        "fslogixProfileStorageTier": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Standard",
+          "allowedValues": [
+            "Standard",
+            "Premium"
+          ]
+        },
+        "identifier": {
+          "type": "string",
+          "required": true,
+          "secureString": false,
+          "maxLength": 16
+        },
+        "imageSku": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "win11-25h2-avd-m365"
+        },
+        "sessionHostSubnetAddressPrefix": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "10.250.0.0/24"
+        },
+        "storagePermittedIPs": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "storagePublicNetworkAccess": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Disabled",
+          "allowedValues": [
+            "Disabled",
+            "Enabled",
+            "EnabledWithRestrictions"
+          ]
+        },
+        "storageServiceEndpointSubnetResourceIds": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "tags": {
+          "type": "object",
+          "required": false,
+          "secureString": false,
+          "defaultValue": {}
+        },
+        "virtualMachineAdminPassword": {
+          "type": "securestring",
+          "required": true,
+          "secureString": true
+        },
+        "virtualMachineAdminUserName": {
+          "type": "securestring",
+          "required": true,
+          "secureString": true
+        },
+        "virtualMachineNamePrefix": {
+          "type": "string",
+          "required": true,
+          "secureString": false,
+          "minLength": 1,
+          "maxLength": 14
+        },
+        "virtualMachineSize": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Standard_D4ads_v5"
+        },
+        "virtualNetworkAddressPrefix": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "10.250.0.0/16"
+        }
+      }
+    },
+    "hostpool": {
+      "path": "deployments/hostpools/hostpool.json",
+      "tagParamShape": "scoped-resourceGroups",
+      "totalParams": 159,
+      "requiredParams": [
+        "identifier",
+        "identitySolution",
+        "virtualMachineNamePrefix",
+        "virtualMachineSubnetResourceId"
+      ],
+      "secureStringParams": [
+        "domainJoinUserPassword",
+        "domainJoinUserPrincipalName",
+        "virtualMachineAdminPassword",
+        "virtualMachineAdminUserName"
+      ],
+      "outputs": [
+        "avdInsightsDataCollectionRuleResourceId",
+        "credentialsKeyVaultResourceId",
+        "dataCollectionEndpointResourceId",
+        "encryptionKeyVaultResourceId",
+        "fslogixBackupPolicyName",
+        "fslogixBackupPolicyResourceId",
+        "fslogixBackupVaultResourceId",
+        "fslogixLocalOfficeStorageAccountResourceIds",
+        "fslogixLocalProfileStorageAccountResourceIds",
+        "fslogixRemoteOfficeStorageAccountResourceIds",
+        "fslogixRemoteProfileStorageAccountResourceIds",
+        "globalFeedPrivateEndpointResourceId",
+        "globalFeedWorkspaceResourceId",
+        "hostPoolResourceId",
+        "hostResouceGroupId",
+        "logAnalyticsWorkspaceResourceId",
+        "virtualMachineNames",
+        "workspaceFeedPrivateEndpointResourceId",
+        "workspaceResourceId"
+      ],
+      "resourceTypes": [
+        "Microsoft.Authorization/roleAssignments",
+        "Microsoft.Compute/availabilitySets",
+        "Microsoft.Compute/diskAccesses",
+        "Microsoft.Compute/diskEncryptionSets",
+        "Microsoft.Compute/disks",
+        "Microsoft.Compute/virtualMachines",
+        "Microsoft.Compute/virtualMachines/extensions",
+        "Microsoft.Compute/virtualMachines/runCommands",
+        "Microsoft.DesktopVirtualization/applicationGroups",
+        "Microsoft.DesktopVirtualization/hostPools",
+        "Microsoft.DesktopVirtualization/scalingPlans",
+        "Microsoft.DesktopVirtualization/scalingPlans/personalSchedules",
+        "Microsoft.DesktopVirtualization/workspaces",
+        "Microsoft.Insights/dataCollectionEndpoints",
+        "Microsoft.Insights/dataCollectionRuleAssociations",
+        "Microsoft.Insights/dataCollectionRules",
+        "Microsoft.Insights/diagnosticSettings",
+        "Microsoft.Insights/privateLinkScopes/scopedResources",
+        "Microsoft.KeyVault/vaults",
+        "Microsoft.KeyVault/vaults/keys",
+        "Microsoft.KeyVault/vaults/secrets",
+        "Microsoft.ManagedIdentity/userAssignedIdentities",
+        "Microsoft.NetApp/netAppAccounts",
+        "Microsoft.NetApp/netAppAccounts/capacityPools",
+        "Microsoft.NetApp/netAppAccounts/capacityPools/volumes",
+        "Microsoft.Network/networkInterfaces",
+        "Microsoft.Network/privateEndpoints",
+        "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+        "Microsoft.Network/virtualNetworks",
+        "Microsoft.OperationalInsights/workspaces",
+        "Microsoft.OperationalInsights/workspaces/tables",
+        "Microsoft.RecoveryServices/vaults",
+        "Microsoft.RecoveryServices/vaults/backupFabrics/protectionContainers",
+        "Microsoft.RecoveryServices/vaults/backupFabrics/protectionContainers/protectedItems",
+        "Microsoft.RecoveryServices/vaults/backupPolicies",
+        "Microsoft.RecoveryServices/vaults/backupconfig",
+        "Microsoft.RecoveryServices/vaults/backupstorageconfig",
+        "Microsoft.Resources/deployments",
+        "Microsoft.Resources/resourceGroups",
+        "Microsoft.Storage/storageAccounts",
+        "Microsoft.Storage/storageAccounts/fileServices",
+        "Microsoft.Storage/storageAccounts/fileServices/fileshares",
+        "Microsoft.Storage/storageAccounts/fileServices/shares",
+        "Microsoft.recoveryServices/vaults/backupFabrics/protectionContainers/protectedItems"
+      ],
+      "parameters": {
+        "agentBootLoaderDownloadUrl": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "agentDownloadUrl": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "appGroupSecurityGroups": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "artifactsContainerUri": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "artifactsUserAssignedIdentityResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "availability": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "AvailabilityZones",
+          "allowedValues": [
+            "AvailabilitySets",
+            "AvailabilityZones",
+            "None"
+          ]
+        },
+        "availabilityZones": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "avdObjectId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "avdPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "avdPrivateLinkPrivateRoutes": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[if(empty(parameters('existingFeedWorkspaceResourceId')), 'FeedAndHostPool', 'HostPool')]",
+          "allowedValues": [
+            "None",
+            "HostPool",
+            "FeedAndHostPool",
+            "All"
+          ]
+        },
+        "azureBackupPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "azureBlobPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "azureFilesPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "azureKeyVaultPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "azureMonitorPrivateLinkScopeResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "azureQueuePrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "backupPrivateDnsZoneIntegration": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "backupPrivateEndpoint": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[parameters('deployPrivateEndpoints')]"
+        },
+        "backupPrivateEndpointSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[parameters('operationsPrivateEndpointSubnetResourceId')]"
+        },
+        "backupPublicNetworkAccess": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Disabled",
+          "allowedValues": [
+            "Disabled",
+            "Enabled"
+          ]
+        },
+        "backupRetentionDays": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 30,
+          "minValue": 1,
+          "maxValue": 365
+        },
+        "confidentialVMOSDiskEncryption": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "confidentialVMOrchestratorObjectId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "controlPlaneLocation": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[deployment().location]",
+          "minLength": 1
+        },
+        "controlPlaneSubscriptionId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "customImageLicenseType": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Windows_Client",
+          "allowedValues": [
+            "Windows_Client",
+            "Windows_Server"
+          ]
+        },
+        "customImageResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "dedicatedHostGroupResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "dedicatedHostResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "deployFSLogixStorage": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "deployKeyVault": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "deployPrivateEndpoints": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "deployScalingPlan": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "deploymentVmSize": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Standard_B2s"
+        },
+        "desktopFriendlyName": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "diskPrivateEndpoint": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[parameters('deployPrivateEndpoints')]"
+        },
+        "diskPrivateEndpointSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[parameters('hostPoolResourcesPrivateEndpointSubnetResourceId')]"
+        },
+        "diskSizeGB": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 0,
+          "allowedValues": [
+            0,
+            32,
+            64,
+            128,
+            256,
+            512,
+            1024,
+            2048
+          ]
+        },
+        "diskSku": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Premium_LRS",
+          "allowedValues": [
+            "Standard_LRS",
+            "StandardSSD_LRS",
+            "Premium_LRS"
+          ]
+        },
+        "domainJoinDeploymentVirtualMachine": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "domainJoinUserPassword": {
+          "type": "securestring",
+          "required": false,
+          "secureString": true
+        },
+        "domainJoinUserPrincipalName": {
+          "type": "securestring",
+          "required": false,
+          "secureString": true
+        },
+        "domainName": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "enableAcceleratedNetworking": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "enableCloudKerberosTicketRetrieval": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "enableIPv6": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "enableMonitoring": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "encryptionAtHost": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "existingAVDInsightsDataCollectionRuleResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "existingCredentialsKeyVaultResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "existingDataCollectionEndpointResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "existingEncryptionKeyVaultResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "existingFeedWorkspaceResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "existingFilesBackupPolicyName": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "filesharepolicy"
+        },
+        "existingFilesBackupVaultResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "existingGlobalFeedResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "existingLogAnalyticsWorkspaceResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "existingSharedActiveDirectoryConnection": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "existingVmBackupVaultResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "fslogixAdminGroups": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "fslogixAppUpdateUserAssignedIdentityResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "fslogixConfigureSessionHosts": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "fslogixContainerType": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "ProfileContainer",
+          "allowedValues": [
+            "CloudCacheProfileContainer",
+            "CloudCacheProfileOfficeContainer",
+            "ProfileContainer",
+            "ProfileOfficeContainer"
+          ]
+        },
+        "fslogixExistingLocalNetAppVolumeResourceIds": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "fslogixExistingLocalOfficeStorageAccountResourceIds": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "fslogixExistingLocalProfileStorageAccountResourceIds": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "fslogixExistingRemoteNetAppVolumeResourceIds": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "fslogixExistingRemoteOfficeStorageAccountResourceIds": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "fslogixExistingRemoteProfileStorageAccountResourceIds": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "fslogixNetAppServiceLevel": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Premium",
+          "allowedValues": [
+            "Standard",
+            "Premium"
+          ]
+        },
+        "fslogixOUPath": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "fslogixOfficeProvisionedIops": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 0,
+          "minValue": 0
+        },
+        "fslogixOfficeProvisionedThroughputMiBps": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 0,
+          "minValue": 0
+        },
+        "fslogixOfficeShareSizeInGB": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 0,
+          "minValue": 0,
+          "maxValue": 262144
+        },
+        "fslogixOfficeStorageAccountNamePrefix": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "",
+          "maxLength": 13
+        },
+        "fslogixOfficeStorageBillingModel": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Inherit",
+          "allowedValues": [
+            "Inherit",
+            "Legacy",
+            "ProvisionedV2"
+          ]
+        },
+        "fslogixOfficeStorageRedundancy": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Inherit",
+          "allowedValues": [
+            "Inherit",
+            "LocallyRedundant",
+            "ZoneRedundant"
+          ]
+        },
+        "fslogixOfficeStorageTier": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Inherit",
+          "allowedValues": [
+            "Inherit",
+            "Standard",
+            "Premium"
+          ]
+        },
+        "fslogixProfileProvisionedIops": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 0,
+          "minValue": 0
+        },
+        "fslogixProfileProvisionedThroughputMiBps": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 0,
+          "minValue": 0
+        },
+        "fslogixProfileShareSizeInGB": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 100,
+          "minValue": 1
+        },
+        "fslogixProfileStorageAccountNamePrefix": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "",
+          "maxLength": 13
+        },
+        "fslogixProfileStorageBillingModel": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Legacy",
+          "allowedValues": [
+            "Legacy",
+            "ProvisionedV2"
+          ]
+        },
+        "fslogixProfileStorageRedundancy": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "LocallyRedundant",
+          "allowedValues": [
+            "LocallyRedundant",
+            "ZoneRedundant"
+          ]
+        },
+        "fslogixProfileStorageTier": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Standard",
+          "allowedValues": [
+            "Standard",
+            "Premium"
+          ]
+        },
+        "fslogixShardOptions": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "None",
+          "allowedValues": [
+            "None",
+            "ShardOSS",
+            "ShardPerms"
+          ]
+        },
+        "fslogixSizeInMBs": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 30000
+        },
+        "fslogixSoftDeleteRetentionDays": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 14,
+          "minValue": 1,
+          "maxValue": 365
+        },
+        "fslogixStorageIndex": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 1,
+          "minValue": 0,
+          "maxValue": 99
+        },
+        "fslogixStorageService": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "AzureFiles",
+          "allowedValues": [
+            "AzureNetAppFiles",
+            "AzureFiles"
+          ]
+        },
+        "fslogixUserGroups": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "globalFeedPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "globalFeedPrivateEndpointSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "hibernationEnabled": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "hostPoolMaxSessionLimit": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 4
+        },
+        "hostPoolPublicNetworkAccess": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[if(equals(parameters('avdPrivateLinkPrivateRoutes'), 'None'), 'Enabled', 'EnabledForClientsOnly')]",
+          "allowedValues": [
+            "Disabled",
+            "Enabled",
+            "EnabledForClientsOnly"
+          ]
+        },
+        "hostPoolRDPProperties": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "hostPoolResourcesPrivateEndpointSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "hostPoolType": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Pooled DepthFirst",
+          "allowedValues": [
+            "Pooled DepthFirst",
+            "Pooled BreadthFirst",
+            "Personal Automatic",
+            "Personal Direct"
+          ]
+        },
+        "hostPoolValidationEnvironment": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "hostpoolPrivateEndpointSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "identifier": {
+          "type": "string",
+          "required": true,
+          "secureString": false,
+          "maxLength": 16
+        },
+        "identitySolution": {
+          "type": "string",
+          "required": true,
+          "secureString": false,
+          "allowedValues": [
+            "ActiveDirectoryDomainServices",
+            "EntraDomainServices",
+            "EntraKerberos-Hybrid",
+            "EntraKerberos-CloudOnly",
+            "EntraId"
+          ]
+        },
+        "imageOffer": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "office-365"
+        },
+        "imagePublisher": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "MicrosoftWindowsDesktop"
+        },
+        "imageSku": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "win11-25h2-avd-m365"
+        },
+        "index": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": -1
+        },
+        "integrityMonitoring": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "intuneEnrollment": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "keyExpirationInDays": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 180
+        },
+        "keyManagementDisks": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "PlatformManaged",
+          "allowedValues": [
+            "PlatformManaged",
+            "CustomerManaged",
+            "CustomerManagedHSM",
+            "PlatformManagedAndCustomerManaged",
+            "PlatformManagedAndCustomerManagedHSM"
+          ]
+        },
+        "keyManagementRecoveryServicesVault": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "PlatformManaged",
+          "allowedValues": [
+            "PlatformManaged",
+            "CustomerManaged",
+            "CustomerManagedHSM"
+          ]
+        },
+        "keyManagementStorage": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "PlatformManaged",
+          "allowedValues": [
+            "PlatformManaged",
+            "CustomerManaged",
+            "CustomerManagedHSM"
+          ]
+        },
+        "keyVaultEnablePurgeProtection": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "keyVaultEnableSoftDelete": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "keyVaultNameOverride": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "",
+          "maxLength": 24
+        },
+        "keyVaultPermittedIPs": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "keyVaultPrivateEndpoint": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[parameters('deployPrivateEndpoints')]"
+        },
+        "keyVaultPrivateEndpointSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[parameters('operationsPrivateEndpointSubnetResourceId')]"
+        },
+        "keyVaultPublicNetworkAccess": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Disabled",
+          "allowedValues": [
+            "Disabled",
+            "Enabled",
+            "EnabledWithRestrictions"
+          ]
+        },
+        "keyVaultRetentionInDays": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 90,
+          "minValue": 7,
+          "maxValue": 90
+        },
+        "keyVaultServiceEndpointSubnetResourceIds": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "memoryGB": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 0
+        },
+        "monitoringSubscriptionId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "namingConvention": {
+          "type": "object",
+          "required": false,
+          "secureString": false,
+          "defaultValue": {
+            "components": [
+              "resourceType",
+              "workload",
+              "purpose",
+              "location"
+            ],
+            "delimiter": "-",
+            "workload": "avd"
+          }
+        },
+        "namingResourceTypeCodes": {
+          "type": "object",
+          "required": false,
+          "secureString": false,
+          "defaultValue": {}
+        },
+        "netAppVolumesSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "operationsPrivateEndpointSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "recoveryServices": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "recoveryServicesVaultStorageRedundancy": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "LocallyRedundant",
+          "allowedValues": [
+            "LocallyRedundant",
+            "ZoneRedundant",
+            "GeoRedundant"
+          ]
+        },
+        "scalingPlanExclusionTag": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "scalingPlanPersonalSchedules": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "scalingPlanPooledSchedules": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "secureBootEnabled": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "securityType": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "TrustedLaunch",
+          "allowedValues": [
+            "Standard",
+            "ConfidentialVM",
+            "TrustedLaunch"
+          ]
+        },
+        "sessionHostCount": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 1,
+          "minValue": 0,
+          "maxValue": 5000
+        },
+        "sessionHostCustomizations": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "sessionHostIndex": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 1,
+          "minValue": 0,
+          "maxValue": 4999
+        },
+        "startVMOnConnect": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "storagePermittedIPs": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "storagePrivateEndpoint": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[parameters('deployPrivateEndpoints')]"
+        },
+        "storagePrivateEndpointSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[parameters('hostPoolResourcesPrivateEndpointSubnetResourceId')]"
+        },
+        "storagePublicNetworkAccess": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Disabled",
+          "allowedValues": [
+            "Disabled",
+            "Enabled",
+            "EnabledWithRestrictions"
+          ]
+        },
+        "storageServiceEndpointSubnetResourceIds": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "tags": {
+          "type": "object",
+          "required": false,
+          "secureString": false,
+          "defaultValue": {}
+        },
+        "vCPUs": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 0
+        },
+        "vTpmEnabled": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "virtualMachineAdminPassword": {
+          "type": "securestring",
+          "required": false,
+          "secureString": true
+        },
+        "virtualMachineAdminUserName": {
+          "type": "securestring",
+          "required": false,
+          "secureString": true
+        },
+        "virtualMachineNamePrefix": {
+          "type": "string",
+          "required": true,
+          "secureString": false,
+          "minLength": 1,
+          "maxLength": 14
+        },
+        "virtualMachineSize": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Standard_D4ads_v5"
+        },
+        "virtualMachineSubnetResourceId": {
+          "type": "string",
+          "required": true,
+          "secureString": false
+        },
+        "virtualMachinesLocation": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[parameters('controlPlaneLocation')]",
+          "minLength": 1
+        },
+        "virtualMachinesTimeZone": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Eastern Standard Time"
+        },
+        "vmNameIndexLength": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 3,
+          "minValue": 1,
+          "maxValue": 4
+        },
+        "vmOUPath": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "workspaceFeedPrivateEndpointSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "workspaceFeedPublicNetworkAccess": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Enabled",
+          "allowedValues": [
+            "Disabled",
+            "Enabled"
+          ]
+        },
+        "workspaceFriendlyName": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        }
+      }
+    },
+    "automatedHostPool": {
+      "path": "deployments/automatedHostPools/automatedHostPool.json",
+      "tagParamShape": "scoped-resourceGroups",
+      "totalParams": 152,
+      "requiredParams": [
+        "identifier",
+        "identitySolution",
+        "location",
+        "virtualMachineNamePrefix",
+        "virtualMachineSubnetResourceId"
+      ],
+      "secureStringParams": [
+        "domainJoinUserPassword",
+        "domainJoinUserPrincipalName",
+        "virtualMachineAdminPassword",
+        "virtualMachineAdminUserName"
+      ],
+      "outputs": [
+        "applicationGroupResourceId",
+        "fslogixLocalOfficeStorageAccountResourceIds",
+        "fslogixLocalProfileStorageAccountResourceIds",
+        "fslogixRemoteOfficeStorageAccountResourceIds",
+        "fslogixRemoteProfileStorageAccountResourceIds",
+        "globalFeedPrivateEndpointResourceId",
+        "globalFeedWorkspaceResourceId",
+        "hostPoolPrivateEndpointResourceId",
+        "hostPoolResourceId",
+        "policyIdentityResourceId",
+        "scalingPlanResourceId",
+        "sessionHostConfigurationResourceId",
+        "sessionHostManagementResourceId",
+        "sessionHostResourceGroupId",
+        "workspaceFeedPrivateEndpointResourceId",
+        "workspaceResourceId"
+      ],
+      "resourceTypes": [
+        "Microsoft.Authorization/policyAssignments",
+        "Microsoft.Authorization/policyDefinitions",
+        "Microsoft.Authorization/policySetDefinitions",
+        "Microsoft.Authorization/roleAssignments",
+        "Microsoft.Compute/availabilitySets",
+        "Microsoft.Compute/diskEncryptionSets",
+        "Microsoft.Compute/galleries",
+        "Microsoft.Compute/virtualMachines",
+        "Microsoft.Compute/virtualMachines/extensions",
+        "Microsoft.Compute/virtualMachines/runCommands",
+        "Microsoft.DesktopVirtualization/applicationGroups",
+        "Microsoft.DesktopVirtualization/hostPools",
+        "Microsoft.DesktopVirtualization/hostPools/sessionHostConfigurations",
+        "Microsoft.DesktopVirtualization/hostPools/sessionHostManagements",
+        "Microsoft.DesktopVirtualization/scalingPlans",
+        "Microsoft.DesktopVirtualization/scalingPlans/pooledSchedules",
+        "Microsoft.DesktopVirtualization/workspaces",
+        "Microsoft.Insights/dataCollectionEndpoints",
+        "Microsoft.Insights/dataCollectionRules",
+        "Microsoft.Insights/diagnosticSettings",
+        "Microsoft.Insights/privateLinkScopes/scopedResources",
+        "Microsoft.KeyVault/vaults",
+        "Microsoft.KeyVault/vaults/keys",
+        "Microsoft.KeyVault/vaults/secrets",
+        "Microsoft.ManagedIdentity/userAssignedIdentities",
+        "Microsoft.NetApp/netAppAccounts",
+        "Microsoft.NetApp/netAppAccounts/capacityPools",
+        "Microsoft.NetApp/netAppAccounts/capacityPools/volumes",
+        "Microsoft.Network/networkInterfaces",
+        "Microsoft.Network/privateEndpoints",
+        "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+        "Microsoft.Network/virtualNetworks",
+        "Microsoft.OperationalInsights/workspaces",
+        "Microsoft.OperationalInsights/workspaces/tables",
+        "Microsoft.RecoveryServices/vaults",
+        "Microsoft.RecoveryServices/vaults/backupFabrics/protectionContainers",
+        "Microsoft.RecoveryServices/vaults/backupFabrics/protectionContainers/protectedItems",
+        "Microsoft.RecoveryServices/vaults/backupPolicies",
+        "Microsoft.RecoveryServices/vaults/backupconfig",
+        "Microsoft.RecoveryServices/vaults/backupstorageconfig",
+        "Microsoft.Resources/deployments",
+        "Microsoft.Resources/resourceGroups",
+        "Microsoft.Storage/storageAccounts",
+        "Microsoft.Storage/storageAccounts/fileServices",
+        "Microsoft.Storage/storageAccounts/fileServices/fileshares",
+        "Microsoft.Storage/storageAccounts/fileServices/shares"
+      ],
+      "parameters": {
+        "appGroupSecurityGroupIds": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "artifactsContainerUri": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "artifactsUserAssignedIdentityResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "availability": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[if(not(empty(parameters('availabilityZones'))), 'AvailabilityZones', 'None')]",
+          "allowedValues": [
+            "AvailabilityZones",
+            "AvailabilitySets",
+            "None"
+          ]
+        },
+        "availabilityZones": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "avdPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "avdPrivateLinkPrivateRoutes": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[if(empty(parameters('existingFeedWorkspaceResourceId')), 'FeedAndHostPool', 'HostPool')]",
+          "allowedValues": [
+            "None",
+            "HostPool",
+            "FeedAndHostPool",
+            "All"
+          ]
+        },
+        "avdServicePrincipalObjectId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "azureBackupPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "azureBlobPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "azureFilePrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "azureKeyVaultPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "azureMonitorPrivateLinkScopeResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "azureQueuePrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "backupPrivateDnsZoneIntegration": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "backupPrivateEndpoint": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[parameters('deployPrivateEndpoints')]"
+        },
+        "backupPrivateEndpointSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[parameters('operationsPrivateEndpointSubnetResourceId')]"
+        },
+        "backupPublicNetworkAccess": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Disabled",
+          "allowedValues": [
+            "Disabled",
+            "Enabled"
+          ]
+        },
+        "backupRetentionDays": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 30,
+          "minValue": 1,
+          "maxValue": 200
+        },
+        "controlPlaneLocation": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[parameters('location')]"
+        },
+        "credentialsKeyVaultResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "customImageResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "dataCollectionEndpointResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "dataCollectionRuleResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "deleteOriginalVm": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "deployDiskEncryptionSet": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "deployDynamicScalingPlan": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "deployFSLogixStorage": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "deployPrivateEndpoints": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "deploymentVirtualMachineSize": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Standard_D2ads_v5"
+        },
+        "desktopFriendlyName": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "",
+          "maxLength": 20
+        },
+        "disableManagedDiskPublicNetworkAccess": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "diskEncryptionSetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "diskSizeGB": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 0,
+          "minValue": 0
+        },
+        "diskSku": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Premium_LRS",
+          "allowedValues": [
+            "Standard_LRS",
+            "StandardSSD_LRS",
+            "Premium_LRS"
+          ]
+        },
+        "domainJoinDeploymentVirtualMachine": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "domainJoinPasswordSecretUri": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "domainJoinUserPassword": {
+          "type": "securestring",
+          "required": false,
+          "secureString": true
+        },
+        "domainJoinUserPrincipalName": {
+          "type": "securestring",
+          "required": false,
+          "secureString": true
+        },
+        "domainJoinUsernameSecretUri": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "domainName": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "dynamicScalingSchedules": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "enableAcceleratedNetworking": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "enableCloudKerberosTicketRetrieval": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "enableFSLogixBackup": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "enableMonitoring": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "encryptionAtHost": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "encryptionKeyVaultResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "ephemeralOsDiskPlacement": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "TempDisk",
+          "allowedValues": [
+            "CacheDisk",
+            "TempDisk"
+          ]
+        },
+        "existingFeedWorkspaceResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "existingFilesBackupPolicyName": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "filesharepolicy"
+        },
+        "existingFilesBackupVaultResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "existingGlobalFeedResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "existingSharedActiveDirectoryConnection": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "failedSessionHostCleanupPolicy": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "KeepOne",
+          "allowedValues": [
+            "KeepAll",
+            "KeepOne",
+            "KeepNone"
+          ]
+        },
+        "fslogixAdminGroups": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "fslogixAppUpdateUserAssignedIdentityResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "fslogixConfigureSessionHosts": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[parameters('deployFSLogixStorage')]"
+        },
+        "fslogixContainerType": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "ProfileContainer",
+          "allowedValues": [
+            "CloudCacheProfileContainer",
+            "CloudCacheProfileOfficeContainer",
+            "ProfileContainer",
+            "ProfileOfficeContainer"
+          ]
+        },
+        "fslogixEncryptionKeyVaultResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "fslogixExistingLocalNetAppVolumeResourceIds": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "fslogixExistingLocalOfficeStorageAccountResourceIds": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "fslogixExistingLocalProfileStorageAccountResourceIds": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "fslogixExistingRemoteNetAppVolumeResourceIds": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "fslogixExistingRemoteOfficeStorageAccountResourceIds": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "fslogixExistingRemoteProfileStorageAccountResourceIds": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "fslogixKeyExpirationInDays": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 180,
+          "minValue": 7
+        },
+        "fslogixKeyManagementStorage": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "PlatformManaged",
+          "allowedValues": [
+            "PlatformManaged",
+            "CustomerManaged",
+            "CustomerManagedHSM"
+          ]
+        },
+        "fslogixNetAppServiceLevel": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Premium",
+          "allowedValues": [
+            "Standard",
+            "Premium"
+          ]
+        },
+        "fslogixOUPath": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "fslogixOfficeProvisionedIops": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 0,
+          "minValue": 0
+        },
+        "fslogixOfficeProvisionedThroughputMiBps": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 0,
+          "minValue": 0
+        },
+        "fslogixOfficeShareSizeInGB": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 0,
+          "minValue": 0
+        },
+        "fslogixOfficeStorageAccountNamePrefix": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "",
+          "maxLength": 13
+        },
+        "fslogixOfficeStorageBillingModel": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Inherit",
+          "allowedValues": [
+            "Inherit",
+            "Legacy",
+            "ProvisionedV2"
+          ]
+        },
+        "fslogixOfficeStorageRedundancy": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Inherit",
+          "allowedValues": [
+            "Inherit",
+            "LocallyRedundant",
+            "ZoneRedundant"
+          ]
+        },
+        "fslogixOfficeStorageTier": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Inherit",
+          "allowedValues": [
+            "Inherit",
+            "Standard",
+            "Premium"
+          ]
+        },
+        "fslogixPrivateEndpoint": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "fslogixPrivateEndpointSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "fslogixProfileProvisionedIops": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 0,
+          "minValue": 0
+        },
+        "fslogixProfileProvisionedThroughputMiBps": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 0,
+          "minValue": 0
+        },
+        "fslogixProfileShareSizeInGB": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 100,
+          "minValue": 1
+        },
+        "fslogixProfileSizeInMBs": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 30000,
+          "minValue": 1
+        },
+        "fslogixProfileStorageAccountNamePrefix": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "",
+          "maxLength": 13
+        },
+        "fslogixProfileStorageBillingModel": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Legacy",
+          "allowedValues": [
+            "Legacy",
+            "ProvisionedV2"
+          ]
+        },
+        "fslogixProfileStorageRedundancy": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "LocallyRedundant",
+          "allowedValues": [
+            "LocallyRedundant",
+            "ZoneRedundant"
+          ]
+        },
+        "fslogixProfileStorageTier": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Premium",
+          "allowedValues": [
+            "Standard",
+            "Premium"
+          ]
+        },
+        "fslogixShardOptions": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "None",
+          "allowedValues": [
+            "None",
+            "ShardOSS",
+            "ShardPerms"
+          ]
+        },
+        "fslogixSoftDeleteRetentionDays": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 14,
+          "minValue": 1,
+          "maxValue": 365
+        },
+        "fslogixStorageIndex": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 1,
+          "minValue": 0,
+          "maxValue": 99
+        },
+        "fslogixStorageService": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "AzureFiles",
+          "allowedValues": [
+            "AzureFiles",
+            "AzureNetAppFiles"
+          ]
+        },
+        "fslogixUserGroups": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "globalFeedPrivateDnsZoneResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "globalFeedPrivateEndpointSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "hostPoolMaxSessionLimit": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 4,
+          "minValue": 1
+        },
+        "hostPoolPrivateEndpointSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "hostPoolPublicNetworkAccess": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[if(equals(parameters('avdPrivateLinkPrivateRoutes'), 'None'), 'Enabled', 'EnabledForClientsOnly')]",
+          "allowedValues": [
+            "Disabled",
+            "Enabled",
+            "EnabledForClientsOnly"
+          ]
+        },
+        "hostPoolRDPProperties": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "hostPoolValidationEnvironment": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "identifier": {
+          "type": "string",
+          "required": true,
+          "secureString": false,
+          "maxLength": 16
+        },
+        "identitySolution": {
+          "type": "string",
+          "required": true,
+          "secureString": false,
+          "allowedValues": [
+            "ActiveDirectoryDomainServices",
+            "EntraDomainServices",
+            "EntraKerberos-Hybrid",
+            "EntraKerberos-CloudOnly"
+          ]
+        },
+        "imageOffer": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "office-365"
+        },
+        "imagePublisher": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "MicrosoftWindowsDesktop"
+        },
+        "imageSku": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "win11-25h2-avd-m365"
+        },
+        "imageVersion": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "integrityMonitoring": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "intuneEnrollment": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "keyManagementDisks": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "CustomerManagedHSM",
+          "allowedValues": [
+            "CustomerManaged",
+            "CustomerManagedHSM",
+            "PlatformManagedAndCustomerManaged",
+            "PlatformManagedAndCustomerManagedHSM"
+          ]
+        },
+        "keyVaultEnablePurgeProtection": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "keyVaultNameOverride": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "",
+          "maxLength": 24
+        },
+        "keyVaultPermittedIPs": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "keyVaultPrivateEndpoint": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[parameters('deployPrivateEndpoints')]"
+        },
+        "keyVaultPrivateEndpointSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "[parameters('operationsPrivateEndpointSubnetResourceId')]"
+        },
+        "keyVaultPublicNetworkAccess": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Disabled",
+          "allowedValues": [
+            "Disabled",
+            "Enabled",
+            "EnabledWithRestrictions"
+          ]
+        },
+        "keyVaultRetentionInDays": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 90,
+          "minValue": 7,
+          "maxValue": 90
+        },
+        "keyVaultServiceEndpointSubnetResourceIds": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "loadBalancerType": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "DepthFirst",
+          "allowedValues": [
+            "BreadthFirst",
+            "DepthFirst"
+          ]
+        },
+        "location": {
+          "type": "string",
+          "required": true,
+          "secureString": false
+        },
+        "logAnalyticsWorkspaceResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "monitoringUserAssignedIdentityResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "namingConvention": {
+          "type": "object",
+          "required": false,
+          "secureString": false,
+          "defaultValue": {
+            "components": [
+              "resourceType",
+              "workload",
+              "purpose",
+              "location"
+            ],
+            "delimiter": "-",
+            "workload": "avd"
+          }
+        },
+        "netAppVolumesSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "operationsPrivateEndpointSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "organizationalUnitPath": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "scalingPlanExclusionTag": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "ScalingPlanExclusion"
+        },
+        "scalingPlanTimeZone": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Eastern Standard Time"
+        },
+        "secureBootEnabled": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "securityType": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "TrustedLaunch",
+          "allowedValues": [
+            "Standard",
+            "TrustedLaunch",
+            "ConfidentialVM"
+          ]
+        },
+        "sessionHostCount": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 1,
+          "minValue": 1
+        },
+        "sessionHostCustomizations": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "sessionHostVmApplications": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": [],
+          "minLength": 0,
+          "maxLength": 25
+        },
+        "startVMOnConnect": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "storagePermittedIPs": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "storagePublicNetworkAccess": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Disabled",
+          "allowedValues": [
+            "Disabled",
+            "Enabled",
+            "EnabledWithRestrictions"
+          ]
+        },
+        "storageServiceEndpointSubnetResourceIds": {
+          "type": "array",
+          "required": false,
+          "secureString": false,
+          "defaultValue": []
+        },
+        "tags": {
+          "type": "object",
+          "required": false,
+          "secureString": false,
+          "defaultValue": {}
+        },
+        "updateLogOffDelayMinutes": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 30,
+          "minValue": 0,
+          "maxValue": 60
+        },
+        "updateLogOffMessage": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "This session host is being updated. Save your work and sign out."
+        },
+        "updateMaxVmsRemoved": {
+          "type": "int",
+          "required": false,
+          "secureString": false,
+          "defaultValue": 1,
+          "minValue": 1
+        },
+        "useEphemeralOsDisk": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": false
+        },
+        "vTpmEnabled": {
+          "type": "bool",
+          "required": false,
+          "secureString": false,
+          "defaultValue": true
+        },
+        "virtualMachineAdminPassword": {
+          "type": "securestring",
+          "required": false,
+          "secureString": true
+        },
+        "virtualMachineAdminUserName": {
+          "type": "securestring",
+          "required": false,
+          "secureString": true
+        },
+        "virtualMachineNamePrefix": {
+          "type": "string",
+          "required": true,
+          "secureString": false,
+          "maxLength": 10
+        },
+        "virtualMachineSize": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Standard_D4ads_v5"
+        },
+        "virtualMachineSubnetResourceId": {
+          "type": "string",
+          "required": true,
+          "secureString": false
+        },
+        "virtualMachinesTimeZone": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Eastern Standard Time"
+        },
+        "vmAdministratorPasswordSecretUri": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "vmAdministratorUsernameSecretUri": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "workspaceFeedPrivateEndpointSubnetResourceId": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        },
+        "workspaceFeedPublicNetworkAccess": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": "Enabled",
+          "allowedValues": [
+            "Disabled",
+            "Enabled"
+          ]
+        },
+        "workspaceFriendlyName": {
+          "type": "string",
+          "required": false,
+          "secureString": false,
+          "defaultValue": ""
+        }
+      }
+    }
+  }
+}

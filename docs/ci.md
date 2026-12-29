@@ -4,10 +4,10 @@ Workflows:
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
-| [`validate.yml`](../.github/workflows/validate.yml) | PRs and pushes to `master` touching Bicep, parameters, scripts or config | **bicep** (lint + build template and param files) · **snapshot** (offline what-if against the base branch, advisory) · **scripts** (PSScriptAnalyzer over `scripts/`, Pester: unit tests, offline end-to-end scenarios (`build/tests/offline`) and template guards, with a standalone Bicep CLI; shellcheck) · **psrule** (Well-Architected rules, a gate) · **what-if** (opt-in) |
+| [`validate.yml`](../.github/workflows/validate.yml) | PRs and pushes to `master` touching Bicep, parameters, contracts, scripts, tests, skills, or config | **bicep** (lint + build remaining templates and param files) · **skill-safety** (`check_skill_safety.py`, `check_deploy_contracts.py`, CI Python tests) · **scripts** (PSScriptAnalyzer over `scripts/`, Pester v6 `./build/tests`, shellcheck) · **tests-other-os** (Windows Pester v6) · **deploy-harnesses** (`check_deploy_contracts.py` + Pester v5 `./tests/deploy` on Ubuntu and Windows) · **portal** (`build/tests/portal/*.test.mjs` and `build/tests/workflows/*.test.mjs`) |
+| [`hygiene.yml`](../.github/workflows/hygiene.yml) | Every PR, push to `master`, and manual | Cross-repo encoding, agent-safety, PR text, workflow hygiene, lifecycle, `lab-only` notice, and PowerShell `Get-Help` parity checks via `avd-ops` `reusable-hygiene.yml` |
 | [`secret-scan.yml`](../.github/workflows/secret-scan.yml) | Every PR and push to `master` | **gitleaks** over the full history. Accepted false positives live in [`.gitleaksignore`](../.gitleaksignore); the same scan runs before each commit through `.githooks/pre-commit` ([CONTRIBUTING.md](../CONTRIBUTING.md#secret-scanning)) |
-| [`lanes.yml`](../.github/workflows/lanes.yml) | Every PR and push to `master` | **no-hcl**: fails on any Terraform, Packer or other HCL file, which belongs to nerdio-hcl ([out-of-scope.md](out-of-scope.md#another-projects-lane)) |
-| [`deploy.yml`](../.github/workflows/deploy.yml) | Manual (`workflow_dispatch`) | Deploys `parameters/<env>.bicepparam` (or `config/<env>.bicepparam` from your single `avd-private` repo) to the matching GitHub Environment, with optional what-if only. Note: Environment required reviewers on a private repo require GitHub Pro+; on GitHub Free, run `deploy.sh` from Azure Cloud Shell instead |
+| [`lanes.yml`](../.github/workflows/lanes.yml) | Every PR and push to `master` | **no-hcl**: fails on any Terraform, Packer or other HCL file, which belongs to `avd-hcl` ([out-of-scope.md](out-of-scope.md#another-projects-lane)) |
 | [`image-build.yml`](../.github/workflows/image-build.yml) | Third Monday of the month (a daily cron on days 15–21 that skips all but Monday), and manual with `force` and `emergency` | Builds the month's golden image with Azure Image Builder through `scripts/ops/Start-AvdImageBuild.ps1`, keeps the customization log as an artifact and opens an `image-build` issue. Signs in through the `images` GitHub Environment's federated identity. Setup: [images.md](images.md) |
 | [`pages.yml`](../.github/workflows/pages.yml) | Pushes to `master` touching `site/`, and manual | Publishes `site/` (the deployment portal, the region latency page) to GitHub Pages. One-time setup: **Settings → Pages → Source: GitHub Actions**. Until that is set, the last published site stays up. Note: private-repo GitHub Pages requires GitHub Pro+; on GitHub Free, use the public portal or deploy to near-\$0 Azure hosting (`avd-ops` ADR 0026) |
 
@@ -15,7 +15,7 @@ Workflows:
 
 The **bicep** and **scripts** jobs need no setup: the parameter files compile with placeholder identity values set in the workflow. `bicepconfig.json` makes security-relevant linter findings errors, and the lint step fails on any warning too: Bicep exits 0 on a warning, and warnings like BCP245 or BCP037 mean a resource that fails at deploy time.
 
-**Tool versions are pinned** in `validate.yml`'s `env` (Bicep, PSRule, PSRule for Azure, PSScriptAnalyzer, Pester), and the session hook, `image-build.yml`, `ps-rule.yaml` and the live `-WellArchitected` review use the same ones (a template test checks it). A new release changes nothing until a PR bumps the pin and CI passes on it.
+**Tool versions are pinned** in `validate.yml`'s `env` (Bicep, PSScriptAnalyzer, Pester v6, Pester v5), and the session hook and `image-build.yml` use the same pins (a template test checks it). A new release changes nothing until a PR bumps the pin and CI passes on it.
 
 **The snapshot job** runs `bicep snapshot` on each parameter file at the base commit and at the PR, with placeholder subscription and tenant IDs, and writes the difference to the job summary in what-if's format: which resources and properties the PR would change in dev, test, prod and the image files. It needs no Azure sign-in and never fails on a difference. Expressions that need a live subscription (`reference()`, `list*()`) stay unevaluated, so the opt-in what-if job still has the last word. Run it locally with `build/snapshot-diff.sh origin/master` (identity variables set as for `build-params`).
 
@@ -89,12 +89,16 @@ IDs and email addresses are secrets, not variables, even though none of them gra
 ## Running the checks locally
 
 ```bash
-az bicep lint --file bicep/main.bicep
+az bicep lint --file bicep/images/main.bicep
 AVD_USERS_GROUP_ID=x AVD_ADMINS_GROUP_ID=x AVD_SERVICE_PRINCIPAL_ID=x AVD_LOCAL_ADMIN_PASSWORD=Placeholder-1234 \
-  az bicep build-params --file parameters/prod.bicepparam --stdout > /dev/null
-pwsh -c "Invoke-ScriptAnalyzer -Path scripts -Recurse -Settings ./PSScriptAnalyzerSettings.psd1"
-pwsh -c "Invoke-Pester ./build/tests"
-shellcheck scripts/deploy/deploy.sh
-build/snapshot-diff.sh origin/master   # offline what-if against master
+  az bicep build-params --file parameters/images.bicepparam --stdout > /dev/null
+python3 scripts/ci/check_skill_safety.py
+python3 scripts/ci/check_deploy_contracts.py
+python3 -m unittest discover -s build/tests/ci -v
+pwsh -NoProfile -Command "Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0; Invoke-ScriptAnalyzer -Path scripts -Recurse -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit"
+pwsh -NoProfile -Command "Import-Module Pester -RequiredVersion 6.2.0; Invoke-Pester -Path ./build/tests -CI"
+pwsh -NoProfile -Command "Import-Module Pester -RequiredVersion 5.9.2; Invoke-Pester -Path ./tests/deploy -CI"
+node --test "build/tests/portal/*.test.mjs" "build/tests/workflows/*.test.mjs"
+shellcheck scripts/deploy/deploy.sh .claude/hooks/session-start.sh .githooks/pre-commit
 gitleaks git --redact .
 ```

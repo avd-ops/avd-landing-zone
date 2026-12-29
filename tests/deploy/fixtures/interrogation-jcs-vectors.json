@@ -1,0 +1,153 @@
+{
+  "description": "Shared RFC 8785 JCS, designFingerprint, and assessmentScopeDigest golden vectors for Python, JS, and PowerShell.",
+  "edgeVectors": [
+    {
+      "name": "negative-zero",
+      "input": -0.0,
+      "expectedJcs": "0"
+    },
+    {
+      "name": "key-sort-and-neg-zero",
+      "input": {
+        "b": 1,
+        "a": -0.0
+      },
+      "expectedJcs": "{\"a\":0,\"b\":1}"
+    },
+    {
+      "name": "exponent-threshold",
+      "input": {
+        "e": 1e-07,
+        "f": 1e-06
+      },
+      "expectedJcs": "{\"e\":1e-7,\"f\":0.000001}"
+    },
+    {
+      "name": "no-unicode-nfc-nfd",
+      "input": {
+        "\u00e9": 1,
+        "e\u0301": 2
+      },
+      "expectedJcs": "{\"e\u0301\":2,\"\u00e9\":1}"
+    },
+    {
+      "name": "mixed-types-and-euro",
+      "input": {
+        "\u20ac": "Euro Sign",
+        "\r": 1,
+        "a": 0,
+        "b": [
+          true,
+          false,
+          null,
+          1.5,
+          1e-07
+        ]
+      },
+      "expectedJcs": "{\"\\r\":1,\"a\":0,\"b\":[true,false,null,1.5,1e-7],\"\u20ac\":\"Euro Sign\"}"
+    },
+    {
+      "name": "control-chars",
+      "input": "\b\t\n\f\r\"\\\u0001\u001f",
+      "expectedJcs": "\"\\b\\t\\n\\f\\r\\\"\\\\\\u0001\\u001f\""
+    },
+    {
+      "name": "max-safe-int",
+      "input": 9007199254740991,
+      "expectedJcs": "9007199254740991"
+    },
+    {
+      "name": "min-safe-int",
+      "input": -9007199254740991,
+      "expectedJcs": "-9007199254740991"
+    }
+  ],
+  "rejectedEdgeValues": {
+    "unsafeInt": "9007199254740992",
+    "unsafeNegativeInt": "-9007199254740992",
+    "unsafeIntegralFloats": [
+      "9007199254740992",
+      "-9007199254740992",
+      "1e21"
+    ],
+    "nonFinite": [
+      "NaN",
+      "Infinity",
+      "-Infinity"
+    ],
+    "loneSurrogateCodePoints": [
+      "D800",
+      "DFFF"
+    ]
+  },
+  "designFingerprintVector": {
+    "resolvedScopeVectors": [
+      {
+        "cohortId": "hp-0a1b2c3d",
+        "field": "hp.poolType",
+        "value": "pooled",
+        "source": "observed-c11",
+        "confirmed": true,
+        "citedRules": []
+      },
+      {
+        "cohortId": "hp-0a1b2c3d",
+        "field": "est.licenseTier",
+        "value": "e5",
+        "source": "human",
+        "confirmed": true,
+        "citedRules": []
+      },
+      {
+        "cohortId": "hp-0a1b2c3d",
+        "field": "est.identityLane",
+        "value": "entra-only",
+        "source": "human",
+        "confirmed": true,
+        "citedRules": []
+      }
+    ],
+    "activeWaivers": [
+      {
+        "checkId": "asm-files-private-endpoint",
+        "scopeId": "sub-1a2b3c4d",
+        "reasonCode": "third-party-equivalent",
+        "compensatingControlClass": "service-endpoints-default-deny",
+        "approverRole": "security-architect",
+        "expiryDays": 90,
+        "approvedOn": "2026-12-22",
+        "evidenceHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ],
+    "expectedJcs": "{\"activeWaivers\":[{\"approvedOn\":\"2026-12-22\",\"approverRole\":\"security-architect\",\"checkId\":\"asm-files-private-endpoint\",\"compensatingControlClass\":\"service-endpoints-default-deny\",\"evidenceHash\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"expiryDays\":90,\"reasonCode\":\"third-party-equivalent\",\"scopeId\":\"sub-1a2b3c4d\"}],\"resolvedScopeVectors\":[{\"citedRules\":[],\"cohortId\":\"hp-0a1b2c3d\",\"confirmed\":true,\"field\":\"est.identityLane\",\"source\":\"human\",\"value\":\"entra-only\"},{\"citedRules\":[],\"cohortId\":\"hp-0a1b2c3d\",\"confirmed\":true,\"field\":\"est.licenseTier\",\"source\":\"human\",\"value\":\"e5\"},{\"citedRules\":[],\"cohortId\":\"hp-0a1b2c3d\",\"confirmed\":true,\"field\":\"hp.poolType\",\"source\":\"observed-c11\",\"value\":\"pooled\"}]}",
+    "expectedSha256": "sha256:fb6162a93f38d6e62f7376b2b1fccfb0ced167de55b62b3b641f298e3316415c"
+  },
+  "assessmentScopeDigestVector": {
+    "scopes": [
+      {
+        "scopeId": "sub-1a2b3c4d",
+        "scopeKind": "sub",
+        "presetLabel": "q2-e5-near-zero",
+        "isolationClass": "standard",
+        "availabilityClass": "standard-business"
+      },
+      {
+        "scopeId": "est-0a1b2c3d",
+        "scopeKind": "est",
+        "presetLabel": "q2-e5-near-zero",
+        "isolationClass": "standard",
+        "availabilityClass": "standard-business"
+      }
+    ],
+    "waivers": [
+      {
+        "checkId": "asm-files-private-endpoint",
+        "scopeId": "sub-1a2b3c4d",
+        "reasonCode": "third-party-equivalent",
+        "evidenceHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ],
+    "expectedJcs": "{\"scopes\":[{\"availabilityClass\":\"standard-business\",\"isolationClass\":\"standard\",\"presetLabel\":\"q2-e5-near-zero\",\"scopeId\":\"est-0a1b2c3d\",\"scopeKind\":\"est\"},{\"availabilityClass\":\"standard-business\",\"isolationClass\":\"standard\",\"presetLabel\":\"q2-e5-near-zero\",\"scopeId\":\"sub-1a2b3c4d\",\"scopeKind\":\"sub\"}],\"waivers\":[{\"checkId\":\"asm-files-private-endpoint\",\"evidenceHash\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"reasonCode\":\"third-party-equivalent\",\"scopeId\":\"sub-1a2b3c4d\"}]}",
+    "expectedSha256": "sha256:fdc72b64ee824d607d4b7b534254c177205d07050a34a41c2701911cb3d31b03"
+  }
+}

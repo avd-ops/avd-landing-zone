@@ -1,0 +1,7 @@
+{
+  "schema": "avd-pricing-catalog-lock/v1",
+  "catalogPath": "site/deploy/missionlz-contract.json",
+  "pricedAtUtc": "2026-12-29T16:30:00Z",
+  "rawLfSha256": "sha256:7de185e029ca2870ec021ad7e90493941ca1d8d222a6eb420f91f8ddccf96010",
+  "bytes": 36374
+}

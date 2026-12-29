@@ -1,0 +1,7 @@
+{
+  "schema": "avd-pricing-catalog-lock/v1",
+  "catalogPath": "site/deploy/retail-prices.snapshot.json",
+  "pricedAtUtc": "2026-12-24T04:00:00Z",
+  "rawLfSha256": "sha256:f11108f4f9693f035b6f86b0601c3efaf1aefd2fed9bc924ed155911d90ef48a",
+  "bytes": 6683
+}

@@ -5,7 +5,7 @@
   "name": "avd-ops/avd-landing-zone",
   "documentNamespace": "https://github.com/avd-ops/avd-landing-zone/sbom/spdx-2.3",
   "creationInfo": {
-    "created": "2026-12-29T06:04:58Z",
+    "created": "2026-12-29T18:30:57Z",
     "creators": [
       "Organization: avd-ops",
       "Tool: avd-ops-sbom-generator-1.1.0"
@@ -201,9 +201,9 @@
       ]
     },
     {
-      "SPDXID": "SPDXRef-Package-avd-ops-avd-ops-main--be395b933cf9",
+      "SPDXID": "SPDXRef-Package-avd-ops-avd-ops-main--be7e2d6c9536",
       "name": "avd-ops/avd-ops",
-      "versionInfo": "main (be395b933cf9)",
+      "versionInfo": "main (be7e2d6c9536)",
       "downloadLocation": "https://github.com/avd-ops/avd-ops",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
@@ -213,7 +213,7 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:github/avd-ops/avd-ops@be395b933cf9c8851ef76b42589edbfbcb3bb8e6"
+          "referenceLocator": "pkg:github/avd-ops/avd-ops@be7e2d6c9536cc41a6ee3130c98cc49a0ee5eb70"
         }
       ]
     },
@@ -343,7 +343,7 @@
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },
     {
-      "spdxElementId": "SPDXRef-Package-avd-ops-avd-ops-main--be395b933cf9",
+      "spdxElementId": "SPDXRef-Package-avd-ops-avd-ops-main--be7e2d6c9536",
       "relationshipType": "BUILD_DEPENDENCY_OF",
       "relatedSpdxElement": "SPDXRef-Package-avd-landing-zone"
     },

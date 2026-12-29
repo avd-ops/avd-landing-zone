@@ -7,9 +7,12 @@ on:
     paths:
       - 'bicep/**'
       - 'parameters/**'
+      - 'contracts/deploy/**'
       - 'scripts/**'
       - 'contracts/schemas/**'
       - 'planes/**/baselines/**'
+      - 'tests/deploy/**'
+      - 'tests/fixtures/**'
       - 'build/tests/**'
       - '.claude/hooks/**'
       - '.claude/skills/**'
@@ -26,9 +29,12 @@ on:
     paths:
       - 'bicep/**'
       - 'parameters/**'
+      - 'contracts/deploy/**'
       - 'scripts/**'
       - 'contracts/schemas/**'
       - 'planes/**/baselines/**'
+      - 'tests/deploy/**'
+      - 'tests/fixtures/**'
       - 'build/tests/**'
       - '.claude/hooks/**'
       - '.claude/skills/**'
@@ -54,6 +60,7 @@ env:
   BICEP_VERSION: v0.48.1
   PSSCRIPTANALYZER_VERSION: 1.25.0
   PESTER_VERSION: 6.2.0
+  PESTER_V5_VERSION: 5.9.2
 
 jobs:
   bicep:
@@ -99,10 +106,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - name: Check skills and prompts
+      - name: Check skills, prompts, and deploy contracts
         run: |
           python3 -m pip install --disable-pip-version-check --quiet jsonschema
           python3 scripts/ci/check_skill_safety.py
+          python3 scripts/ci/check_deploy_contracts.py
           python3 -m unittest discover -s build/tests/ci -v
 
   scripts:
@@ -198,6 +206,60 @@ jobs:
           Install-Module Pester -RequiredVersion $env:PESTER_VERSION -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion $env:PESTER_VERSION
           Invoke-Pester -Path ./build/tests -CI -Output Detailed
+
+  deploy-harnesses:
+    name: Deploy harnesses (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Check vendored deploy contracts
+        run: python scripts/ci/check_deploy_contracts.py
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Run Pester v5 deploy harness suite
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sep = [System.IO.Path]::PathSeparator
+          $preinstalledBases = if ($IsWindows) { @('C:\Modules') } else { @('/usr/share') }
+          $azDirs = @(
+            foreach ($base in $preinstalledBases) {
+              if (Test-Path -LiteralPath $base -PathType Container) {
+                Get-ChildItem -Path $base -Directory -Filter 'az_*' -ErrorAction SilentlyContinue |
+                  Sort-Object Name -Descending |
+                  ForEach-Object { $_.FullName }
+              }
+            }
+          )
+          if ($azDirs.Count -gt 0) {
+            $prefix = $azDirs -join $sep
+            $env:PSModulePath = if ([string]::IsNullOrWhiteSpace($env:PSModulePath)) {
+              $prefix
+            } else {
+              "${prefix}${sep}$($env:PSModulePath)"
+            }
+          }
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          if (-not (Get-Module -ListAvailable -Name Pester | Where-Object { $_.Version -eq [version]$env:PESTER_V5_VERSION })) {
+            Install-Module Pester -RequiredVersion $env:PESTER_V5_VERSION -Scope CurrentUser -Force -SkipPublisherCheck
+          }
+          foreach ($azMod in @('Az.Compute', 'Az.DesktopVirtualization', 'Az.Network')) {
+            if (-not (Get-Module -ListAvailable -Name $azMod)) {
+              Install-Module -Name $azMod -Repository PSGallery -Scope CurrentUser -Force -AllowClobber
+            }
+          }
+          Import-Module Pester -RequiredVersion $env:PESTER_V5_VERSION -Force
+          Invoke-Pester -Path ./tests/deploy -CI -Output Detailed
 
   portal:
     name: Static site, redaction, and workflow tests
