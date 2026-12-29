@@ -26,3 +26,4 @@ contracts/deploy/*.json -text
 /AGENTS.md export-ignore
 /scripts/kb export-ignore
 /docs/accepted-findings.json export-ignore
+/.devcontainer export-ignore
