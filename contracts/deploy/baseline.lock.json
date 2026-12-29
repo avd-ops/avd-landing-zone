@@ -1,7 +1,7 @@
 {
   "schema": "avd-deploy-baseline-lock/v1",
   "sourceRepo": "avd-ops/avd-ops",
-  "sourceCommit": "be7e2d6c9536cc41a6ee3130c98cc49a0ee5eb70",
+  "sourceCommit": "544e096bafde6c2aabdd10f95dfac3a4f8930b9d",
   "contracts": {
     "deploy-contract.json": {
       "sourcePath": "site/deploy/deploy-contract.json",
@@ -25,22 +25,22 @@
     },
     "missionlz-contract.json": {
       "sourcePath": "site/deploy/missionlz-contract.json",
-      "sha256": "7de185e029ca2870ec021ad7e90493941ca1d8d222a6eb420f91f8ddccf96010",
-      "bytes": 36374
+      "sha256": "0e76fd0f0b6748eeed27e71ecb2c7117bb02b6e4ff709c2932cd2c2dc77b976c",
+      "bytes": 42719
     },
     "missionlz-contract.lock.json": {
       "sourcePath": "site/deploy/missionlz-contract.lock.json",
-      "sha256": "e98040f2885622db348859109c063d462c3d83329965ad532c2f2a44cabe5766",
+      "sha256": "389ac513baa8daf28178cd5b63e3dcb354d1550b581ebca7fd1d3f297035da3e",
       "bytes": 253
     },
     "missionlz-retail-prices.snapshot.json": {
       "sourcePath": "site/deploy/missionlz-retail-prices.snapshot.json",
-      "sha256": "e77ae20ddd03e65ff3416ccca99544756163956e25ddd75f67ad4d73aa01070b",
-      "bytes": 20760
+      "sha256": "d095dc2089d2ead055bb937bf39369e40da33aac2445e05e48a0ac93a562dcd9",
+      "bytes": 26515
     },
     "missionlz-retail-prices.lock.json": {
       "sourcePath": "site/deploy/missionlz-retail-prices.lock.json",
-      "sha256": "681bd5fadc2d9d63e4dcbaf0f826a3a686ef9548ed45ef91c70da511df9f5562",
+      "sha256": "8268b3b06853041ac7ffaf9b6f8dd7cd6c395ccbe715b024c8566667fb68fadb",
       "bytes": 267
     },
     "deploy-config.schema.json": {
@@ -55,13 +55,13 @@
     },
     "missionlz-config.schema.json": {
       "sourcePath": "site/deploy/missionlz-config.schema.json",
-      "sha256": "4954128c71ad946c6489e9ecf2b5ca8590000aafc9957834d8a18ebc8fe93cb0",
-      "bytes": 17158
+      "sha256": "3849936b55e94af6547680576385e5d0fe2794e71bf1969da191914761977d01",
+      "bytes": 19269
     },
     "missionlz-checkpoint.schema.json": {
       "sourcePath": "site/deploy/missionlz-checkpoint.schema.json",
-      "sha256": "38b805c06b60b70ef04a1764bf1b303395de17cd66ce2350c9e688326b52a0fb",
-      "bytes": 28359
+      "sha256": "66a40db1af2454046f9164cfb94dd804e838aad7d6f4208e90a1cd1bcf372f09",
+      "bytes": 31461
     },
     "caf-binding.schema.json": {
       "sourcePath": "site/deploy/caf-binding.schema.json",
@@ -134,8 +134,8 @@
     },
     "scripts/deploy/MissionLzDeploy.psm1": {
       "sourcePath": "scripts/deploy/MissionLzDeploy.psm1",
-      "sourceSha256": "5dc7f0cafe19ea50ff1797ced927029765366cdede1910ff25ac143e43f7171b",
-      "migratedSha256": "6b6ceb0f610d2c2ac7a564904e70203f6aead305c4e4afa26e54f6db24c2e16a",
+      "sourceSha256": "c21d70bcd5c988335f7a1f76171e25e92619ae3369f1e2f68d070580722082b6",
+      "migratedSha256": "75ac50d047925f3fc827cbd5a1735ec785f05430b69518b83c7849487a9eb8ae",
       "parityMode": "path-resolution-fallback"
     },
     "scripts/deploy/FederalAvdDeploy.psm1": {

@@ -92,6 +92,76 @@
           "pattern": "^[a-zA-Z0-9-]{1,127}$"
         }
       }
+    },
+    "usageAssumptionsMap": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 16,
+      "properties": {
+        "privateEndpointDataProcessedGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "privateDnsQueryCount": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "diagStorageGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "firewallDataGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "nvaDataProcessedGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "sentinelDataGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "dcrDropProcessingGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "logAnalyticsExtendedRetentionGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "logAnalyticsBasicAuxQueryGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "flowLogsGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "networkInterAzEgressGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "natGatewayDataProcessedGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "trafficAnalytics10Min": {
+          "type": "boolean"
+        }
+      }
     }
   },
   "properties": {
@@ -509,6 +579,21 @@
       "additionalProperties": {
         "$ref": "#/$defs/tagValueSafe"
       }
+    },
+    "usageAssumptions": {
+      "$ref": "#/$defs/usageAssumptionsMap"
+    },
+    "logAnalyticsWorkspaceRetentionInDays": {
+      "type": "integer",
+      "minimum": 30,
+      "maximum": 730,
+      "default": 30
+    },
+    "networkWatcherFlowLogsRetentionDays": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 365,
+      "default": 30
     }
   },
   "allOf": [
