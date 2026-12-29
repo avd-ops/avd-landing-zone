@@ -427,9 +427,10 @@ function Test-AvdCloudShell {
 }
 
 function Assert-AvdModule {
-  <# Ensures each required PowerShell module is installed; with -Fix, installs missing modules into CurrentUser scope (falling back to LocalAppData when Documents is on OneDrive). #>
+  <# Ensures each required PowerShell module is installed (meeting -MinimumVersion when set); with -Fix, installs missing/older modules into CurrentUser scope (falling back to LocalAppData when Documents is on OneDrive). #>
   param(
     [Parameter(Mandatory)][string[]] $Names,
+    [version] $MinimumVersion,
     [switch] $Fix,
     [string] $Hint = 'PowerShell module {0} is required: Install-Module {0} -Scope CurrentUser'
   )
@@ -438,17 +439,27 @@ function Assert-AvdModule {
     $env:PSModulePath = "$localModDir$([IO.Path]::PathSeparator)$env:PSModulePath"
   }
   foreach ($m in $Names) {
-    if (Get-Module -ListAvailable -Name $m) { continue }
-    if (-not $Fix) {
-      throw ($Hint -f $m)
+    $installed = @(Get-Module -ListAvailable -Name $m | Where-Object { $_ })
+    if ($MinimumVersion) {
+      $installed = @($installed | Where-Object { $_.Version -ge $MinimumVersion })
     }
-    Write-Host "  Installing missing PowerShell module $m (CurrentUser) ..." -ForegroundColor DarkGray
+    if ($installed.Count) { continue }
+    if (-not $Fix) {
+      $msg = ($Hint -f $m)
+      if ($MinimumVersion) { $msg += " (minimum version $MinimumVersion)" }
+      throw $msg
+    }
+    Write-Host "  Installing missing PowerShell module $m$(if ($MinimumVersion) { " (>= $MinimumVersion)" }) (CurrentUser) ..." -ForegroundColor DarkGray
     try {
       if (Get-Command Install-PSResource -ErrorAction SilentlyContinue) {
-        Install-PSResource -Name $m -Scope CurrentUser -TrustRepository -ErrorAction Stop
+        $psRes = @{ Name = $m; Scope = 'CurrentUser'; TrustRepository = $true; ErrorAction = 'Stop' }
+        if ($MinimumVersion) { $psRes.Version = "[$MinimumVersion, )" }
+        Install-PSResource @psRes
       }
       else {
-        Install-Module -Name $m -Scope CurrentUser -Force -AllowClobber -SkipPublisherCheck -ErrorAction Stop
+        $modArgs = @{ Name = $m; Scope = 'CurrentUser'; Force = $true; AllowClobber = $true; SkipPublisherCheck = $true; ErrorAction = 'Stop' }
+        if ($MinimumVersion) { $modArgs.MinimumVersion = $MinimumVersion }
+        Install-Module @modArgs
       }
     }
     catch {
@@ -457,10 +468,14 @@ function Assert-AvdModule {
         $env:PSModulePath = "$localModDir$([IO.Path]::PathSeparator)$env:PSModulePath"
       }
       if (Get-Command Save-PSResource -ErrorAction SilentlyContinue) {
-        Save-PSResource -Name $m -Path $localModDir -TrustRepository -ErrorAction Stop
+        $saveRes = @{ Name = $m; Path = $localModDir; TrustRepository = $true; ErrorAction = 'Stop' }
+        if ($MinimumVersion) { $saveRes.Version = "[$MinimumVersion, )" }
+        Save-PSResource @saveRes
       }
       else {
-        Save-Module -Name $m -Path $localModDir -Force -ErrorAction Stop
+        $saveArgs = @{ Name = $m; Path = $localModDir; Force = $true; ErrorAction = 'Stop' }
+        if ($MinimumVersion) { $saveArgs.MinimumVersion = $MinimumVersion }
+        Save-Module @saveArgs
       }
     }
   }
@@ -508,38 +523,679 @@ function Invoke-AvdArm {
   if ($r.Content) { return $r.Content | ConvertFrom-Json -Depth 30 }
 }
 
-# One scope set for every script, so the first Microsoft Graph sign-in covers the whole Cloud Shell
-# session: preflight, -Fix, the demo and the cleanup (decision 0016). The purposes only change the message.
-$script:GraphScopes = @(
-  'Application.ReadWrite.All', 'DelegatedPermissionGrant.ReadWrite.All', 'Policy.Read.All', 'Policy.ReadWrite.ConditionalAccess',
-  'Group.ReadWrite.All', 'Directory.Read.All', 'Device.ReadWrite.All', 'DeviceManagementManagedDevices.ReadWrite.All'
-)
+# Delegated Microsoft Graph operator auth contract (avd-ops-graph-delegated-scopes/v1).
+# Decision 0016 (v2): dual-app split (avd-opsbot RW + avd-opsbot-ro RO) with opt-in profiles.
+$script:GraphScopeContract = $null
+$script:GraphOperatorAppName = 'avd-opsbot'
+$script:GraphOperatorRoAppName = 'avd-opsbot-ro'
+$script:GraphDefaultAppId = '14d82eec-204b-4c2f-b7e8-296a70dab67e'
+$script:GraphMinAuthModuleVersion = [version]'2.36.1'
+$script:GraphCanonicalGuidPattern = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+$script:GraphAppManagementRestrictionTypes = @('passwordAddition', 'customPasswordAddition', 'symmetricKeyAddition')
 $script:GraphPurposes = @{
   Read         = 'the tenant checks'
   Fix          = 'the tenant fixes'
   PreDeployFix = 'creating the groups and the AVD service principal'
   Cleanup      = "deleting the hosts' device objects"
-  SignIn       = 'every landing zone script in this Cloud Shell session'
+  SignIn       = 'every landing zone script in this session'
 }
-# Created by Initialize-AvdGraphApp.ps1, which keeps its own copy of the scopes (a unit test compares them).
-$script:GraphOperatorAppName = 'avd-opsbot'
+
+function ConvertTo-AvdCanonicalGuid {
+  <# Validates a canonical D-format GUID string and returns its lowercase D-format representation. #>
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)][string] $Value,
+    [string] $Label = 'ID'
+  )
+  $trimmed = $Value.Trim()
+  $guid = [guid]::Empty
+  if ($trimmed -notmatch $script:GraphCanonicalGuidPattern -or -not [guid]::TryParse($trimmed, [ref]$guid)) {
+    throw "$Label '$trimmed' is not a canonical D-format GUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)."
+  }
+  return $guid.ToString('D')
+}
+
+function Test-AvdGuid {
+  <# Returns true only when Value is a canonical D-format GUID. #>
+  param([string] $Value)
+  if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
+  $trimmed = $Value.Trim()
+  $guid = [guid]::Empty
+  return ($trimmed -match $script:GraphCanonicalGuidPattern -and [guid]::TryParse($trimmed, [ref]$guid))
+}
+
+function Test-AvdGraphRoScope {
+  <# Returns true iff Scope matches roAllowlistPatterns and matches zero roDenyPatterns (case-insensitive). #>
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)][string] $Scope,
+    $Contract = $null
+  )
+  if (-not $Contract) { $Contract = Get-AvdGraphScopeContract }
+  $allowMatched = $false
+  foreach ($pattern in @($Contract.roAllowlistPatterns)) {
+    if ($Scope -match "(?i)$pattern") { $allowMatched = $true; break }
+  }
+  if (-not $allowMatched) { return $false }
+  foreach ($deny in @($Contract.roDenyPatterns)) {
+    if ($Scope -like $deny) { return $false }
+  }
+  return $true
+}
+
+function Get-AvdGraphScopeContract {
+  <# Loads and validates scripts/ops/graph-delegated-scopes.json (additionalProperties: false semantics). Cached when using the default path. #>
+  [CmdletBinding()]
+  param([string] $ContractPath)
+  $isDefault = [string]::IsNullOrWhiteSpace($ContractPath)
+  if ($isDefault -and $script:GraphScopeContract) { return $script:GraphScopeContract }
+  $path = if ($isDefault) { Join-Path $PSScriptRoot 'graph-delegated-scopes.json' } else { $ContractPath }
+  if (-not (Test-Path -LiteralPath $path)) {
+    throw "Graph delegated scope contract not found at '$path'."
+  }
+  $contract = Get-Content -LiteralPath $path -Raw -Encoding utf8 | ConvertFrom-Json -Depth 20
+  $allowedTop = @(
+    'schema', 'version', 'graphServicePrincipalAppId', 'signInScopes',
+    'roAllowlistPatterns', 'roDenyPatterns', 'baseRo', 'baseRw', 'optIn',
+    'bootstrapScopes', 'removeScopes', 'testScopes'
+  )
+  $actualTop = @($contract.PSObject.Properties.Name)
+  $extraTop = @($actualTop | Where-Object { $_ -notin $allowedTop })
+  if ($extraTop.Count) {
+    throw "Graph scope contract '$path' contains unknown top-level key(s): $($extraTop -join ', ')."
+  }
+  $missingTop = @($allowedTop | Where-Object { $_ -notin $actualTop })
+  if ($missingTop.Count) {
+    throw "Graph scope contract '$path' is missing required top-level key(s): $($missingTop -join ', ')."
+  }
+  if ($contract.schema -ne 'avd-ops-graph-delegated-scopes/v1') {
+    throw "Graph scope contract '$path' has unsupported schema '$($contract.schema)'."
+  }
+  if ([int]$contract.version -ne 1) {
+    throw "Graph scope contract '$path' has unsupported version '$($contract.version)'."
+  }
+  $null = ConvertTo-AvdCanonicalGuid -Value ([string]$contract.graphServicePrincipalAppId) -Label 'graphServicePrincipalAppId'
+
+  $allowedOptIn = @('win365', 'conditionalAccess', 'kerberos', 'labUserAdmin', 'securityAudit')
+  $actualOptIn = @($contract.optIn.PSObject.Properties.Name)
+  $extraOptIn = @($actualOptIn | Where-Object { $_ -notin $allowedOptIn })
+  if ($extraOptIn.Count) {
+    throw "Graph scope contract '$path' contains unknown optIn profile(s): $($extraOptIn -join ', ')."
+  }
+  $missingOptIn = @($allowedOptIn | Where-Object { $_ -notin $actualOptIn })
+  if ($missingOptIn.Count) {
+    throw "Graph scope contract '$path' is missing required optIn profile(s): $($missingOptIn -join ', ')."
+  }
+  foreach ($pName in $actualOptIn) {
+    $prof = $contract.optIn.$pName
+    $pKeys = @($prof.PSObject.Properties.Name)
+    $extraP = @($pKeys | Where-Object { $_ -notin @('target', 'scopes') })
+    if ($extraP.Count -or 'target' -notin $pKeys -or 'scopes' -notin $pKeys) {
+      throw "Graph scope contract '$path' optIn.$pName must have exactly keys: target, scopes."
+    }
+    if ($prof.target -notin @('rw', 'ro', 'both')) {
+      throw "Graph scope contract '$path' optIn.$pName has invalid target '$($prof.target)'."
+    }
+    if (-not @($prof.scopes | Where-Object { $_ }).Count) {
+      throw "Graph scope contract '$path' optIn.$pName has no scopes."
+    }
+  }
+  foreach ($arrName in @('signInScopes', 'roAllowlistPatterns', 'roDenyPatterns', 'baseRo', 'baseRw', 'bootstrapScopes', 'removeScopes', 'testScopes')) {
+    if (-not @($contract.$arrName | Where-Object { $_ }).Count) {
+      throw "Graph scope contract '$path' array '$arrName' must be non-empty."
+    }
+  }
+  # Positive allowlist + defense-in-depth denylist check for RO scopes.
+  foreach ($s in @($contract.baseRo)) {
+    if (-not (Test-AvdGraphRoScope -Scope ([string]$s) -Contract $contract)) {
+      throw "Graph scope contract '$path' baseRo scope '$s' failed RO allowlist/denylist validation."
+    }
+  }
+  foreach ($pName in $actualOptIn) {
+    $prof = $contract.optIn.$pName
+    if ($prof.target -in @('ro', 'both')) {
+      foreach ($s in @($prof.scopes)) {
+        if (-not (Test-AvdGraphRoScope -Scope ([string]$s) -Contract $contract)) {
+          throw "Graph scope contract '$path' optIn.$pName scope '$s' failed RO allowlist/denylist validation."
+        }
+      }
+    }
+  }
+  if ($isDefault) { $script:GraphScopeContract = $contract }
+  return $contract
+}
+
+# Preload contract at module import so Get-AvdGraphScope stays strictly pure (zero disk reads per call).
+$null = Get-AvdGraphScopeContract
 
 function Get-AvdGraphScope {
-  <# The scopes a purpose signs in with: the same set for every one (decision 0016). #>
-  param([ValidateSet('Read', 'Fix', 'PreDeployFix', 'Cleanup', 'SignIn')][string] $Purpose = 'Read')
+  <# Pure helper returning delegated Microsoft Graph scopes from the cached scope contract (zero disk reads). #>
+  param(
+    [ValidateSet('Read', 'Fix', 'PreDeployFix', 'Cleanup', 'SignIn')][string] $Purpose = 'Read',
+    [switch] $ReadOnly,
+    [AllowEmptyCollection()][ValidateSet('win365', 'conditionalAccess', 'kerberos', 'labUserAdmin', 'securityAudit')][string[]] $Profiles = @()
+  )
   $null = $Purpose
-  $script:GraphScopes
+  $c = if ($script:GraphScopeContract) { $script:GraphScopeContract } else { Get-AvdGraphScopeContract }
+  $list = [System.Collections.Generic.List[string]]::new()
+  $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+  $base = if ($ReadOnly) { @($c.baseRo) } else { @($c.baseRw) }
+  foreach ($s in $base) {
+    $sv = [string]$s
+    if ($seen.Add($sv)) { $list.Add($sv) }
+  }
+  foreach ($p in @($Profiles | Where-Object { $_ })) {
+    $prof = $c.optIn.$p
+    if (-not $prof) { throw "Unknown Graph opt-in profile '$p'." }
+    if ($ReadOnly -and $prof.target -eq 'rw') {
+      throw "Profile '$p' is read-write only and cannot be combined with -ReadOnly."
+    }
+    foreach ($s in @($prof.scopes)) {
+      $sv = [string]$s
+      if ($seen.Add($sv)) { $list.Add($sv) }
+    }
+  }
+  return @($list.ToArray())
+}
+
+function Get-AvdGraphConfigPath {
+  <# Resolves the default non-secret graph-apps.json path: ~/clouddrive/.avd-ops/graph-apps.json if Cloud Shell storage is mounted, else ~/.avd-ops/graph-apps.json. #>
+  param(
+    [string] $ConfigPath,
+    [string] $HomePath = $(if ($HOME) { $HOME } else { [Environment]::GetFolderPath('UserProfile') })
+  )
+  if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) { return $ConfigPath }
+  $cloudDrive = Join-Path $HomePath 'clouddrive'
+  $base = if (Test-Path -LiteralPath $cloudDrive) { $cloudDrive } else { $HomePath }
+  return Join-Path (Join-Path $base '.avd-ops') 'graph-apps.json'
+}
+
+function Test-AvdPathInsideGitRepo {
+  param([Parameter(Mandatory)][string] $Path)
+  $current = [System.IO.Path]::GetFullPath($Path)
+  if (-not (Test-Path -LiteralPath $current -PathType Container)) {
+    $current = Split-Path -Parent $current
+  }
+  while (-not [string]::IsNullOrWhiteSpace($current)) {
+    $gitMarker = Join-Path $current '.git'
+    if (Test-Path -LiteralPath $gitMarker) { return $true }
+    $parent = Split-Path -Parent $current
+    if (-not $parent -or $parent -eq $current) { break }
+    $current = $parent
+  }
+  return $false
+}
+
+function Assert-AvdGraphConfigPathSafe {
+  <# Refuses symlinks/reparse points and guards against storing graph-apps.json inside a git working tree. #>
+  param(
+    [Parameter(Mandatory)][string] $Path,
+    [switch] $ForWrite
+  )
+  $full = [System.IO.Path]::GetFullPath($Path)
+  # Check the target and every existing ancestor for reparse points / symlinks.
+  $probe = $full
+  while (-not [string]::IsNullOrWhiteSpace($probe)) {
+    if (Test-Path -LiteralPath $probe) {
+      $item = Get-Item -LiteralPath $probe -Force -ErrorAction Stop
+      if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "Refusing to use Graph config path '$full': '$probe' is a symlink or reparse point."
+      }
+    }
+    $parent = Split-Path -Parent $probe
+    if (-not $parent -or $parent -eq $probe) { break }
+    $probe = $parent
+  }
+  if (Test-AvdPathInsideGitRepo -Path $full) {
+    $msg = "Graph config path '$full' is inside a git working tree (risk of committing tenantId/loginHint)."
+    if ($ForWrite) { throw "Refusing to write $msg Use ~/.avd-ops/graph-apps.json or an outside directory." }
+    Write-Warning $msg
+  }
+}
+
+function Get-AvdEmptyGraphAppsStore {
+  return [ordered]@{
+    schema  = 'avd-ops-graph-apps/v1'
+    tenants = [ordered]@{}
+  }
+}
+
+function Test-AvdGraphAppsStoreGuid {
+  param([Parameter(Mandatory)] $Store)
+  $tenantsObj = if ($Store -is [System.Collections.IDictionary]) { $Store['tenants'] } else { $Store.tenants }
+  if (-not $tenantsObj) { return }
+  $tenantKeys = if ($tenantsObj -is [System.Collections.IDictionary]) { @($tenantsObj.Keys) } else { @($tenantsObj.PSObject.Properties.Name) }
+  foreach ($tid in $tenantKeys) {
+    $null = ConvertTo-AvdCanonicalGuid -Value ([string]$tid) -Label 'graph-apps.json tenantId'
+    $entry = if ($tenantsObj -is [System.Collections.IDictionary]) { $tenantsObj[$tid] } else { $tenantsObj.$tid }
+    foreach ($role in @('rw', 'ro')) {
+      $appEntry = if ($entry -is [System.Collections.IDictionary]) { $entry[$role] } else { $entry.$role }
+      if (-not $appEntry) { continue }
+      foreach ($field in @('clientId', 'appObjectId', 'spId', 'policyId')) {
+        $val = if ($appEntry -is [System.Collections.IDictionary]) { $appEntry[$field] } else { $appEntry.$field }
+        if (-not [string]::IsNullOrWhiteSpace([string]$val)) {
+          $null = ConvertTo-AvdCanonicalGuid -Value ([string]$val) -Label "graph-apps.json tenants.$tid.$role.$field"
+        }
+      }
+    }
+  }
+}
+
+function ConvertTo-AvdOrderedHashtable {
+  param($InputObject)
+  if ($null -eq $InputObject) { return $null }
+  if ($InputObject -is [System.Collections.IDictionary]) {
+    $h = [ordered]@{}
+    foreach ($k in $InputObject.Keys) { $h[[string]$k] = ConvertTo-AvdOrderedHashtable $InputObject[$k] }
+    return $h
+  }
+  if ($InputObject -is [System.Management.Automation.PSCustomObject]) {
+    $h = [ordered]@{}
+    foreach ($p in $InputObject.PSObject.Properties) { $h[$p.Name] = ConvertTo-AvdOrderedHashtable $p.Value }
+    return $h
+  }
+  if ($InputObject -is [System.Collections.IEnumerable] -and $InputObject -isnot [string]) {
+    return @($InputObject | ForEach-Object { ConvertTo-AvdOrderedHashtable $_ })
+  }
+  return $InputObject
+}
+
+function Get-AvdGraphAppsStore {
+  <# Reads and validates the non-secret graph-apps.json store (returns an empty v1 store if absent). #>
+  [CmdletBinding()]
+  param([string] $ConfigPath)
+  $path = Get-AvdGraphConfigPath -ConfigPath $ConfigPath
+  Assert-AvdGraphConfigPathSafe -Path $path
+  if (-not (Test-Path -LiteralPath $path)) { return Get-AvdEmptyGraphAppsStore }
+  $raw = Get-Content -LiteralPath $path -Raw -Encoding utf8
+  if ([string]::IsNullOrWhiteSpace($raw)) { return Get-AvdEmptyGraphAppsStore }
+  $parsed = $raw | ConvertFrom-Json -Depth 20
+  $store = ConvertTo-AvdOrderedHashtable $parsed
+  if ($store['schema'] -ne 'avd-ops-graph-apps/v1') {
+    throw "Unsupported graph-apps.json schema '$($store['schema'])' at '$path' (expected 'avd-ops-graph-apps/v1')."
+  }
+  if (-not $store.Contains('tenants') -or $null -eq $store['tenants']) {
+    $store['tenants'] = [ordered]@{}
+  }
+  Test-AvdGraphAppsStoreGuid -Store $store
+  return $store
+}
+
+function Write-AvdGraphAppsStore {
+  <# Atomically writes graph-apps.json (BOM-free UTF-8, temp file + rename) with POSIX 0700/0600 permissions and safety checks. #>
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)] $Store,
+    [string] $ConfigPath
+  )
+  $path = Get-AvdGraphConfigPath -ConfigPath $ConfigPath
+  $full = [System.IO.Path]::GetFullPath($path)
+  Assert-AvdGraphConfigPathSafe -Path $full -ForWrite
+  Test-AvdGraphAppsStoreGuid -Store $Store
+  $parent = Split-Path -Parent $full
+  $isPosix = -not [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([System.Runtime.InteropServices.OSPlatform]::Windows)
+  $chmod = if ($isPosix) { Get-Command chmod -ErrorAction SilentlyContinue } else { $null }
+  if (-not (Test-Path -LiteralPath $parent)) {
+    New-Item -ItemType Directory -Path $parent -Force -ErrorAction Stop | Out-Null
+  }
+  if ($chmod) { & $chmod.Source 700 $parent 2>$null }
+  $tmp = Join-Path $parent "$(Split-Path -Leaf $full).tmp.$([guid]::NewGuid().ToString('N'))"
+  $json = ($Store | ConvertTo-Json -Depth 20) + "`n"
+  $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+  try {
+    [System.IO.File]::WriteAllText($tmp, $json, $utf8NoBom)
+    if ($chmod) { & $chmod.Source 600 $tmp 2>$null }
+    Move-Item -LiteralPath $tmp -Destination $full -Force -ErrorAction Stop
+    if ($chmod) { & $chmod.Source 600 $full 2>$null }
+  }
+  finally {
+    if (Test-Path -LiteralPath $tmp) {
+      Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    }
+  }
+  return $full
 }
 
 function Get-AvdGraphClientId {
-  <# The operator app's client ID: the parameter, else $env:AVD_GRAPH_CLIENT_ID; empty means Microsoft's default app. #>
-  param([string] $ClientId)
-  $id = if ($ClientId) { $ClientId } else { $env:AVD_GRAPH_CLIENT_ID }
+  <# The operator app's client ID: the parameter, else $env:AVD_GRAPH_CLIENT_ID (or $env:AVD_GRAPH_RO_CLIENT_ID with -ReadOnly); empty means Microsoft's default app. #>
+  param(
+    [string] $ClientId,
+    [switch] $ReadOnly
+  )
+  $envName = if ($ReadOnly) { 'AVD_GRAPH_RO_CLIENT_ID' } else { 'AVD_GRAPH_CLIENT_ID' }
+  $envVal = if ($ReadOnly) { $env:AVD_GRAPH_RO_CLIENT_ID } else { $env:AVD_GRAPH_CLIENT_ID }
+  $id = if ($ClientId) { $ClientId } else { $envVal }
   if (-not $id) { return $null }
   $id = $id.Trim()
   $guid = [guid]::Empty
-  if (-not [guid]::TryParse($id, [ref]$guid)) { throw "AVD_GRAPH_CLIENT_ID '$id' is not a client ID (a GUID). Run scripts/ops/Initialize-AvdGraphApp.ps1, or clear it: Remove-Item Env:AVD_GRAPH_CLIENT_ID" }
-  return $id
+  if ($id -notmatch $script:GraphCanonicalGuidPattern -or -not [guid]::TryParse($id, [ref]$guid)) {
+    throw "$envName '$id' is not a client ID (a GUID). Run scripts/ops/Initialize-AvdGraphApp.ps1, or clear it: Remove-Item Env:$envName"
+  }
+  return $guid.ToString('D')
+}
+
+function Get-AvdGraphClientConfig {
+  <#
+    Resolves { ClientId, LoginHint, Cloud, Profiles, ContextScope, Source, TenantId, ReadOnly } using precedence:
+      -UseDefaultApp (refused with -ReadOnly) > -ClientId > env var > graph-apps.json[tenantId] > default app (RW only; RO fails closed).
+  #>
+  [CmdletBinding()]
+  param(
+    [string] $TenantId,
+    [string] $ClientId,
+    [switch] $ReadOnly,
+    [switch] $UseDefaultApp,
+    [ValidateSet('', 'CurrentUser', 'Process')][string] $ContextScope = '',
+    [AllowEmptyCollection()][ValidateSet('win365', 'conditionalAccess', 'kerberos', 'labUserAdmin', 'securityAudit')][string[]] $Profiles = @(),
+    [string] $ConfigPath
+  )
+  if ($UseDefaultApp -and $ReadOnly) {
+    throw '-UseDefaultApp cannot be combined with -ReadOnly. Configure avd-opsbot-ro via Initialize-AvdGraphApp.ps1 or pass -ClientId.'
+  }
+  $roleKey = if ($ReadOnly) { 'ro' } else { 'rw' }
+  $envName = if ($ReadOnly) { 'AVD_GRAPH_RO_CLIENT_ID' } else { 'AVD_GRAPH_CLIENT_ID' }
+  $envRaw = if ($ReadOnly) { $env:AVD_GRAPH_RO_CLIENT_ID } else { $env:AVD_GRAPH_CLIENT_ID }
+  $resolvedTenant = if (-not [string]::IsNullOrWhiteSpace($TenantId)) { ConvertTo-AvdCanonicalGuid -Value $TenantId -Label 'TenantId' } else { $null }
+
+  $storeEntry = $null
+  $appEntry = $null
+  $resolvedConfigPath = Get-AvdGraphConfigPath -ConfigPath $ConfigPath
+  if ($resolvedTenant -and (Test-Path -LiteralPath $resolvedConfigPath)) {
+    $store = Get-AvdGraphAppsStore -ConfigPath $resolvedConfigPath
+    if ($store['tenants'].Contains($resolvedTenant)) {
+      $storeEntry = $store['tenants'][$resolvedTenant]
+      if ($storeEntry -is [System.Collections.IDictionary] -and $storeEntry.Contains($roleKey)) {
+        $appEntry = $storeEntry[$roleKey]
+      }
+    }
+  }
+
+  $configClientId = if ($appEntry -and -not [string]::IsNullOrWhiteSpace([string]$appEntry['clientId'])) {
+    ConvertTo-AvdCanonicalGuid -Value ([string]$appEntry['clientId']) -Label "graph-apps.json $roleKey.clientId"
+  }
+  else { $null }
+
+  $resolvedClientId = $null
+  $source = 'DefaultApp'
+  if ($UseDefaultApp) {
+    $resolvedClientId = $null
+    $source = 'DefaultApp'
+  }
+  elseif (-not [string]::IsNullOrWhiteSpace($ClientId)) {
+    $resolvedClientId = Get-AvdGraphClientId -ClientId $ClientId -ReadOnly:$ReadOnly
+    $source = 'Parameter'
+  }
+  elseif (-not [string]::IsNullOrWhiteSpace($envRaw)) {
+    $resolvedClientId = Get-AvdGraphClientId -ReadOnly:$ReadOnly
+    $source = 'Environment'
+    if ($configClientId -and $configClientId -ne $resolvedClientId) {
+      Write-Warning "$envName ($resolvedClientId) differs from $resolvedConfigPath $roleKey.clientId ($configClientId); using $envName."
+    }
+  }
+  elseif ($configClientId) {
+    $resolvedClientId = $configClientId
+    $source = 'ConfigFile'
+  }
+  elseif ($ReadOnly) {
+    throw "No read-only operator app client ID is configured for tenant '$resolvedTenant'. Run scripts/ops/Initialize-AvdGraphApp.ps1 -Target ro, set `$env:AVD_GRAPH_RO_CLIENT_ID, or pass -ClientId."
+  }
+
+  $resolvedScope = if ($ContextScope) { $ContextScope } elseif ($ReadOnly) { 'Process' } else { 'CurrentUser' }
+  $loginHint = if ($storeEntry -and $storeEntry['loginHint']) { [string]$storeEntry['loginHint'] } else { $null }
+  $cloud = if ($storeEntry -and $storeEntry['cloud']) { [string]$storeEntry['cloud'] } else { $null }
+  $resolvedProfiles = if (@($Profiles | Where-Object { $_ }).Count) {
+    @($Profiles | Where-Object { $_ })
+  }
+  elseif ($appEntry -and $appEntry['profiles']) {
+    @($appEntry['profiles'] | Where-Object { $_ } | ForEach-Object { [string]$_ })
+  }
+  else { @() }
+
+  # Validate RO compatibility with resolved profiles early (fail closed).
+  if ($ReadOnly -and $resolvedProfiles.Count) {
+    $null = Get-AvdGraphScope -ReadOnly -Profiles $resolvedProfiles
+  }
+
+  return [pscustomobject]@{
+    ClientId     = $resolvedClientId
+    LoginHint    = $loginHint
+    Cloud        = $cloud
+    Profiles     = $resolvedProfiles
+    ContextScope = $resolvedScope
+    Source       = $source
+    TenantId     = $resolvedTenant
+    ReadOnly     = [bool]$ReadOnly
+  }
+}
+
+function Get-AvdGraphExpectedRedirectUri {
+  <# Exact public-client redirect URI allowlist for an operator app: loopback + WAM broker URI. #>
+  param([Parameter(Mandatory)][string] $AppId)
+  $canonical = ConvertTo-AvdCanonicalGuid -Value $AppId -Label 'AppId'
+  return @(
+    'http://localhost',
+    "ms-appx-web://Microsoft.AAD.BrokerPlugin/$canonical"
+  )
+}
+
+function Assert-AvdGraphAppClean {
+  <# Fails closed if an existing/adopted operator app or service principal has credentials, FICs, unexpected owners, disallowed redirect URIs, implicit grants, identifier URIs, or is disabled. #>
+  [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', 'FederatedIdentityCredentials', Justification = 'Holds Graph federatedIdentityCredential metadata objects, not passwords.')]
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)] $Application,
+    $ServicePrincipal = $null,
+    [AllowEmptyCollection()][object[]] $FederatedIdentityCredentials = @(),
+    [AllowEmptyCollection()][object[]] $AppOwners = @(),
+    [AllowEmptyCollection()][object[]] $SpOwners = @(),
+    [string] $CallerId = ''
+  )
+  $issues = [System.Collections.Generic.List[string]]::new()
+  if ($Application.signInAudience -and $Application.signInAudience -ne 'AzureADMyOrg') {
+    $issues.Add("application signInAudience is '$($Application.signInAudience)' (expected 'AzureADMyOrg').")
+  }
+  if (@($Application.passwordCredentials | Where-Object { $_ }).Count -gt 0) {
+    $issues.Add("application has $(@($Application.passwordCredentials | Where-Object { $_ }).Count) passwordCredential(s); expected 0.")
+  }
+  if (@($Application.keyCredentials | Where-Object { $_ }).Count -gt 0) {
+    $issues.Add("application has $(@($Application.keyCredentials | Where-Object { $_ }).Count) keyCredential(s); expected 0.")
+  }
+  if (@($FederatedIdentityCredentials | Where-Object { $_ }).Count -gt 0) {
+    $issues.Add("application has $(@($FederatedIdentityCredentials | Where-Object { $_ }).Count) federatedIdentityCredential(s); expected 0.")
+  }
+  $unexpectedAppOwners = @($AppOwners | Where-Object { $_ -and (-not $CallerId -or [string]$_.id -ne $CallerId) })
+  if ($unexpectedAppOwners.Count -gt 0) {
+    $names = @($unexpectedAppOwners | ForEach-Object { if ($_.userPrincipalName) { $_.userPrincipalName } elseif ($_.id) { $_.id } else { 'unknown' } }) -join ', '
+    $issues.Add("application has unexpected owner(s): $names.")
+  }
+  if ($Application.web) {
+    $webUris = @($Application.web.redirectUris | Where-Object { $_ })
+    if ($webUris.Count -gt 0) {
+      $issues.Add("application has $($webUris.Count) web.redirectUris entry/entries ($($webUris -join ', ')); expected 0.")
+    }
+    if ($Application.web.implicitGrantSettings) {
+      if ($Application.web.implicitGrantSettings.enableAccessTokenIssuance -eq $true) {
+        $issues.Add('application web.implicitGrantSettings.enableAccessTokenIssuance is true; expected false.')
+      }
+      if ($Application.web.implicitGrantSettings.enableIdTokenIssuance -eq $true) {
+        $issues.Add('application web.implicitGrantSettings.enableIdTokenIssuance is true; expected false.')
+      }
+    }
+  }
+  if ($Application.spa) {
+    $spaUris = @($Application.spa.redirectUris | Where-Object { $_ })
+    if ($spaUris.Count -gt 0) {
+      $issues.Add("application has $($spaUris.Count) spa.redirectUris entry/entries ($($spaUris -join ', ')); expected 0.")
+    }
+  }
+  if ($Application.identifierUris -and @($Application.identifierUris | Where-Object { $_ }).Count -gt 0) {
+    $issues.Add("application has identifierUris ($(@($Application.identifierUris | Where-Object { $_ }) -join ', ')); expected 0.")
+  }
+  if ($Application.appId) {
+    $allowed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($u in (Get-AvdGraphExpectedRedirectUri -AppId ([string]$Application.appId))) { [void]$allowed.Add($u) }
+    $pcUris = if ($Application.publicClient) { @($Application.publicClient.redirectUris | Where-Object { $_ }) } else { @() }
+    $disallowed = @($pcUris | Where-Object { -not $allowed.Contains([string]$_) })
+    if ($disallowed.Count -gt 0) {
+      $issues.Add("application has disallowed publicClient.redirectUris: $($disallowed -join ', ').")
+    }
+  }
+  if ($ServicePrincipal) {
+    if ($ServicePrincipal.PSObject.Properties['accountEnabled'] -and $ServicePrincipal.accountEnabled -ne $true) {
+      $issues.Add('servicePrincipal accountEnabled is not true.')
+    }
+    if (@($ServicePrincipal.passwordCredentials | Where-Object { $_ }).Count -gt 0) {
+      $issues.Add("servicePrincipal has $(@($ServicePrincipal.passwordCredentials | Where-Object { $_ }).Count) passwordCredential(s); expected 0.")
+    }
+    if (@($ServicePrincipal.keyCredentials | Where-Object { $_ }).Count -gt 0) {
+      $issues.Add("servicePrincipal has $(@($ServicePrincipal.keyCredentials | Where-Object { $_ }).Count) keyCredential(s); expected 0.")
+    }
+    $unexpectedSpOwners = @($SpOwners | Where-Object { $_ -and (-not $CallerId -or [string]$_.id -ne $CallerId) })
+    if ($unexpectedSpOwners.Count -gt 0) {
+      $names = @($unexpectedSpOwners | ForEach-Object { if ($_.userPrincipalName) { $_.userPrincipalName } elseif ($_.id) { $_.id } else { 'unknown' } }) -join ', '
+      $issues.Add("servicePrincipal has unexpected owner(s): $names.")
+    }
+  }
+  if ($issues.Count -gt 0) {
+    throw "Operator app failed clean-state verification: $($issues -join ' ')"
+  }
+}
+
+function Test-AvdGraphAppManagementPolicy {
+  <# Verifies a v1.0 appManagementPolicy blocks passwordAddition, customPasswordAddition, and symmetricKeyAddition retroactively with no exclusions. #>
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)] $Policy,
+    [datetime] $NowUtc = [datetime]::UtcNow
+  )
+  $issues = [System.Collections.Generic.List[string]]::new()
+  if ($Policy.isEnabled -ne $true) {
+    $issues.Add('Policy isEnabled is not true.')
+  }
+  $pwRules = if ($Policy.restrictions) { @($Policy.restrictions.passwordCredentials | Where-Object { $_ }) } else { @() }
+  foreach ($type in $script:GraphAppManagementRestrictionTypes) {
+    $rule = @($pwRules | Where-Object { $_.restrictionType -eq $type }) | Select-Object -First 1
+    if (-not $rule) {
+      $issues.Add("Missing restrictionType '$type'.")
+      continue
+    }
+    if ($rule.state -ne 'enabled') {
+      $issues.Add("Restriction '$type' state is '$($rule.state)' (expected 'enabled').")
+    }
+    if ($null -ne $rule.maxLifetime) {
+      $issues.Add("Restriction '$type' maxLifetime is '$($rule.maxLifetime)' (expected null).")
+    }
+    if (-not $rule.restrictForAppsCreatedAfterDateTime) {
+      $issues.Add("Restriction '$type' is missing restrictForAppsCreatedAfterDateTime.")
+    }
+    else {
+      $cutoff = [datetime]::MinValue
+      $parsed = [datetime]::TryParse(
+        [string]$rule.restrictForAppsCreatedAfterDateTime,
+        [System.Globalization.CultureInfo]::InvariantCulture,
+        [System.Globalization.DateTimeStyles]::AdjustToUniversal -bor [System.Globalization.DateTimeStyles]::AssumeUniversal,
+        [ref]$cutoff
+      )
+      if (-not $parsed) {
+        $issues.Add("Restriction '$type' has unparseable restrictForAppsCreatedAfterDateTime '$($rule.restrictForAppsCreatedAfterDateTime)'.")
+      }
+      elseif ($cutoff -gt $NowUtc.ToUniversalTime()) {
+        $issues.Add("Restriction '$type' restrictForAppsCreatedAfterDateTime ($($cutoff.ToString('o'))) is in the future.")
+      }
+    }
+    if ($rule.PSObject.Properties['excludeActors'] -and $rule.excludeActors) {
+      $eaAppIds = @($rule.excludeActors.applications | Where-Object { $_ })
+      $eaCustom = @($rule.excludeActors.customSecurityAttributes | Where-Object { $_ })
+      if ($eaAppIds.Count -or $eaCustom.Count) {
+        $issues.Add("Restriction '$type' has non-empty excludeActors.")
+      }
+    }
+  }
+  return [pscustomobject]@{
+    Passed = ($issues.Count -eq 0)
+    Issues = @($issues.ToArray())
+  }
+}
+
+function Invoke-AvdGraphWithReplication {
+  <# Retries transient Entra ID replication errors (up to 90s default across 6 attempts). #>
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)][scriptblock] $Action,
+    [Parameter(Mandatory)][string] $What,
+    [int] $MaxAttempts = 6,
+    [int] $DelaySeconds = 15
+  )
+  for ($i = 1; $i -le $MaxAttempts; $i++) {
+    try { return & $Action }
+    catch {
+      if ($i -eq $MaxAttempts -or "$_" -notmatch 'does not exist|ResourceNotFound|NoBackingApplicationObject|Request_BadRequest.*not found|NotFound') { throw }
+      Write-Host "  Entra ID is still replicating ($What); retrying in $DelaySeconds seconds ($i of $($MaxAttempts - 1))." -ForegroundColor DarkGray
+      Start-Sleep -Seconds $DelaySeconds
+    }
+  }
+}
+
+function Update-AvdProfileGraphClientId {
+  <# Updates AVD_GRAPH_CLIENT_ID / AVD_GRAPH_RO_CLIENT_ID lines in a PowerShell profile after canonical GUID validation using -LiteralPath. #>
+  [CmdletBinding(SupportsShouldProcess)]
+  param(
+    [Parameter(Mandatory)][string] $ProfilePath,
+    [string] $RwClientId,
+    [string] $RoClientId
+  )
+  $updates = [System.Collections.Generic.List[object]]::new()
+  if (-not [string]::IsNullOrWhiteSpace($RwClientId)) {
+    $cid = ConvertTo-AvdCanonicalGuid -Value $RwClientId -Label 'AVD_GRAPH_CLIENT_ID'
+    $updates.Add(@{ Name = 'AVD_GRAPH_CLIENT_ID'; Line = "`$env:AVD_GRAPH_CLIENT_ID = '$cid'" })
+  }
+  if (-not [string]::IsNullOrWhiteSpace($RoClientId)) {
+    $cid = ConvertTo-AvdCanonicalGuid -Value $RoClientId -Label 'AVD_GRAPH_RO_CLIENT_ID'
+    $updates.Add(@{ Name = 'AVD_GRAPH_RO_CLIENT_ID'; Line = "`$env:AVD_GRAPH_RO_CLIENT_ID = '$cid'" })
+  }
+  if (-not $updates.Count) { return $false }
+  $existing = if (Test-Path -LiteralPath $ProfilePath) { Get-Content -LiteralPath $ProfilePath -Raw -Encoding utf8 } else { '' }
+  $lines = @(if ($existing) { ($existing -split "`r?`n") } else { @() })
+  $patterns = @($updates | ForEach-Object { '^\$env:' + [regex]::Escape($_.Name) + '\s*=' })
+  $kept = @($lines | Where-Object {
+      $l = $_
+      if ($l -eq '') { return $false }
+      foreach ($pat in $patterns) { if ($l -match $pat) { return $false } }
+      return $true
+    })
+  $newLines = @($kept) + @($updates | ForEach-Object { $_.Line })
+  $newContent = ($newLines -join "`n") + "`n"
+  if ($existing -eq $newContent) { return $false }
+  if (-not $PSCmdlet.ShouldProcess($ProfilePath, "Update $(($updates | ForEach-Object { $_.Name }) -join ', ')")) { return $false }
+  $dir = Split-Path -Parent $ProfilePath
+  if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null }
+  [System.IO.File]::WriteAllText($ProfilePath, $newContent, [System.Text.UTF8Encoding]::new($false))
+  return $true
+}
+
+function Remove-AvdProfileGraphClientId {
+  <# Removes AVD_GRAPH_CLIENT_ID / AVD_GRAPH_RO_CLIENT_ID lines from a PowerShell profile using -LiteralPath. #>
+  [CmdletBinding(SupportsShouldProcess)]
+  param(
+    [Parameter(Mandatory)][string] $ProfilePath,
+    [Parameter(Mandatory)][string[]] $VarNames
+  )
+  if (-not (Test-Path -LiteralPath $ProfilePath)) { return $false }
+  $existing = Get-Content -LiteralPath $ProfilePath -Raw -Encoding utf8
+  if ([string]::IsNullOrEmpty($existing)) { return $false }
+  $patterns = @($VarNames | ForEach-Object { '^\$env:' + [regex]::Escape($_) + '\s*=' })
+  $lines = @($existing -split "`r?`n")
+  $kept = @($lines | Where-Object {
+      $l = $_
+      foreach ($pat in $patterns) { if ($l -match $pat) { return $false } }
+      return $true
+    })
+  if ($kept.Count -eq $lines.Count) { return $false }
+  if (-not $PSCmdlet.ShouldProcess($ProfilePath, "Remove $($VarNames -join ', ')")) { return $false }
+  $trimmed = ($kept -join "`n").TrimEnd("`r", "`n")
+  $newContent = if ($trimmed) { $trimmed + "`n" } else { '' }
+  [System.IO.File]::WriteAllText($ProfilePath, $newContent, [System.Text.UTF8Encoding]::new($false))
+  return $true
 }
 
 function Test-AvdAppIdentity {
@@ -556,22 +1212,36 @@ function Test-AvdAppIdentity {
 function Connect-AvdGraph {
   param(
     [ValidateSet('Read', 'Fix', 'PreDeployFix', 'Cleanup', 'SignIn')][string] $Purpose = 'Read',
-    # Defaults to $env:AVD_GRAPH_CLIENT_ID; without one, Microsoft's default app.
+    # Explicit operator app client ID; defaults to env var, then graph-apps.json, then Microsoft's default app (RW only).
     [string] $ClientId,
     [ValidateSet('commercial', 'usgov')][string] $Cloud = $(if ($env:AVD_CLOUD -in @('commercial', 'usgov')) { $env:AVD_CLOUD } else { 'commercial' }),
     [switch] $Fix,
     # Optional pre-acquired MSGraph access token fallback for long-running app-identity runs whose OIDC assertion may expire before Cleanup.
-    [securestring] $AccessToken
+    [securestring] $AccessToken,
+    # Select the read-only operator app (avd-opsbot-ro); defaults ContextScope to Process and fails closed if unconfigured.
+    [switch] $ReadOnly,
+    # Explicitly connect through Microsoft's shared default app (RW only; refused with -ReadOnly).
+    [switch] $UseDefaultApp,
+    # Optional explicit tenant override (otherwise derived from Get-AzContext).
+    [string] $TenantId,
+    # Optional sign-in hint (defaults to loginHint in graph-apps.json when present).
+    [string] $LoginHint,
+    # Explicit Microsoft Graph SDK ContextScope (defaults to CurrentUser for RW, Process for -ReadOnly).
+    [ValidateSet('', 'CurrentUser', 'Process')][string] $ContextScope = '',
+    # Opt-in scope profiles from graph-delegated-scopes.json.
+    [AllowEmptyCollection()][ValidateSet('win365', 'conditionalAccess', 'kerberos', 'labUserAdmin', 'securityAudit')][string[]] $Profiles = @(),
+    # Optional path to graph-apps.json.
+    [string] $ConfigPath
   )
   $cloudCfg = Resolve-AvdCloudEnvironment -Cloud $Cloud
-  $scopes = Get-AvdGraphScope -Purpose $Purpose
-  $ClientId = Get-AvdGraphClientId -ClientId $ClientId
-  Assert-AvdModule -Names @('Microsoft.Graph.Authentication') -Fix:$Fix -Hint 'Module {0} is required: Install-Module {0} -Scope CurrentUser (or pass -Fix)'
+  Assert-AvdModule -Names @('Microsoft.Graph.Authentication') -MinimumVersion $script:GraphMinAuthModuleVersion -Fix:$Fix -Hint 'Module {0} is required: Install-Module {0} -Scope CurrentUser (or pass -Fix)'
   Import-Module Microsoft.Graph.Authentication -ErrorAction Stop
   $azContext = Get-AzContext
   if (Test-AvdAppIdentity -Context $azContext) {
     # No person to sign in: use the app's own Graph token. What it may do is set by the app
     # permissions granted to it (tenant-swarm's sandbox-run identity: Directory.Read.All, Device.ReadWrite.All).
+    $scopes = Get-AvdGraphScope -Purpose $Purpose
+    $null = $scopes
     if ((Get-MgContext).AuthType -eq 'UserProvidedAccessToken' -and (Test-AvdGraphToken)) { return }
     Write-Host "  Signing in to Microsoft Graph for $($script:GraphPurposes[$Purpose]) as the signed-in app identity (no interactive sign-in)" -ForegroundColor DarkGray
     try {
@@ -590,43 +1260,84 @@ function Connect-AvdGraph {
     if (-not (Test-AvdGraphToken)) { throw 'Signed in to Microsoft Graph with the app identity''s token, but requests still fail to get a token.' }
     return
   }
-  $tenantId = $azContext.Tenant.Id
+  $targetTenant = if (-not [string]::IsNullOrWhiteSpace($TenantId)) { $TenantId } elseif ($azContext -and $azContext.Tenant) { [string]$azContext.Tenant.Id } else { '' }
+  $cfg = Get-AvdGraphClientConfig -TenantId $targetTenant -ClientId $ClientId -ReadOnly:$ReadOnly -UseDefaultApp:$UseDefaultApp -ContextScope $ContextScope -Profiles $Profiles -ConfigPath $ConfigPath
+  $effectiveClientId = $cfg.ClientId
+  $effectiveScope = $cfg.ContextScope
+  $effectiveHint = if (-not [string]::IsNullOrWhiteSpace($LoginHint)) { $LoginHint } else { $cfg.LoginHint }
+  $scopes = if (@($cfg.Profiles | Where-Object { $_ }).Count) {
+    Get-AvdGraphScope -Purpose $Purpose -ReadOnly:$ReadOnly -Profiles @($cfg.Profiles | Where-Object { $_ })
+  }
+  else {
+    Get-AvdGraphScope -Purpose $Purpose -ReadOnly:$ReadOnly
+  }
+  $tenantIdForConnect = if ($cfg.TenantId) { $cfg.TenantId } else { $targetTenant }
   $ctx = Get-MgContext
-  # An existing sign-in is reused when it covers every scope ('X.ReadWrite.All' covers 'X.Read.All').
-  # With a client ID set, only a sign-in through that app counts: a default-app sign-in that already
-  # has the scopes (from earlier consent) would otherwise keep the operator app from ever being used.
-  $missing = @($scopes | Where-Object { $_ -notin $ctx.Scopes -and $_.Replace('.Read.', '.ReadWrite.') -notin $ctx.Scopes })
-  $sameApp = -not $ClientId -or $ctx.ClientId -eq $ClientId
-  $sameEnv = -not $ctx.Environment -or $ctx.Environment -eq $cloudCfg.MgEnvironment
-  if ($ctx -and $ctx.TenantId -eq $tenantId -and $sameApp -and $sameEnv -and -not $missing.Count) {
+  if ($ReadOnly -and $ctx) {
+    $ctxIsRwScope = ($ctx.ContextScope -eq 'CurrentUser')
+    $ctxDiffClient = ($effectiveClientId -and $ctx.ClientId -and $ctx.ClientId -ne $effectiveClientId)
+    $ctxNonRo = @($ctx.Scopes | Where-Object { $_ -and $_ -notin @('openid', 'profile', 'offline_access') -and -not (Test-AvdGraphRoScope -Scope ([string]$_)) }).Count -gt 0
+    if ($ctxIsRwScope -or $ctxDiffClient -or $ctxNonRo) {
+      Write-Warning 'Active Microsoft Graph context in this shell appears to be read-write or a different app. -ContextScope Process only overrides this shell''s in-memory context; run -ReadOnly in a separate pwsh -NoProfile process for clean isolation.'
+    }
+  }
+  # Reuse an existing sign-in only when tenant, client, environment, ContextScope, Account (when LoginHint is set), and required scopes all match.
+  $missing = if ($ReadOnly) {
+    @($scopes | Where-Object { $_ -notin @($ctx.Scopes) })
+  }
+  else {
+    @($scopes | Where-Object { $_ -notin @($ctx.Scopes) -and $_.Replace('.Read.', '.ReadWrite.') -notin @($ctx.Scopes) })
+  }
+  $expectedClientId = if ($UseDefaultApp) { $script:GraphDefaultAppId } else { $effectiveClientId }
+  $sameApp = -not $expectedClientId -or ($ctx -and $ctx.ClientId -eq $expectedClientId)
+  $sameEnv = -not $ctx -or -not $ctx.Environment -or $ctx.Environment -eq $cloudCfg.MgEnvironment
+  $sameScope = -not $ctx -or -not $ctx.PSObject.Properties['ContextScope'] -or -not $ctx.ContextScope -or $ctx.ContextScope -eq $effectiveScope
+  $sameAccount = -not $effectiveHint -or ($ctx -and $ctx.Account -and ([string]$ctx.Account).Equals($effectiveHint, [System.StringComparison]::OrdinalIgnoreCase))
+  if ($ctx -and $ctx.TenantId -eq $tenantIdForConnect -and $sameApp -and $sameEnv -and $sameScope -and $sameAccount -and -not $missing.Count) {
     if (Test-AvdGraphToken) { return }
     Write-Host '  The existing Microsoft Graph sign-in cannot get a token; signing in again.' -ForegroundColor Yellow
-    Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
+    Disconnect-MgGraph -ContextScope $effectiveScope -ErrorAction SilentlyContinue | Out-Null
   }
-  $app = if ($ClientId) { "the $script:GraphOperatorAppName app ($ClientId)" } else { "Microsoft's default app (no AVD_GRAPH_CLIENT_ID set)" }
-  Write-Host "  Signing in to Microsoft Graph for $($script:GraphPurposes[$Purpose]), through $app" -ForegroundColor DarkGray
+  $appName = if ($ReadOnly) { $script:GraphOperatorRoAppName } else { $script:GraphOperatorAppName }
+  $app = if ($effectiveClientId) { "the $appName app ($effectiveClientId)" } else { "Microsoft's default app" }
+  Write-Host "  Signing in to Microsoft Graph for $($script:GraphPurposes[$Purpose]), through $app (ContextScope=$effectiveScope)" -ForegroundColor DarkGray
   Write-Host "  Scopes: $($scopes -join ', ')" -ForegroundColor DarkGray
-  $connect = @{ Scopes = $scopes; TenantId = $tenantId; NoWelcome = $true; ErrorAction = 'Stop' }
+  $connect = @{ Scopes = $scopes; TenantId = $tenantIdForConnect; ContextScope = $effectiveScope; NoWelcome = $true; ErrorAction = 'Stop' }
   if ($cloudCfg.Cloud -eq 'usgov') { $connect.Environment = $cloudCfg.MgEnvironment }
-  if ($ClientId) { $connect.ClientId = $ClientId }
-  if (Test-AvdCloudShell) {
+  if ($effectiveClientId) { $connect.ClientId = $effectiveClientId }
+  $isCloudShell = Test-AvdCloudShell
+  if ($isCloudShell) {
     $connect.UseDeviceCode = $true
-    Write-Host '  ACTION NEEDED: open https://microsoft.com/devicelogin and enter the code below. The script waits until you sign in.' -ForegroundColor Yellow
+    $deviceLoginUrl = if ($cloudCfg.Cloud -eq 'usgov') { 'https://microsoft.com/deviceloginus' } else { 'https://microsoft.com/devicelogin' }
+    Write-Host "  ACTION NEEDED: open $deviceLoginUrl and enter the code below. The script waits until you sign in." -ForegroundColor Yellow
+  }
+  elseif ($effectiveHint) {
+    $connect.LoginHint = $effectiveHint
   }
   # Connect-MgGraph writes the device-code message to the output stream. Send it to the
-  # host so it is shown even when this runs inside a function whose output is captured.
+  # host so it is shown even when this runs inside a function whose output is captured (lesson 0007).
   try { Connect-MgGraph @connect | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow } }
   catch {
-    if (-not $ClientId) { throw }
+    if (-not $effectiveClientId) { throw }
+    $rollbackHint = if ($ReadOnly) {
+      'For -ReadOnly, configure avd-opsbot-ro via Initialize-AvdGraphApp.ps1 -Target ro.'
+    }
+    else {
+      'To use Microsoft''s default app instead: ./scripts/ops/Connect-AvdLandingZone.ps1 -UseDefaultApp'
+    }
     # The full error first (lesson 0012); the codes below are the usual causes with the operator app.
     throw ("Microsoft Graph sign-in through $app failed: $($_.Exception.Message)`n" +
       "AADSTS50105: you are not assigned to the app; add yourself to its operators group, or run Initialize-AvdGraphApp.ps1 again as an administrator.`n" +
       "AADSTS65001: consent is missing for a scope; run Initialize-AvdGraphApp.ps1 again.`n" +
-      "AADSTS700016: the app does not exist in this tenant; check AVD_GRAPH_CLIENT_ID.`n" +
-      'To use Microsoft''s default app instead: Remove-Item Env:AVD_GRAPH_CLIENT_ID')
+      "AADSTS700016: the app does not exist in this tenant; check AVD_GRAPH_CLIENT_ID / AVD_GRAPH_RO_CLIENT_ID or graph-apps.json.`n" +
+      "AADSTS50011: redirect URI mismatch; ensure http://localhost and ms-appx-web://Microsoft.AAD.BrokerPlugin/$effectiveClientId are configured (run Initialize-AvdGraphApp.ps1).`n" +
+      "AADSTS7000218: app is treated as confidential; ensure isFallbackPublicClient is true and no client secrets exist.`n" +
+      "Stale -LoginHint (after a UPN change): update loginHint in graph-apps.json or re-run without -LoginHint.`n" +
+      "WAM broker issues: run Set-MgGraphOption -DisableLoginByWAM `$true and retry.`n" +
+      $rollbackHint)
   }
   if (-not (Test-AvdGraphToken)) {
-    throw 'Signed in to Microsoft Graph, but requests still fail to get a token. Run Disconnect-MgGraph, close and reopen Cloud Shell, and try again.'
+    throw 'Signed in to Microsoft Graph, but requests still fail to get a token. Run Disconnect-MgGraph, close and reopen the shell, and try again.'
   }
 }
 
@@ -1487,8 +2198,20 @@ function Get-AvdStorageKerberosApp {
     when the apps with this name can't be settled to the one Azure created.
   #>
   param([Parameter(Mandatory)] $Lz)
+  $mgCtx = if (Get-Command Get-MgContext -ErrorAction SilentlyContinue) { Get-MgContext } else { $null }
+  if ($mgCtx -and $mgCtx.AuthType -ne 'UserProvidedAccessToken' -and $mgCtx.Scopes -and @($mgCtx.Scopes) -notcontains 'Application.ReadWrite.All') {
+    Write-Warning "Active Microsoft Graph sign-in is missing 'Application.ReadWrite.All' (required to manage Entra Kerberos storage apps). Run Initialize-AvdGraphApp.ps1 -IncludeKerberosSetup and reconnect with Connect-AvdLandingZone.ps1 -Profiles kerberos."
+  }
   $name = "[Storage Account] $($Lz.StorageFqdn)"
-  $apps = @(Invoke-AvdGraph -Uri (Get-AvdGraphFilterUri -Collection applications -Filter "displayName eq '$name'" -Select 'id,appId,displayName,tags,requiredResourceAccess,createdDateTime'))
+  try {
+    $apps = @(Invoke-AvdGraph -Uri (Get-AvdGraphFilterUri -Collection applications -Filter "displayName eq '$($name.Replace("'", "''"))'" -Select 'id,appId,displayName,tags,requiredResourceAccess,createdDateTime'))
+  }
+  catch {
+    if ("$_" -match '403|Forbidden|Authorization_RequestDenied') {
+      throw "Failed reading Entra Kerberos storage app '$name' ($($_.Exception.Message)). Ensure the 'kerberos' profile is enabled (Initialize-AvdGraphApp.ps1 -IncludeKerberosSetup and Connect-AvdLandingZone.ps1 -Profiles kerberos)."
+    }
+    throw
+  }
   if (-not $apps.Count) { return $null }
   $me = $null
   $admins = $null
