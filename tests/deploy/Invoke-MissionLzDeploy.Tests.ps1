@@ -491,6 +491,50 @@ Describe 'MissionLzDeploy Static Hygiene & Checkout Pinning' {
         & git -C $fakeRepo config --unset core.sshCommand
         { Test-MissionLzCheckout -MissionLzPath $fakeRepo -RepoRoot $script:TestRepoRoot -OfflineOnly } | Should -Throw '*does not match pinned SHA*'
     }
+
+    It 'accepts >512 KiB MissionLZ ARM templates (up to 4 MiB) and rejects >4 MiB templates in Test-MissionLzCheckout' {
+        $bigRepo = Join-Path $script:SuiteTemp 'big-mlz-repo'
+        [void][System.IO.Directory]::CreateDirectory((Join-Path $bigRepo 'src/add-ons/nat-gateway'))
+        [void][System.IO.Directory]::CreateDirectory((Join-Path $bigRepo 'src/add-ons/virtual-network-gateway'))
+        & git -C $bigRepo init -q
+        & git -C $bigRepo config user.email 'test@contoso.com'
+        & git -C $bigRepo config user.name 'Test'
+        & git -C $bigRepo remote add origin 'https://github.com/Azure/missionlz'
+
+        $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+        $pad750k = 'x' * 760000
+        [System.IO.File]::WriteAllText((Join-Path $bigRepo 'src/mlz.json'), ('{"$schema":"x","metadata":{"pad":"' + $pad750k + '"},"parameters":{"identifier":{"type":"string"}}}'), $utf8NoBom)
+        [System.IO.File]::WriteAllText((Join-Path $bigRepo 'src/add-ons/nat-gateway/solution.json'), '{"parameters":{"hubVirtualNetworkResourceId":{"type":"string"}}}', $utf8NoBom)
+        [System.IO.File]::WriteAllText((Join-Path $bigRepo 'src/add-ons/virtual-network-gateway/solution.json'), '{"parameters":{"sharedKey":{"type":"securestring"}}}', $utf8NoBom)
+        & git -C $bigRepo add -A
+        & git -C $bigRepo commit -q -m 'add 750k mlz template'
+        $script:BigTestSha = ([string](& git -C $bigRepo rev-parse HEAD)).Trim().ToLowerInvariant()
+
+        Mock -ModuleName MissionLzDeploy Get-MissionLzContract {
+            [pscustomobject]@{
+                Contract = [ordered]@{
+                    pinnedSha40    = $script:BigTestSha
+                    stageTemplates = [ordered]@{
+                        mlzCore    = 'src/mlz.json'
+                        natGateway = 'src/add-ons/nat-gateway/solution.json'
+                        vpnGateway = 'src/add-ons/virtual-network-gateway/solution.json'
+                    }
+                }
+            }
+        }
+
+        $res = Test-MissionLzCheckout -MissionLzPath $bigRepo -RepoRoot $script:TestRepoRoot -OfflineOnly
+        $res.Verified | Should -BeTrue
+        $res.CommitSha | Should -Be $script:BigTestSha
+
+        $padOver4m = 'x' * 4300000
+        [System.IO.File]::WriteAllText((Join-Path $bigRepo 'src/mlz.json'), ('{"$schema":"x","metadata":{"pad":"' + $padOver4m + '"},"parameters":{"identifier":{"type":"string"}}}'), $utf8NoBom)
+        & git -C $bigRepo add src/mlz.json
+        & git -C $bigRepo commit -q -m 'oversize mlz template'
+        $script:BigTestSha = ([string](& git -C $bigRepo rev-parse HEAD)).Trim().ToLowerInvariant()
+
+        { Test-MissionLzCheckout -MissionLzPath $bigRepo -RepoRoot $script:TestRepoRoot -OfflineOnly } | Should -Throw '*4194304 bytes*'
+    }
 }
 
 Describe 'Test-MissionLzConfig Validation Invariants' {
