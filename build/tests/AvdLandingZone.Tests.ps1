@@ -503,6 +503,48 @@ Describe 'Connect-AvdGraph delegated operator flow' {
     Mock -ModuleName AvdLandingZone Connect-MgGraph { throw 'AADSTS50011: reply URL mismatch' }
     { Connect-AvdGraph -Purpose SignIn } | Should -Throw '*AADSTS50011*ms-appx-web://Microsoft.AAD.BrokerPlugin/*AADSTS7000218*'
   }
+
+  It 'connects cleanly with -ReadOnly when graph-apps.json has empty profiles array' {
+    $env:AVD_GRAPH_RO_CLIENT_ID = $null
+    $roId = '44444444-4444-4444-4444-444444444444'
+    $cfgDir = Join-Path $TestDrive ("ro-empty-" + [guid]::NewGuid().ToString('N'))
+    $cfgPath = Join-Path $cfgDir 'graph-apps.json'
+    New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null
+    [ordered]@{
+      schema  = 'avd-ops-graph-apps/v1'
+      tenants = [ordered]@{
+        $script:tid = [ordered]@{
+          cloud     = 'commercial'
+          loginHint = 'admin@contoso.com'
+          ro        = [ordered]@{ displayName = 'avd-opsbot-ro'; clientId = $roId; profiles = @() }
+        }
+      }
+    } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $cfgPath -Encoding utf8
+
+    Mock -ModuleName AvdLandingZone Get-MgContext { $null }
+    Connect-AvdGraph -Purpose SignIn -ReadOnly -TenantId $script:tid -ConfigPath $cfgPath
+    Should -Invoke -ModuleName AvdLandingZone Connect-MgGraph -Times 1 -ParameterFilter {
+      $ClientId -eq $roId -and $ContextScope -eq 'Process'
+    }
+
+    # Reproduce Step 6 script path: Connect-AvdLandingZone.ps1 -ReadOnly with empty ro.profiles in graph-apps.json.
+    $connectScript = Join-Path $PSScriptRoot '../../scripts/ops/Connect-AvdLandingZone.ps1'
+    $roScopes = Get-AvdGraphScope -Purpose SignIn -ReadOnly
+    $roCtx = [pscustomobject]@{ TenantId = $script:tid; ClientId = $roId; Environment = 'Global'; ContextScope = 'Process'; Account = 'admin@contoso.com'; Scopes = $roScopes }
+    Mock Get-MgContext { $roCtx }
+    Mock -ModuleName AvdLandingZone Get-MgContext { $roCtx }
+    Mock Initialize-AvdAzContext {
+      [pscustomobject]@{ Account = [pscustomobject]@{ Type = 'User'; Id = 'admin@contoso.com' }; Tenant = [pscustomobject]@{ Id = $script:tid } }
+    }
+    Mock Assert-AvdCloudEnvironment { $true }
+    Mock Invoke-AvdGraph { [pscustomobject]@{ id = 'u1'; userPrincipalName = 'admin@contoso.com' } }
+    Mock Test-AvdSignInMatch {}
+    Mock Write-AvdSummary { [pscustomobject]@{ Fail = 0 } }
+    $global:LASTEXITCODE = 0
+    $out = & $connectScript -ReadOnly -TenantId $script:tid -ConfigPath $cfgPath 6>&1
+    if ($LASTEXITCODE -ne 0) { throw "Connect-AvdLandingZone.ps1 exited $LASTEXITCODE`: $($out -join ' | ')" }
+    $LASTEXITCODE | Should -Be 0
+  }
 }
 
 Describe 'Assert-AvdGraphAppClean and Test-AvdGraphAppManagementPolicy' {

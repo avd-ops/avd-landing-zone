@@ -1276,7 +1276,17 @@ function Connect-AvdGraph {
     return
   }
   $targetTenant = if (-not [string]::IsNullOrWhiteSpace($TenantId)) { $TenantId } elseif ($azContext -and $azContext.Tenant) { [string]$azContext.Tenant.Id } else { '' }
-  $cfg = Get-AvdGraphClientConfig -TenantId $targetTenant -ClientId $ClientId -ReadOnly:$ReadOnly -UseDefaultApp:$UseDefaultApp -ContextScope $ContextScope -Profiles $Profiles -ConfigPath $ConfigPath
+  $nonEmptyProfiles = @($Profiles | Where-Object { $_ })
+  $cfgParams = @{
+    TenantId      = $targetTenant
+    ClientId      = $ClientId
+    ReadOnly      = $ReadOnly.IsPresent
+    UseDefaultApp = $UseDefaultApp.IsPresent
+    ContextScope  = $ContextScope
+    ConfigPath    = $ConfigPath
+  }
+  if ($nonEmptyProfiles.Count -gt 0) { $cfgParams.Profiles = $nonEmptyProfiles }
+  $cfg = Get-AvdGraphClientConfig @cfgParams
   $effectiveClientId = $cfg.ClientId
   $effectiveScope = $cfg.ContextScope
   $effectiveHint = if (-not [string]::IsNullOrWhiteSpace($LoginHint)) { $LoginHint } else { $cfg.LoginHint }
