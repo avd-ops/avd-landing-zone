@@ -744,13 +744,10 @@ Describe 'Per-batch-group NamePrefix isolation' {
     @($healthy | Where-Object { -not $_.ok }).Count | Should -Be 0
   }
 
-  It 'wires AVD_NAME_PREFIX and BATCH_ID across Invoke-AvdSandboxBatch.ps1, deploy.sh, Bicep, and ops scripts' {
+  It 'wires AVD_NAME_PREFIX and BATCH_ID across Invoke-AvdSandboxBatch.ps1, deploy.sh, and ops scripts' {
     $root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
     $batchRunner = Get-Content (Join-Path $root 'scripts/ops/Invoke-AvdSandboxBatch.ps1') -Raw
     $deploySh = Get-Content (Join-Path $root 'scripts/deploy/deploy.sh') -Raw
-    $devParam = Get-Content (Join-Path $root 'parameters/dev.bicepparam') -Raw
-    $mainBicep = Get-Content (Join-Path $root 'bicep/main.bicep') -Raw
-    $demoBicep = Get-Content (Join-Path $root 'bicep/demo/main.bicep') -Raw
     $removeDemo = Get-Content (Join-Path $root 'scripts/ops/Remove-AvdDemo.ps1') -Raw
     $healthScript = Get-Content (Join-Path $root 'scripts/ops/Test-AvdSandboxHealth.ps1') -Raw
     $deadlineScript = Get-Content (Join-Path $root 'scripts/automation/Invoke-AvdSandboxDeadline.ps1') -Raw
@@ -764,12 +761,6 @@ Describe 'Per-batch-group NamePrefix isolation' {
     $deploySh | Should -Match 'NAME_PREFIX_ARG="\$\{AVD_NAME_PREFIX:-\}"'
     $deploySh | Should -Match 'export AVD_NAME_PREFIX="\$NAME_PREFIX_ARG"'
     $deploySh | Should -Match 'export BATCH_ID="\$BATCH_ID_ARG"'
-    $devParam | Should -Match "readEnvironmentVariable\('AVD_NAME_PREFIX',\s*''\)"
-    $devParam | Should -Match "readEnvironmentVariable\('BATCH_ID',\s*''\)"
-    $mainBicep | Should -Match 'param batchId string'
-    $mainBicep | Should -Match "'avdlz-batch-id'"
-    $demoBicep | Should -Match 'param batchId string'
-    $demoBicep | Should -Match "'avdlz-batch-id'"
     $removeDemo | Should -Match '\$env:AVD_NAME_PREFIX'
     $removeDemo | Should -Match '\$env:BATCH_ID'
     $healthScript | Should -Match 'otherEnvGroups'

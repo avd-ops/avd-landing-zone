@@ -68,7 +68,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'AvdLandingZone.psm1') -Force
-$template = Join-Path $PSScriptRoot '../../bicep/demo/main.bicep' | Resolve-Path
+$repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$template = Join-Path $repoRoot 'bicep/demo/main.bicep'
+if (-not (Test-Path -LiteralPath $template)) {
+  throw 'Legacy demo template bicep/demo/main.bicep was retired under ADR 0078 Wave 1 (archive tag v1.2.1-legacy-bicep). Use https://avd-ops.app/workbench/deploy/ or pinned Azure/FederalAVD.'
+}
+$template = Resolve-Path -LiteralPath $template
 
 $env:AVD_CLOUD = $Cloud
 $ctx = Initialize-AvdAzContext -SubscriptionId $SubscriptionId -Cloud $Cloud

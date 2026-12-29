@@ -33,7 +33,7 @@ jobs:
       - name: Stock macOS bash stops with a clear message
         run: |
           set +e
-          out=$(/bin/bash ./scripts/deploy/deploy.sh -p parameters/dev.bicepparam -l northcentralus 2>&1); code=$?
+          out=$(/bin/bash ./scripts/deploy/deploy.sh --help 2>&1); code=$?
           echo "$out"
           [ "$code" -eq 1 ] && grep -q 'needs Bash 4 or later' <<<"$out"
 

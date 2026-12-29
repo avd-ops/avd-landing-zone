@@ -13,7 +13,7 @@ BeforeAll {
   $script:manifestFile = Join-Path $script:contracts 'examples/target-state.example.json'
   $script:manifestApprovalFile = Join-Path $script:contracts 'examples/target-approval.example.json'
   $script:cap = Get-Content (Join-Path $script:contracts 'target-state-capabilities.json') -Raw | ConvertFrom-Json
-  $script:prodText = Get-Content (Join-Path $script:root 'parameters/prod.bicepparam') -Raw
+  $script:prodText = Get-Content (Join-Path $script:root 'build/tests/fixtures/prod-legacy.bicepparam.txt') -Raw
 
   function Get-TestWavePlan {
     param(
@@ -165,7 +165,8 @@ Describe 'ConvertFrom-AvdWavePlan.ps1' {
       -Path $script:wavePlanFile `
       -WaveApprovalPath $script:waveApprovalFile `
       -ManifestPath $script:manifestFile `
-      -ManifestApprovalPath $script:manifestApprovalFile 2>&1
+      -ManifestApprovalPath $script:manifestApprovalFile `
+      -ParameterFile (Join-Path $script:root 'build/tests/fixtures/prod-legacy.bicepparam.txt') 2>&1
     $LASTEXITCODE | Should -Be 0
     ($out -join "`n") | Should -Match 'RESULT PASS wave-00 \(canary\) -> tp-01: 8 x Standard_E8as_v5'
   }
@@ -175,7 +176,8 @@ Describe 'ConvertFrom-AvdWavePlan.ps1' {
       -Path $script:wavePlanFile `
       -WaveApprovalPath (Join-Path $TestDrive 'missing-approval.json') `
       -ManifestPath $script:manifestFile `
-      -ManifestApprovalPath $script:manifestApprovalFile 2>&1
+      -ManifestApprovalPath $script:manifestApprovalFile `
+      -ParameterFile (Join-Path $script:root 'build/tests/fixtures/prod-legacy.bicepparam.txt') 2>&1
     $LASTEXITCODE | Should -Be 1
     ($out -join "`n") | Should -Match 'REFUSED  No wave approval file'
   }

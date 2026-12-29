@@ -10,7 +10,7 @@ BeforeAll {
   $script:exampleFile = Join-Path $script:contracts 'examples/target-state.example.json'
   $script:approvalFile = Join-Path $script:contracts 'examples/target-approval.example.json'
   $script:cap = Get-Content (Join-Path $script:contracts 'target-state-capabilities.json') -Raw | ConvertFrom-Json
-  $script:prodText = Get-Content (Join-Path $script:root 'parameters/prod.bicepparam') -Raw
+  $script:prodText = Get-Content (Join-Path $script:root 'build/tests/fixtures/prod-legacy.bicepparam.txt') -Raw
 
   function Get-TestPlan {
     param([scriptblock] $Manifest = {}, [scriptblock] $Approval = {}, [string] $ParameterFileText = $script:prodText, [hashtable] $Extra = @{})
@@ -135,12 +135,12 @@ Describe 'Get-AvdTargetStatePlan' {
 
 Describe 'ConvertFrom-AvdTargetState.ps1' {
   It 'prints the block and RESULT PASS for the approved example' {
-    $out = & pwsh -NoProfile -File (Join-Path $script:root 'scripts/ops/ConvertFrom-AvdTargetState.ps1') -Path $script:exampleFile -ApprovalPath $script:approvalFile 2>&1
+    $out = & pwsh -NoProfile -File (Join-Path $script:root 'scripts/ops/ConvertFrom-AvdTargetState.ps1') -Path $script:exampleFile -ApprovalPath $script:approvalFile -ParameterFile (Join-Path $script:root 'build/tests/fixtures/prod-legacy.bicepparam.txt') 2>&1
     $LASTEXITCODE | Should -Be 0
     ($out -join "`n") | Should -Match 'RESULT PASS tp-01: 8 x Standard_E8as_v5'
   }
   It 'refuses with exit code 1 when the approval is missing' {
-    $out = & pwsh -NoProfile -File (Join-Path $script:root 'scripts/ops/ConvertFrom-AvdTargetState.ps1') -Path $script:exampleFile -ApprovalPath (Join-Path $TestDrive 'none.json') 2>&1
+    $out = & pwsh -NoProfile -File (Join-Path $script:root 'scripts/ops/ConvertFrom-AvdTargetState.ps1') -Path $script:exampleFile -ApprovalPath (Join-Path $TestDrive 'none.json') -ParameterFile (Join-Path $script:root 'build/tests/fixtures/prod-legacy.bicepparam.txt') 2>&1
     $LASTEXITCODE | Should -Be 1
     ($out -join "`n") | Should -Match 'REFUSED  No approval file'
   }

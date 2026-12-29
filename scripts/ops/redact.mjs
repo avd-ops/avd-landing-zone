@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
 //
-// Redacts run output in Cloud Shell with the deployment portal's own redaction (site/portal/report.js),
+// Redacts run output in Cloud Shell with the shared redaction core (scripts/ops/redact-core.cjs),
 // so the run recorder and the portal never disagree (build/specs/run-recorder-spec.md section 5).
 //
 //   node scripts/ops/redact.mjs --level private|public [--name <value>]... [--storage <value>]... [--term <value>]... [--in <file>] [--out <file>]
@@ -12,9 +12,10 @@
 // and 1 on any other error, so callers fail closed: nothing is kept or uploaded unless this exits 0.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const { redact, describe } = require('../../site/portal/report.js');
+const { redact, describe } = require('./redact-core.cjs');
 
 export function parseArgs(argv) {
   const o = { level: null, known: [], extraTerms: [], input: null, output: null };
@@ -48,4 +49,4 @@ function main() {
   catch (e) { process.stderr.write(`redact.mjs: ${e.message}\n`); process.exit(1); }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
