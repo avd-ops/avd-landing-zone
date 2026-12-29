@@ -1685,4 +1685,116 @@ Describe 'Real-Run Audit Bug Regressions' {
     $ctrl.details | Should -Match 'Invalid property in adminConsentRequestPolicy payload'
     ($ctrl.findings -join ' ') | Should -Match 'Invalid property in adminConsentRequestPolicy payload'
   }
+
+  It 'reconciles Entra allowInvitesFrom recalculation after guestUserRoleId PATCH in apply and rollback (ENTRA-07, ENTRA-08)' {
+    $backend = New-StatefulMockBackend
+    $inner = $backend.GraphInvoker
+    $recalcInv = {
+      param($M, $U, $B)
+      if ($M -eq 'PATCH' -and $U -eq '/v1.0/policies/authorizationPolicy') {
+        $null = & $inner $M $U $B
+        if ($B -is [System.Collections.IDictionary] -and $B.Contains('guestUserRoleId') -and $B.Contains('allowInvitesFrom')) {
+          $backend.State.authorizationPolicy.allowInvitesFrom = 'adminsGuestInvitersAndAllMembers'
+        }
+        return $null
+      }
+      return (& $inner $M $U $B)
+    }.GetNewClosure()
+
+    $preflight = Test-TenantHardeningPreflight -Domains @('entra') -Mode 'apply' -ExpectedTenantId $script:testTenantId -MgContext (New-MockMgContext) -GraphInvoker $recalcInv -OutputDir (Join-Path $TestDrive 'recalc-out') -SnapshotPath (Join-Path $TestDrive 'recalc-snap')
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $recalcInv
+    $base = Get-TenantHardeningBaseline
+    $audit = Invoke-TenantHardeningAudit -Domains @('entra') -ControlIds @('ENTRA-07', 'ENTRA-08') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $recalcInv
+
+    $appRes = Invoke-TenantHardeningApply -Domains @('entra') -IncludeDisruptiveChanges -ControlIds @('ENTRA-07', 'ENTRA-08') -ExecutionId 'exec-recalc' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit -GraphInvoker $recalcInv -Confirm:$false
+    $appRes.Succeeded | Should -Be 1
+    $appRes.Failed | Should -Be 0
+    $backend.State.authorizationPolicy.guestUserRoleId | Should -Be '2af84b1e-32c8-42b7-82bc-daa82404023b'
+    $backend.State.authorizationPolicy.allowInvitesFrom | Should -Be 'adminsAndGuestInviters'
+
+    $applyPatches = @($backend.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'PATCH' -and $_.Uri -eq '/v1.0/policies/authorizationPolicy' })
+    $applyPatches.Count | Should -Be 2
+    $applyPatches[1].Body.Keys | Should -Be @('allowInvitesFrom')
+    $applyPatches[1].Body['allowInvitesFrom'] | Should -Be 'adminsAndGuestInviters'
+
+    $preRbCount = $backend.Calls.Count
+    $rb = Invoke-TenantHardeningRollback -SnapshotFile $appRes.SnapshotPath -ExpectedSnapshotSha256 $appRes.SnapshotSha256 -Preflight $preflight -GraphInvoker $recalcInv -Confirm:$false
+    $rb.Restored | Should -Be 1
+    $backend.State.authorizationPolicy.guestUserRoleId | Should -Be 'a0b1b346-4d3e-4e8b-98f8-753987be4970'
+    $backend.State.authorizationPolicy.allowInvitesFrom | Should -Be 'everyone'
+    $rbPatches = @($backend.Calls | Select-Object -Skip $preRbCount | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'PATCH' -and $_.Uri -eq '/v1.0/policies/authorizationPolicy' })
+    $rbPatches.Count | Should -Be 2
+    $rbPatches[1].Body.Keys | Should -Be @('allowInvitesFrom')
+    $rbPatches[1].Body['allowInvitesFrom'] | Should -Be 'everyone'
+  }
+
+  It 'probes adminConsentRequestPolicy on demand when ENTRA-09 runs standalone without ENTRA-10' {
+    # Case A: adminConsentRequestPolicy is enabled -> Planned under -WhatIf, Remediated under -Apply.
+    $b = New-StatefulMockBackend
+    $b.State.adminConsentPolicy.isEnabled = $true
+    $preflight = Test-TenantHardeningPreflight -Domains @('entra') -Mode 'apply' -ExpectedTenantId $script:testTenantId -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker -OutputDir (Join-Path $TestDrive 'e09-ok-out') -SnapshotPath (Join-Path $TestDrive 'e09-ok-snap')
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+
+    $auditWi = Invoke-TenantHardeningAudit -Domains @('entra') -ControlIds @('ENTRA-09') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker
+    $null = Invoke-TenantHardeningApply -Domains @('entra') -IncludeDisruptiveChanges -ControlIds @('ENTRA-09') -ExecutionId 'exec-e09-wi' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $auditWi -GraphInvoker $b.GraphInvoker -WhatIf
+    ($auditWi.Controls | Where-Object controlId -eq 'ENTRA-09').status | Should -Be 'Planned'
+
+    $auditApply = Invoke-TenantHardeningAudit -Domains @('entra') -ControlIds @('ENTRA-09') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker
+    $resApply = Invoke-TenantHardeningApply -Domains @('entra') -IncludeDisruptiveChanges -ControlIds @('ENTRA-09') -ExecutionId 'exec-e09-ok' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $auditApply -GraphInvoker $b.GraphInvoker -Confirm:$false
+    $resApply.Succeeded | Should -Be 1
+    ($auditApply.Controls | Where-Object controlId -eq 'ENTRA-09').status | Should -Be 'Remediated'
+    @($b.State.authorizationPolicy.defaultUserRolePermissions.permissionGrantPoliciesAssigned).Count | Should -Be 0
+    $b.State.authorizationPolicy.allowUserConsentForRiskyApps | Should -BeFalse
+
+    # Case B: adminConsentRequestPolicy is disabled -> fails closed as BlockedPrerequisite with zero PATCHes.
+    $b2 = New-StatefulMockBackend
+    $b2.State.adminConsentPolicy.isEnabled = $false
+    $preflight2 = Test-TenantHardeningPreflight -Domains @('entra') -Mode 'apply' -ExpectedTenantId $script:testTenantId -MgContext (New-MockMgContext) -GraphInvoker $b2.GraphInvoker -OutputDir (Join-Path $TestDrive 'e09-blk-out') -SnapshotPath (Join-Path $TestDrive 'e09-blk-snap')
+    $auditBlk = Invoke-TenantHardeningAudit -Domains @('entra') -ControlIds @('ENTRA-09') -Preflight $preflight2 -Capabilities $caps -Baselines $base -GraphInvoker $b2.GraphInvoker
+    $resBlk = Invoke-TenantHardeningApply -Domains @('entra') -IncludeDisruptiveChanges -ControlIds @('ENTRA-09') -ExecutionId 'exec-e09-blk' -Preflight $preflight2 -Capabilities $caps -Baselines $base -AuditResult $auditBlk -GraphInvoker $b2.GraphInvoker -Confirm:$false
+    $resBlk.Succeeded | Should -Be 0
+    ($auditBlk.Controls | Where-Object controlId -eq 'ENTRA-09').status | Should -Be 'BlockedPrerequisite'
+    @($b2.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'PATCH' -and $_.Uri -eq '/v1.0/policies/authorizationPolicy' }).Count | Should -Be 0
+  }
+
+  It 'warns without false Drift when Graph omits isRequireAcceptingUserToMatchInvitedUserEnabled while still flagging explicit false (M365-01)' {
+    $base = Get-TenantHardeningBaseline
+
+    # Case A: property omitted on compliant SharePoint settings -> Compliant with warning, zero PATCHes.
+    $b = New-StatefulMockBackend -Compliant
+    $b.State.sharePointSettings.PSObject.Properties.Remove('isRequireAcceptingUserToMatchInvitedUserEnabled')
+    $preflight = Test-TenantHardeningPreflight -Domains @('m365') -Mode 'apply' -ExpectedTenantId $script:testTenantId -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker -OutputDir (Join-Path $TestDrive 'm365-om-out') -SnapshotPath (Join-Path $TestDrive 'm365-om-snap')
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $audit = Invoke-TenantHardeningAudit -Domains @('m365') -ControlIds @('M365-01') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker
+    $c = $audit.Controls | Where-Object controlId -eq 'M365-01'
+    $c.status | Should -Be 'Compliant'
+    @($c.findings).Count | Should -Be 0
+    ($c.warnings -join ' ') | Should -Match 'isRequireAcceptingUserToMatchInvitedUserEnabled'
+    ($c.warnings -join ' ') | Should -Match 'Entra B2B'
+    $null = Invoke-TenantHardeningApply -Domains @('m365') -ControlIds @('M365-01') -ExecutionId 'exec-m365-om' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit -GraphInvoker $b.GraphInvoker -Confirm:$false
+    @($b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'PATCH' -and $_.Uri -eq '/v1.0/admin/sharepoint/settings' }).Count | Should -Be 0
+
+    # Case B: property omitted while another M365-01 setting is drifted -> patches only drifted setting.
+    $b2 = New-StatefulMockBackend -Compliant
+    $b2.State.sharePointSettings.PSObject.Properties.Remove('isRequireAcceptingUserToMatchInvitedUserEnabled')
+    $b2.State.sharePointSettings.excludedFileExtensionsForSyncApp = @('zip')
+    $audit2 = Invoke-TenantHardeningAudit -Domains @('m365') -ControlIds @('M365-01') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b2.GraphInvoker
+    ($audit2.Controls | Where-Object controlId -eq 'M365-01').status | Should -Be 'Drift'
+    $null = Invoke-TenantHardeningApply -Domains @('m365') -ControlIds @('M365-01') -ExecutionId 'exec-m365-om2' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit2 -GraphInvoker $b2.GraphInvoker -Confirm:$false
+    $p2 = $b2.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'PATCH' -and $_.Uri -eq '/v1.0/admin/sharepoint/settings' } | Select-Object -First 1
+    $p2 | Should -Not -BeNullOrEmpty
+    $p2.Body.Contains('excludedFileExtensionsForSyncApp') | Should -BeTrue
+    $p2.Body.Contains('isRequireAcceptingUserToMatchInvitedUserEnabled') | Should -BeFalse
+
+    # Case C: explicit false -> Drift and Apply still PATCHes it to true.
+    $b3 = New-StatefulMockBackend -Compliant
+    $b3.State.sharePointSettings.isRequireAcceptingUserToMatchInvitedUserEnabled = $false
+    $audit3 = Invoke-TenantHardeningAudit -Domains @('m365') -ControlIds @('M365-01') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b3.GraphInvoker
+    ($audit3.Controls | Where-Object controlId -eq 'M365-01').status | Should -Be 'Drift'
+    $null = Invoke-TenantHardeningApply -Domains @('m365') -ControlIds @('M365-01') -ExecutionId 'exec-m365-f' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit3 -GraphInvoker $b3.GraphInvoker -Confirm:$false
+    $p3 = $b3.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'PATCH' -and $_.Uri -eq '/v1.0/admin/sharepoint/settings' } | Select-Object -First 1
+    $p3 | Should -Not -BeNullOrEmpty
+    $p3.Body['isRequireAcceptingUserToMatchInvitedUserEnabled'] | Should -BeTrue
+  }
 }

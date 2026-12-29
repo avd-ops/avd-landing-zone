@@ -1841,13 +1841,20 @@ function Invoke-TenantHardeningAudit {
           }
           $sp = $spProbe.Data
           $fList = [System.Collections.Generic.List[string]]::new()
+          $warns = [System.Collections.Generic.List[string]]::new()
           $expSharing = if ($Posture -eq 'itar-cui') { 'disabled' } else { 'existingExternalUserSharingOnly' }
           $curSharing = [string](Get-PropValue $sp 'sharingCapability' '')
           $isStronger = (Get-SharePointSharingRank $curSharing) -gt (Get-SharePointSharingRank $expSharing)
           if ((Get-SharePointSharingRank $curSharing) -lt (Get-SharePointSharingRank $expSharing)) {
             $fList.Add("sharingCapability = '$curSharing' (expected '$expSharing' or stricter)")
           }
-          if ((Get-PropValue $sp 'isRequireAcceptingUserToMatchInvitedUserEnabled') -ne $true) { $fList.Add('isRequireAcceptingUserToMatchInvitedUserEnabled != true (TierA)') }
+          $reqMatch = Get-PropValue $sp 'isRequireAcceptingUserToMatchInvitedUserEnabled' $null
+          if ($null -eq $reqMatch) {
+            $warns.Add("Microsoft Graph omitted 'isRequireAcceptingUserToMatchInvitedUserEnabled' from /v1.0/admin/sharepoint/settings (common when SharePoint Entra B2B integration supersedes legacy SharePoint OTP invite matching); verify guest invite behavior in Entra B2B / SharePoint admin center if required.")
+          }
+          elseif ($reqMatch -ne $true) {
+            $fList.Add('isRequireAcceptingUserToMatchInvitedUserEnabled != true (TierA)')
+          }
           $exts = @(Get-PropValue $sp 'excludedFileExtensionsForSyncApp' @() | ForEach-Object { ([string]$_).TrimStart('.').ToLowerInvariant() })
           if (('pst' -notin $exts) -or ('ost' -notin $exts)) { $fList.Add('excludedFileExtensionsForSyncApp missing pst/ost (TierA)') }
           if ((Get-PropValue $sp 'isResharingByExternalUsersEnabled') -ne $false) { $fList.Add('isResharingByExternalUsersEnabled != false (TierB)') }
@@ -1856,10 +1863,10 @@ function Invoke-TenantHardeningAudit {
 
           if ($fList.Count -eq 0) {
             $st = if ($isStronger) { 'Stronger' } else { 'Compliant' }
-            $results.Add((Get-ControlResultObject -ControlId $cid -Domain 'm365' -Title $c.title -Status $st -Tier $c.tier -ApiVersion 'v1.0' -RequiredScopes $scopes -Details "SharePoint sharing ($curSharing) and sync exclusions meet baseline."))
+            $results.Add((Get-ControlResultObject -ControlId $cid -Domain 'm365' -Title $c.title -Status $st -Tier $c.tier -ApiVersion 'v1.0' -RequiredScopes $scopes -Details "SharePoint sharing ($curSharing) and sync exclusions meet baseline." -Warnings @($warns.ToArray())))
           }
           else {
-            $results.Add((Get-ControlResultObject -ControlId $cid -Domain 'm365' -Title $c.title -Status 'Drift' -Tier $c.tier -ApiVersion 'v1.0' -RequiredScopes $scopes -Details 'SharePoint sharing/sync settings drifted.' -Findings @($fList.ToArray()) -Remediation 'Use -Apply for Tier A flags and -Apply -IncludeDisruptiveChanges (with -AllowedDomainGuidsForSyncApp) for Tier B.'))
+            $results.Add((Get-ControlResultObject -ControlId $cid -Domain 'm365' -Title $c.title -Status 'Drift' -Tier $c.tier -ApiVersion 'v1.0' -RequiredScopes $scopes -Details 'SharePoint sharing/sync settings drifted.' -Findings @($fList.ToArray()) -Warnings @($warns.ToArray()) -Remediation 'Use -Apply for Tier A flags and -Apply -IncludeDisruptiveChanges (with -AllowedDomainGuidsForSyncApp) for Tier B.'))
           }
         }
 
@@ -2506,6 +2513,14 @@ function Invoke-TenantHardeningApply {
       }
     }
     if ('ENTRA-09' -in $authzGroupIds -and $tierBAllowed) {
+      if (-not $AllowDisableUserConsentWithoutWorkflow -and $null -eq $cache.adminConsentPolicy) {
+        try {
+          $cache.adminConsentPolicy = Invoke-TenantHardeningGraph -Uri '/v1.0/policies/adminConsentRequestPolicy' -Method 'GET' -Mode 'audit' -GraphInvoker $GraphInvoker
+        }
+        catch {
+          $cache.adminConsentPolicy = $null
+        }
+      }
       $consentOk = $AllowDisableUserConsentWithoutWorkflow -or ($cache.adminConsentPolicy -and $cache.adminConsentPolicy.isEnabled -eq $true) -or (('ENTRA-10' -in @($auditMap.Keys)) -and (& $wantControl 'ENTRA-10') -and $AdminConsentReviewerGroupIds.Count -gt 0)
       if ($consentOk) {
         $durpPatch['permissionGrantPoliciesAssigned'] = @()
@@ -2879,7 +2894,8 @@ function Invoke-TenantHardeningApply {
     $spPatch = [ordered]@{}
     $spIncluded = [System.Collections.Generic.List[string]]::new()
     if ('M365-01' -in $m365SpIds) {
-      if ((Get-PropValue $sp 'isRequireAcceptingUserToMatchInvitedUserEnabled') -ne $true) {
+      $reqMatch = Get-PropValue $sp 'isRequireAcceptingUserToMatchInvitedUserEnabled' $null
+      if ($null -ne $reqMatch -and $reqMatch -ne $true) {
         $spPatch['isRequireAcceptingUserToMatchInvitedUserEnabled'] = $true
         $spIncluded.Add('M365-01')
       }
@@ -3265,6 +3281,25 @@ function Invoke-TenantHardeningApply {
           $afterValue = $null
         }
       }
+      if ($op.OperationId -eq 'entra-authz-merged' -and ($op.Payload -is [System.Collections.IDictionary]) -and $op.Payload.Contains('guestUserRoleId') -and $op.Payload.Contains('allowInvitesFrom') -and $null -ne $afterValue) {
+        $expectedInvites = [string]$op.Payload['allowInvitesFrom']
+        $actualInvites = [string](Get-PropValue $afterValue 'allowInvitesFrom' '')
+        if ($actualInvites -ne $expectedInvites) {
+          $followResp = Invoke-TenantHardeningGraph -Uri $op.Endpoint -Method 'PATCH' -Body ([ordered]@{ allowInvitesFrom = $expectedInvites }) -Mode 'apply' -GraphInvoker $GraphInvoker
+          $afterValue = $followResp
+          if ($null -eq $afterValue) {
+            try {
+              $afterValue = Invoke-TenantHardeningGraph -Uri $op.Endpoint -Method 'GET' -Mode 'audit' -GraphInvoker $GraphInvoker
+            }
+            catch {
+              $afterValue = $null
+            }
+          }
+          if ($null -ne $afterValue -and [string](Get-PropValue $afterValue 'allowInvitesFrom' '') -ne $expectedInvites) {
+            Write-Warning "Operation '$($op.OperationId)': allowInvitesFrom remained '$(Get-PropValue $afterValue 'allowInvitesFrom' '')' after follow-up PATCH (expected '$expectedInvites')."
+          }
+        }
+      }
       if ($null -eq $afterValue -and $op.Action -notin @('PATCH', 'PUT')) {
         $afterValue = $op.Payload
       }
@@ -3503,7 +3538,21 @@ function Invoke-TenantHardeningRollback {
             $body[$propName] = $res.state.$propName
           }
         }
-        $null = Invoke-TenantHardeningGraph -Uri $res.endpoint -Method 'PATCH' -Body $body -Mode 'rollback' -GraphInvoker $GraphInvoker
+        $rbResp = Invoke-TenantHardeningGraph -Uri $res.endpoint -Method 'PATCH' -Body $body -Mode 'rollback' -GraphInvoker $GraphInvoker
+        if ($body.Contains('guestUserRoleId') -and $body.Contains('allowInvitesFrom')) {
+          $rbAfter = $rbResp
+          if ($null -eq $rbAfter) {
+            try {
+              $rbAfter = Invoke-TenantHardeningGraph -Uri $res.endpoint -Method 'GET' -Mode 'audit' -GraphInvoker $GraphInvoker
+            }
+            catch {
+              $rbAfter = $null
+            }
+          }
+          if ($null -ne $rbAfter -and [string](Get-PropValue $rbAfter 'allowInvitesFrom' '') -ne [string]$body['allowInvitesFrom']) {
+            $null = Invoke-TenantHardeningGraph -Uri $res.endpoint -Method 'PATCH' -Body ([ordered]@{ allowInvitesFrom = $body['allowInvitesFrom'] }) -Mode 'rollback' -GraphInvoker $GraphInvoker
+          }
+        }
         $restored++
       }
       'adminConsentRequestPolicy' {
