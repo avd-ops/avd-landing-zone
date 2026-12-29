@@ -183,13 +183,14 @@ function Format-TenantHardeningRedaction {
         return (& $getToken 'domain' $m.Value)
       })
   }
-  $out = [regex]::Replace($out, '(?i)\b(?!(?:[a-z0-9-]+\.)*(?:microsoft\.com|microsoft\.us|microsoftonline\.com|microsoftonline\.us|azure\.com|azure\.us|azure\.net|windows\.net|usgovcloudapi\.net|sharepoint\.com|sharepoint\.us|cloud\.microsoft|contoso\.com|example\.com|github\.com|github\.io|dynamics\.com|appsplatform\.us|protection\.outlook\.com|protection\.office365\.us|avd-ops\.dev)\b)(?:[a-z0-9-]+\.)+[a-z]{2,24}\b', {
+  $out = [regex]::Replace($out, '(?i)(?<![A-Za-z0-9.-])(?!(?:[a-z0-9-]+\.)*(?:microsoft\.com|microsoft\.us|microsoftonline\.com|microsoftonline\.us|azure\.com|azure\.us|azure\.net|windows\.net|usgovcloudapi\.net|sharepoint\.com|sharepoint\.us|cloud\.microsoft|contoso\.com|example\.com|github\.com|github\.io|dynamics\.com|appsplatform\.us|protection\.outlook\.com|protection\.office365\.us|outlook\.com|office365\.us|avd-ops\.dev)\b)(?:[a-z0-9-]+\.)+[a-z]{2,24}\b', {
       param($m)
       $lower = $m.Value.ToLowerInvariant()
       if ($lower -match '\.onmicrosoft\.(?:com|us)$' -or
         $lower -match '^v\d+\.' -or
-        $lower -match '^(?:microsoft\.graph|system\.|avd-ops\.|policy\.|directory\.|rolemanagement\.|devicemanagement|sharepointtenantsettings\.|cloudpc\.|domain\.|application\.|group\.|device\.|delegatedpermissiongrant\.)' -or
-        $lower -match '\.(?:all|read|write|json|jsonl|md|ps1|psm1|psd1|py|mjs|cjs|yml|yaml|txt|pst|ost|zip|exe|dll|csv|xml|log|bicep|bicepparam|enabled|isEnabled)$') {
+        $lower -match '^(?:microsoft\.graph|system\.|avd-ops\.|policy\.|directory\.|rolemanagement\.|devicemanagement|sharepointtenantsettings\.|cloudpc\.|domain\.|application\.|group\.|device\.|delegatedpermissiongrant\.|networkacls\.|idlesessionsignout\.|organizationconfig\.|restorepointsetting\.|defaultuserrolepermissions\.|retentionpolicy\.)' -or
+        $lower -match '\.(?:all|read|write|json|jsonl|md|ps1|psm1|psd1|py|mjs|cjs|yml|yaml|txt|pst|ost|zip|exe|dll|csv|xml|log|bicep|bicepparam|enabled|isEnabled)$' -or
+        $m.Value -cmatch '\.[a-z]+[A-Z]') {
         return $m.Value
       }
       return (& $getToken 'domain' $m.Value)
@@ -615,6 +616,22 @@ function Invoke-TenantHardeningTeams {
   return (& $cmd @Parameters)
 }
 
+function ConvertFrom-ResolveDnsNameRecord {
+  <# Filters Resolve-DnsName output safely under StrictMode (skips SOA/authority/other non-matching record types). #>
+  [CmdletBinding()]
+  param(
+    [object[]] $Records = @(),
+    [ValidateSet('TXT', 'CNAME', 'MX')][string] $RecordType = 'TXT'
+  )
+  if ($RecordType -eq 'TXT') {
+    return @($Records | Where-Object { $null -ne $_ -and $null -ne $_.PSObject.Properties['Strings'] -and (-not $_.PSObject.Properties['Type'] -or [string]$_.Type -eq 'TXT') } | ForEach-Object { ($_.Strings -join '') } | Where-Object { $_ })
+  }
+  if ($RecordType -eq 'CNAME') {
+    return @($Records | Where-Object { $null -ne $_ -and $null -ne $_.PSObject.Properties['NameHost'] -and (-not $_.PSObject.Properties['Type'] -or [string]$_.Type -eq 'CNAME') } | ForEach-Object { $_.NameHost } | Where-Object { $_ })
+  }
+  return @($Records | Where-Object { $null -ne $_ -and $null -ne $_.PSObject.Properties['NameExchange'] -and (-not $_.PSObject.Properties['Type'] -or [string]$_.Type -eq 'MX') } | ForEach-Object { $_.NameExchange } | Where-Object { $_ })
+}
+
 function Invoke-TenantHardeningDns {
   <# Cross-platform read-only DNS lookup using Resolve-DnsName on Windows or dig on Linux/Cloud Shell. #>
   [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Required public module function name.')]
@@ -632,14 +649,16 @@ function Invoke-TenantHardeningDns {
     if (-not $cmd) {
       throw 'BlockedDependency: Resolve-DnsName is not available on this Windows host.'
     }
-    $records = @(& $cmd -Name $Name -Type $RecordType -ErrorAction Stop)
-    if ($RecordType -eq 'TXT') {
-      return @($records | ForEach-Object { ($_.Strings -join '') } | Where-Object { $_ })
+    try {
+      $records = @(& $cmd -Name $Name -Type $RecordType -ErrorAction Stop)
     }
-    if ($RecordType -eq 'CNAME') {
-      return @($records | ForEach-Object { $_.NameHost } | Where-Object { $_ })
+    catch {
+      if ($_.Exception.Message -match '(?i)DNS name does not exist|DNS_ERROR_RCODE_NAME_ERROR|No records found') {
+        return @()
+      }
+      throw
     }
-    return @($records | ForEach-Object { $_.NameExchange } | Where-Object { $_ })
+    return ConvertFrom-ResolveDnsNameRecord -Records $records -RecordType $RecordType
   }
 
   $dig = Get-Command 'dig' -ErrorAction SilentlyContinue
@@ -1119,16 +1138,19 @@ function Get-ControlLicenseGateStatus {
   )
   if ($RequiredKeys.Count -eq 0) { return 'Licensed' }
   $vals = @($RequiredKeys | ForEach-Object { $Capabilities.$_ })
+  $hasTrue = @($vals | Where-Object { $_ -is [bool] -and $_ -eq $true }).Count -gt 0
+  $hasFalse = @($vals | Where-Object { $_ -is [bool] -and $_ -eq $false }).Count -gt 0
+  $hasUnknown = @($vals | Where-Object { $_ -is [string] -and $_ -eq 'Unknown' }).Count -gt 0
   if ($Mode -eq 'any') {
-    if ($vals -contains $true) { return 'Licensed' }
-    if ($vals -contains 'Unknown') {
+    if ($hasTrue) { return 'Licensed' }
+    if ($hasUnknown) {
       return $(if ($Capabilities.skuProbeStatus -eq 'BlockedPermission') { 'BlockedPermission' } else { 'Unknown' })
     }
     return 'NotApplicable'
   }
   # 'all'
-  if (@($vals | Where-Object { $_ -eq $false }).Count -gt 0) { return 'NotApplicable' }
-  if ($vals -contains 'Unknown') {
+  if ($hasFalse) { return 'NotApplicable' }
+  if ($hasUnknown) {
     return $(if ($Capabilities.skuProbeStatus -eq 'BlockedPermission') { 'BlockedPermission' } else { 'Unknown' })
   }
   return 'Licensed'
@@ -2245,7 +2267,10 @@ function Invoke-TenantHardeningAudit {
                 $hasLogs = $true
                 $ret = Get-PropValue $lg 'retentionPolicy' $null
                 if (-not $ret -or -not (Get-PropValue $ret 'enabled' $false) -or [int](Get-PropValue $ret 'days' 0) -lt $minDays) {
-                  $retWarn.Add("Activity Log diagnostic setting '$dsName' retention is unverified or below $minDays days.")
+                  $warnMsg = "Activity Log diagnostic setting '$dsName' retention is unverified or below $minDays days."
+                  if (-not $retWarn.Contains($warnMsg)) {
+                    $retWarn.Add($warnMsg)
+                  }
                 }
               }
             }
@@ -2414,6 +2439,7 @@ function Invoke-TenantHardeningApply {
   $ops = [System.Collections.Generic.List[object]]::new()
   $snapshotResources = [System.Collections.Generic.List[object]]::new()
   $updatedControls = @{}
+  $failedMessages = @{}
 
   # 1. Single merged authorizationPolicy PATCH (ENTRA-01..04, ENTRA-07, ENTRA-08, ENTRA-09).
   $authzGroupIds = @(@('ENTRA-01', 'ENTRA-02', 'ENTRA-03', 'ENTRA-04', 'ENTRA-07', 'ENTRA-08', 'ENTRA-09') | Where-Object { (& $wantControl $_) -and $auditMap.ContainsKey($_) -and $auditMap[$_].status -eq 'Drift' })
@@ -2529,15 +2555,15 @@ function Invoke-TenantHardeningApply {
   # 2. ENTRA-10 (Tier A: GET -> merge -> PUT /v1.0/policies/adminConsentRequestPolicy).
   if ((& $wantControl 'ENTRA-10') -and $auditMap.ContainsKey('ENTRA-10') -and $auditMap['ENTRA-10'].status -eq 'Drift' -and $AdminConsentReviewerGroupIds.Count -gt 0 -and $null -ne $cache.adminConsentPolicy) {
     $curAc = $cache.adminConsentPolicy
-    $putObj = [ordered]@{}
-    foreach ($p in $curAc.PSObject.Properties) { $putObj[$p.Name] = $p.Value }
-    $putObj['isEnabled'] = $true
-    $putObj['notifyReviewers'] = $true
-    $putObj['remindersEnabled'] = $true
-    $putObj['requestDurationInDays'] = 30
-    $putObj['reviewers'] = @($AdminConsentReviewerGroupIds | ForEach-Object {
-        [ordered]@{ query = "/groups/$($_)"; queryType = 'MicrosoftGraph'; queryRoot = 'MicrosoftGraph' }
-      })
+    $putObj = [ordered]@{
+      isEnabled             = $true
+      notifyReviewers       = $true
+      remindersEnabled      = $true
+      requestDurationInDays = 30
+      reviewers             = @($AdminConsentReviewerGroupIds | ForEach-Object {
+          [ordered]@{ query = "/groups/$($_)/transitiveMembers"; queryType = 'MicrosoftGraph' }
+        })
+    }
     $snapshotResources.Add([ordered]@{
         controlId = 'ENTRA-10'; plane = 'entra'; resourceType = 'adminConsentRequestPolicy'; resourceId = 'adminConsentRequestPolicy'
         endpoint = '/v1.0/policies/adminConsentRequestPolicy'; apiVersion = 'v1.0'; state = $curAc
@@ -3259,6 +3285,8 @@ function Invoke-TenantHardeningApply {
       $succeeded++
     }
     catch {
+      $errDetail = if ($_.ErrorDetails -and $_.ErrorDetails.Message) { "$($_.Exception.Message) ($($_.ErrorDetails.Message))" } else { $_.Exception.Message }
+      Write-Warning "Operation '$($op.OperationId)' ($($op.ControlId)) failed: $errDetail"
       Add-JournalLine -JournalPath $journalPath -Entry ([ordered]@{
           schema = 'avd-ops-tenant-hardening-journal-entry/v1'; executionId = $ExecutionId; controlId = $op.ControlId
           operationId = $op.OperationId; plane = $op.Plane; resourceId = $op.ResourceId; action = $op.Action
@@ -3266,13 +3294,21 @@ function Invoke-TenantHardeningApply {
           status = 'failed'; timestampUtc = [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ'); reversibility = $op.Reversibility
         })
       $failed++
-      foreach ($cid in $op.ControlIds) { $updatedControls[$cid] = 'Failed' }
+      foreach ($cid in $op.ControlIds) {
+        $updatedControls[$cid] = 'Failed'
+        $failedMessages[$cid] = $errDetail
+      }
     }
   }
 
   foreach ($cr in $AuditResult.Controls) {
     if ($updatedControls.ContainsKey($cr.controlId)) {
       $cr.status = $updatedControls[$cr.controlId]
+      if ($failedMessages.ContainsKey($cr.controlId)) {
+        $failNote = "Apply failed: $($failedMessages[$cr.controlId])"
+        $cr.details = "$($cr.details) $failNote"
+        $cr.findings = @($cr.findings) + @($failNote)
+      }
     }
     elseif ($remediatedIds.Contains($cr.controlId)) {
       if ($partialTierControls.ContainsKey($cr.controlId)) {
@@ -3356,6 +3392,10 @@ function Get-WritableRollbackBody {
     }
     elseif ($ResourceType -eq 'conditionalAccessPolicy') {
       $allowed = @('displayName', 'state', 'conditions', 'grantControls', 'sessionControls')
+      if ($name -notin $allowed) { continue }
+    }
+    elseif ($ResourceType -eq 'adminConsentRequestPolicy') {
+      $allowed = @('isEnabled', 'notifyReviewers', 'remindersEnabled', 'requestDurationInDays', 'reviewers')
       if ($name -notin $allowed) { continue }
     }
     $body[$name] = $p.Value
