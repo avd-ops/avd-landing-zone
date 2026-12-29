@@ -3284,9 +3284,7 @@ function Get-DeployThreatRegister {
     $candidates = @(
         (Join-Path $layout.DeployDir 'threat-register.json'),
         (Join-Path $layout.RootPath 'contracts/threat-register.json'),
-        (Join-Path $layout.RootPath 'tests/deploy/fixtures/threat-register.json'),
-        (Join-Path $PSScriptRoot '../../contracts/threat-register.json'),
-        (Join-Path $PSScriptRoot '../../tests/deploy/fixtures/threat-register.json')
+        (Join-Path $PSScriptRoot '../../contracts/threat-register.json')
     )
 
     $cmpMode = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }

@@ -141,7 +141,7 @@
     "scripts/deploy/FederalAvdDeploy.psm1": {
       "sourcePath": "scripts/deploy/FederalAvdDeploy.psm1",
       "sourceSha256": "f03740062fdf8c035acfdd928186b7d3e3e09c300c36f403bc1d8eb876a29984",
-      "migratedSha256": "e1f8ec3b4768653e7ef5ac0c415668e62eb806482b9a7c03e8d3aa6fcc21c8d0",
+      "migratedSha256": "ac0c7cfb3d875dc0564060b0715047a15744fd8829a3bf2c6f61607bec6a1910",
       "parityMode": "path-resolution-fallback"
     },
     "scripts/deploy/ConvertFrom-AvdIntakeToDeployConfig.ps1": {
