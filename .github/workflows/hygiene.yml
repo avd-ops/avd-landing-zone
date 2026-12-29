@@ -22,7 +22,7 @@ jobs:
       check-workflows: true
       check-lifecycle: true
       check-ps-help: true
-      ps-entry-points: 'scripts/ops/Initialize-AvdGraphApp.ps1,scripts/ops/Connect-AvdLandingZone.ps1,scripts/security/Invoke-AvdTenantHardening.ps1,scripts/deploy/Invoke-MissionLzDeploy.ps1,scripts/deploy/Invoke-FederalAvdDeploy.ps1,scripts/deploy/ConvertFrom-AvdIntakeToDeployConfig.ps1'
+      ps-entry-points: 'scripts/ops/Initialize-AvdGraphApp.ps1,scripts/ops/Connect-AvdLandingZone.ps1,scripts/security/Invoke-AvdTenantHardening.ps1,scripts/deploy/Invoke-MissionLzDeploy.ps1,scripts/deploy/Invoke-FederalAvdDeploy.ps1,scripts/deploy/ConvertFrom-AvdIntakeToDeployConfig.ps1,scripts/ops/Test-AvdGraphSmoke.ps1'
       report-files: 'tests/deploy/fixtures/summary-public-redacted.md'
       notice-files: 'README.md'
       notice-profile: 'lab-only'

@@ -1,0 +1,23 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#servicePrincipals('00000000-aaaa-bbbb-cccc-000000000012')/appRoleAssignedTo",
+  "value": [
+    {
+      "id": "00000000aaaa1111bbbb2222cccc3333dddd4444_03",
+      "appRoleId": "00000000-0000-0000-0000-000000000000",
+      "principalDisplayName": "Contoso Admin",
+      "principalId": "00000000-aaaa-bbbb-cccc-000000000002",
+      "principalType": "User",
+      "resourceDisplayName": "avdlz-smoke-rw",
+      "resourceId": "00000000-aaaa-bbbb-cccc-000000000012"
+    },
+    {
+      "id": "00000000aaaa1111bbbb2222cccc3333dddd4444_04",
+      "appRoleId": "00000000-0000-0000-0000-000000000000",
+      "principalDisplayName": "AVD Admins",
+      "principalId": "00000000-aaaa-bbbb-cccc-000000000041",
+      "principalType": "Group",
+      "resourceDisplayName": "avdlz-smoke-rw",
+      "resourceId": "00000000-aaaa-bbbb-cccc-000000000012"
+    }
+  ]
+}
