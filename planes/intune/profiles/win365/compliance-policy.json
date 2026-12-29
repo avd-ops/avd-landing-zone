@@ -1,0 +1,23 @@
+{
+  "@odata.type": "#microsoft.graph.windows10CompliancePolicy",
+  "displayName": "[avd-ops] Windows 365 Cloud PC Compliance Policy",
+  "description": "Cloud PC device compliance policy aligned with Windows 365 known-issues guidance (enforces Defender and antivirus while omitting guest BitLocker, storageRequireEncryption, and Secure Boot).",
+  "defenderEnabled": true,
+  "antivirusRequired": true,
+  "bitLockerEnabled": false,
+  "storageRequireEncryption": false,
+  "secureBootEnabled": false,
+  "scheduledActionsForRule": [
+    {
+      "@odata.type": "#microsoft.graph.deviceComplianceScheduledActionForRule",
+      "ruleName": "PasswordRequired",
+      "scheduledActionConfigurations": [
+        {
+          "@odata.type": "#microsoft.graph.deviceComplianceActionItem",
+          "actionType": "block",
+          "gracePeriodHours": 0
+        }
+      ]
+    }
+  ]
+}

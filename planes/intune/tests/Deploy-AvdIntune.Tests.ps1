@@ -889,4 +889,92 @@ Describe 'Deploy-AvdIntune and Remove-AvdIntune MgGraph Auth & Win365 Preflight 
         $provAncPost.Count | Should -Be 1
         $provAncPost[0].Body.domainJoinConfigurations[0].domainJoinType | Should -BeExactly 'azureADJoin'
     }
+
+    It 'deploys Win365 Cloud PC compliance policy to cloudPcDynamicGroupId with win365-cloudpc filter and strips scheduledActionsForRule on PATCH' {
+        $cloudPcGroupId = '00000000-0000-0000-0000-000000000099'
+        $win365FilterId = '00000000-0000-0000-0000-00000000f365'
+        $win365CompId = '00000000-0000-0000-0000-000000000888'
+
+        $entraWithCpc = [ordered]@{}
+        foreach ($k in $script:SampleEntra.Keys) { $entraWithCpc[$k] = $script:SampleEntra[$k] }
+        $entraWithCpc.groups = [ordered]@{}
+        foreach ($k in $script:SampleEntra.groups.Keys) { $entraWithCpc.groups[$k] = $script:SampleEntra.groups[$k] }
+        $entraWithCpc.groups['cloudPcDynamicGroupId'] = $cloudPcGroupId
+
+        $entraFile = Join-Path $TestDrive 'entra-w365-comp.json'
+        ($entraWithCpc | ConvertTo-Json -Depth 10) | Set-Content -LiteralPath $entraFile -Encoding UTF8
+
+        $captured = [System.Collections.Generic.List[object]]::new()
+        $state = @{ IdCounter = 600 }
+        $invoker = {
+            param($Method, $Uri, $Body)
+            $captured.Add([pscustomobject]@{
+                Method = [string]$Method
+                Uri    = [string]$Uri
+                Body   = $Body
+            })
+            if ($Method -eq 'GET' -and $Uri -like '*/subscribedSkus*') {
+                return [pscustomobject]@{
+                    value = @([pscustomobject]@{
+                        skuPartNumber    = 'SPB'
+                        capabilityStatus = 'Enabled'
+                        servicePlans     = @([pscustomobject]@{ servicePlanName = 'INTUNE_A'; provisioningStatus = 'Success' })
+                    })
+                }
+            }
+            if ($Method -eq 'GET' -and $Uri -like '*/assignmentFilters*') {
+                return [pscustomobject]@{
+                    value = @([pscustomobject]@{
+                        id          = $win365FilterId
+                        displayName = '[avd-ops-contoso-dev] Windows 365 Cloud PCs'
+                    })
+                }
+            }
+            if ($Method -eq 'GET' -and $Uri -like '*/deviceCompliancePolicies*' -and $Uri -like '*Windows%20365%20Cloud%20PC%20Compliance%20Policy*') {
+                return [pscustomobject]@{
+                    value = @([pscustomobject]@{
+                        id          = $win365CompId
+                        displayName = '[avd-ops-contoso-dev] Windows 365 Cloud PC Compliance Policy'
+                    })
+                }
+            }
+            if ($Method -eq 'GET') {
+                return [pscustomobject]@{ value = @() }
+            }
+            if ($Method -eq 'POST' -and $Uri -notlike '*/assign') {
+                $state.IdCounter++
+                return [pscustomobject]@{ id = "00000000-0000-0000-0000-000000000$($state.IdCounter)" }
+            }
+            return [pscustomobject]@{ status = 'ok' }
+        }.GetNewClosure()
+
+        $runFile = Join-Path $TestDrive 'intune-w365-comp-run.json'
+        & $script:DeployScript `
+            -EntraManifestPath $entraFile `
+            -OutputPath (Join-Path $TestDrive 'intune-w365-comp.json') `
+            -RunManifestPath $runFile `
+            -DeployAssignmentFilters `
+            -IncludeWin365 `
+            -GraphInvoker $invoker `
+            -Confirm:$false
+
+        $compPatch = @($captured | Where-Object { $_.Method -eq 'PATCH' -and $_.Uri -like "*/deviceCompliancePolicies/$win365CompId" })
+        $compPatch.Count | Should -Be 1
+        ($compPatch[0].Body.Contains('scheduledActionsForRule')) | Should -BeFalse
+        $compPatch[0].Body.bitLockerEnabled | Should -BeFalse
+        $compPatch[0].Body.storageRequireEncryption | Should -BeFalse
+        $compPatch[0].Body.secureBootEnabled | Should -BeFalse
+
+        $compAssign = @($captured | Where-Object { $_.Method -eq 'POST' -and $_.Uri -like "*/deviceCompliancePolicies/$win365CompId/assign" })
+        $compAssign.Count | Should -Be 1
+        $target = $compAssign[0].Body.assignments[0].target
+        $target.groupId | Should -BeExactly $cloudPcGroupId
+        $target.deviceAndAppManagementAssignmentFilterId | Should -BeExactly $win365FilterId
+        $target.deviceAndAppManagementAssignmentFilterType | Should -BeExactly 'include'
+
+        $runManifest = Get-Content -LiteralPath $runFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $w365CompEntry = @($runManifest.resources | Where-Object { $_.sourceFile -eq 'compliance-policy.json' })
+        $w365CompEntry.Count | Should -Be 1
+        $w365CompEntry[0].assignedTo | Should -BeExactly $cloudPcGroupId
+    }
 }
