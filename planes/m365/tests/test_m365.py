@@ -3,19 +3,27 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
 
-import validate  # noqa: E402
+
+def _load_m365_validate():
+    spec = importlib.util.spec_from_file_location("avd_m365_validate", ROOT / "scripts" / "validate.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+validate = _load_m365_validate()
 
 
 def find_pwsh() -> str:
@@ -563,6 +571,58 @@ class TestM365ControlPlane(unittest.TestCase):
             check=False,
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr + proc.stdout)
+
+    def test_tenant_hardening_baseline_and_schema(self) -> None:
+        """Verify tenant-hardening-baseline.json against m365-hardening-baseline.schema.json."""
+        schema_path = ROOT / "contracts" / "m365-hardening-baseline.schema.json"
+        baseline_path = ROOT / "baselines" / "tenant-hardening-baseline.json"
+        self.assertTrue(schema_path.is_file())
+        self.assertTrue(baseline_path.is_file())
+
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        self.assertEqual(schema["$schema"], "https://json-schema.org/draft/2020-12/schema")
+        self.assertEqual(validate.assert_recursive_no_additional_properties(schema, "schema"), [])
+
+        baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+        errs: list[str] = []
+        validate.validate_hardening_baseline(baseline, "baselines/tenant-hardening-baseline.json", schema, errs)
+        self.assertEqual(errs, [])
+
+        self.assertEqual(baseline["extendsBaseline"], "baselines/vdi-workplace-baseline.json")
+        self.assertEqual(baseline["sharePointNormalized"]["excludedFileExtensionsForSyncApp"], ["pst", "ost"])
+        self.assertEqual(baseline["cloudParity"]["commercial"]["exchangeEnvironmentName"], "O365Default")
+        self.assertIsNone(baseline["cloudParity"]["commercial"]["teamsAdminEnvironment"])
+        self.assertEqual(baseline["cloudParity"]["commercial"]["spfInclude"], "spf.protection.outlook.com")
+        self.assertEqual(baseline["cloudParity"]["usgov"]["exchangeEnvironmentName"], "O365USGovGCCHigh")
+        self.assertEqual(baseline["cloudParity"]["usgov"]["teamsAdminEnvironment"], "TeamsGCCH")
+        self.assertEqual(baseline["cloudParity"]["usgov"]["spfInclude"], "spf.protection.office365.us")
+
+        controls_by_id = {c["controlId"]: c for c in baseline["controls"]}
+        self.assertEqual(set(controls_by_id.keys()), {f"M365-0{i}" for i in range(1, 8)})
+        self.assertEqual(controls_by_id["M365-03"]["tier"], "DriftAuditOnly")
+
+        # Negative cases: extra property, leading dots on excluded extensions, missing control, wrong usgov Teams env
+        bad_extra = dict(baseline, extraProp="disallowed")
+        errs_extra: list[str] = []
+        validate.validate_hardening_baseline(bad_extra, "bad-extra", schema, errs_extra)
+        self.assertTrue(errs_extra)
+
+        bad_dots = json.loads(baseline_path.read_text(encoding="utf-8"))
+        bad_dots["sharePointNormalized"]["excludedFileExtensionsForSyncApp"] = [".pst", ".ost"]
+        errs_dots: list[str] = []
+        validate.validate_hardening_baseline(bad_dots, "bad-dots", schema, errs_dots)
+        self.assertTrue(errs_dots)
+
+        bad_missing = dict(baseline, controls=baseline["controls"][:-1])
+        errs_missing: list[str] = []
+        validate.validate_hardening_baseline(bad_missing, "bad-missing", schema, errs_missing)
+        self.assertTrue(errs_missing)
+
+        bad_gov = json.loads(baseline_path.read_text(encoding="utf-8"))
+        bad_gov["cloudParity"]["usgov"]["teamsAdminEnvironment"] = None
+        errs_gov: list[str] = []
+        validate.validate_hardening_baseline(bad_gov, "bad-gov", schema, errs_gov)
+        self.assertTrue(errs_gov)
 
 
 if __name__ == "__main__":

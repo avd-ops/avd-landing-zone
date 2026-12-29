@@ -41,7 +41,8 @@ test('entry-point code carries the notice', () => {
     'bicep/recorder/guard.bicep', 'bicep/recorder/guard-resources.bicep', 'bicep/recorder/runner-target.bicep',
     'scripts/automation/Invoke-AvdDetachedGuardStop.ps1', 'scripts/detached/entrypoint.sh',
     'scripts/ops/Test-AvdDetachedGate.ps1', 'scripts/ops/Start-AvdDetachedRun.ps1',
-    'scripts/ops/Complete-AvdDetachedRun.ps1', 'scripts/ops/Clear-AvdDetachedHold.ps1'];
+    'scripts/ops/Complete-AvdDetachedRun.ps1', 'scripts/ops/Clear-AvdDetachedHold.ps1',
+    'scripts/security/Invoke-AvdTenantHardening.ps1', 'scripts/security/AvdTenantHardening.psm1'];
   for (const f of files) {
     const head = read(f).split('\n').slice(0, 5).join('\n');
     assert.match(head, /Personal project, not for production use\. Provided as is, without warranty of any kind \(MIT License, see LICENSE\)\. Not affiliated with the author's employer or with Microsoft\./, f);

@@ -1,0 +1,216 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://avd-ops.dev/schemas/avd-ops-tenant-hardening-report/v1.json",
+  "title": "avd-ops-tenant-hardening-report/v1: cross-plane tenant hardening scorecard",
+  "description": "Repo-local schema for redacted-by-default cross-plane Microsoft tenant and control-plane hardening reports.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "generatedUtc",
+    "executionId",
+    "mode",
+    "cloud",
+    "posture",
+    "redacted",
+    "tenant",
+    "capabilities",
+    "summary",
+    "controls"
+  ],
+  "$defs": {
+    "cloud": {
+      "enum": ["commercial", "usgov"]
+    },
+    "domain": {
+      "enum": ["entra", "intune", "m365", "azure"]
+    },
+    "capabilityValue": {
+      "enum": [true, false, "Unknown"]
+    },
+    "controlStatus": {
+      "enum": [
+        "Compliant",
+        "Stronger",
+        "Drift",
+        "Remediated",
+        "Planned",
+        "Incomparable",
+        "NotApplicable",
+        "BlockedPermission",
+        "BlockedDependency",
+        "BlockedPrerequisite",
+        "ManualPortalOnly",
+        "Skipped",
+        "Exempt",
+        "Unknown",
+        "Failed"
+      ]
+    },
+    "controlTier": {
+      "enum": [
+        "TierA",
+        "TierB",
+        "DriftAuditOnly",
+        "ManualPortalOnly",
+        "Mixed"
+      ]
+    }
+  },
+  "properties": {
+    "schema": {
+      "const": "avd-ops-tenant-hardening-report/v1"
+    },
+    "generatedUtc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "executionId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "mode": {
+      "enum": ["audit", "apply", "whatif", "rollback"]
+    },
+    "cloud": {
+      "$ref": "#/$defs/cloud"
+    },
+    "posture": {
+      "enum": ["standard", "itar-cui"]
+    },
+    "redacted": {
+      "type": "boolean"
+    },
+    "tenant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tenantId", "subscriptionId", "operatorOid"],
+      "properties": {
+        "tenantId": { "type": ["string", "null"] },
+        "subscriptionId": { "type": ["string", "null"] },
+        "operatorOid": { "type": ["string", "null"] }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entraP1",
+        "entraP2",
+        "intune",
+        "win365",
+        "mdoP1",
+        "mdoP2",
+        "m365AppsDesktop",
+        "sharePoint",
+        "teams",
+        "auditPremium"
+      ],
+      "properties": {
+        "entraP1": { "$ref": "#/$defs/capabilityValue" },
+        "entraP2": { "$ref": "#/$defs/capabilityValue" },
+        "intune": { "$ref": "#/$defs/capabilityValue" },
+        "win365": { "$ref": "#/$defs/capabilityValue" },
+        "mdoP1": { "$ref": "#/$defs/capabilityValue" },
+        "mdoP2": { "$ref": "#/$defs/capabilityValue" },
+        "m365AppsDesktop": { "$ref": "#/$defs/capabilityValue" },
+        "sharePoint": { "$ref": "#/$defs/capabilityValue" },
+        "teams": { "$ref": "#/$defs/capabilityValue" },
+        "auditPremium": { "$ref": "#/$defs/capabilityValue" },
+        "exchange": { "$ref": "#/$defs/capabilityValue" },
+        "spb": { "$ref": "#/$defs/capabilityValue" },
+        "skuProbeStatus": {
+          "enum": [
+            "Succeeded",
+            "BlockedPermission",
+            "Failed",
+            "Overridden",
+            "NotProbed"
+          ]
+        },
+        "warnings": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "byStatus"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "byStatus": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "Compliant": { "type": "integer", "minimum": 0 },
+            "Stronger": { "type": "integer", "minimum": 0 },
+            "Drift": { "type": "integer", "minimum": 0 },
+            "Remediated": { "type": "integer", "minimum": 0 },
+            "Planned": { "type": "integer", "minimum": 0 },
+            "Incomparable": { "type": "integer", "minimum": 0 },
+            "NotApplicable": { "type": "integer", "minimum": 0 },
+            "BlockedPermission": { "type": "integer", "minimum": 0 },
+            "BlockedDependency": { "type": "integer", "minimum": 0 },
+            "BlockedPrerequisite": { "type": "integer", "minimum": 0 },
+            "ManualPortalOnly": { "type": "integer", "minimum": 0 },
+            "Skipped": { "type": "integer", "minimum": 0 },
+            "Exempt": { "type": "integer", "minimum": 0 },
+            "Unknown": { "type": "integer", "minimum": 0 },
+            "Failed": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "controls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "controlId",
+          "domain",
+          "title",
+          "status",
+          "tier",
+          "apiVersion",
+          "requiredScopes",
+          "details",
+          "findings",
+          "remediation",
+          "manualSteps"
+        ],
+        "properties": {
+          "controlId": {
+            "type": "string",
+            "pattern": "^(ENTRA|INTUNE|M365|AZURE)-[0-9]{2}$"
+          },
+          "domain": { "$ref": "#/$defs/domain" },
+          "title": { "type": "string", "minLength": 1 },
+          "status": { "$ref": "#/$defs/controlStatus" },
+          "tier": { "$ref": "#/$defs/controlTier" },
+          "apiVersion": { "type": "string", "minLength": 1 },
+          "requiredScopes": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "details": { "type": "string" },
+          "findings": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "remediation": { "type": ["string", "null"] },
+          "manualSteps": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "warnings": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

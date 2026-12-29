@@ -1,0 +1,322 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://avd-ops.dev/contracts/entra-hardening-baseline.schema.json",
+  "title": "avd-ops Entra Tenant Hardening Baseline",
+  "description": "Declarative control catalog (ENTRA-01..16) for cross-plane Microsoft Entra ID tenant hardening.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "version",
+    "description",
+    "clouds",
+    "postures",
+    "controls"
+  ],
+  "properties": {
+    "schema": {
+      "const": "avd-ops-entra-hardening-baseline/v1"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "clouds": {
+      "type": "array",
+      "minItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "commercial",
+          "usgov"
+        ]
+      }
+    },
+    "postures": {
+      "type": "array",
+      "minItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "standard",
+          "itar-cui"
+        ]
+      }
+    },
+    "controls": {
+      "type": "array",
+      "minItems": 16,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "controlId",
+          "title",
+          "domain",
+          "tier",
+          "apiVersion",
+          "endpoint",
+          "delegatedScopes",
+          "licenseRequirement",
+          "clouds",
+          "postures",
+          "properties"
+        ],
+        "properties": {
+          "controlId": {
+            "type": "string",
+            "pattern": "^ENTRA-(0[1-9]|1[0-6])$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "domain": {
+            "const": "entra"
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "TierA",
+              "TierB",
+              "DriftAuditOnly",
+              "ManualPortalOnly",
+              "Mixed"
+            ]
+          },
+          "apiVersion": {
+            "type": "string",
+            "enum": [
+              "v1.0",
+              "beta",
+              "portal"
+            ]
+          },
+          "endpoint": {
+            "type": "string",
+            "minLength": 1
+          },
+          "delegatedScopes": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "read",
+              "write"
+            ],
+            "properties": {
+              "read": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "write": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "licenseRequirement": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "plans",
+              "mode",
+              "notes"
+            ],
+            "properties": {
+              "plans": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "any",
+                  "optional_p2"
+                ]
+              },
+              "notes": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "clouds": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "commercial",
+                "usgov"
+              ]
+            }
+          },
+          "postures": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "standard",
+              "itar-cui"
+            ],
+            "properties": {
+              "standard": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "applicable",
+                  "summary"
+                ],
+                "properties": {
+                  "applicable": {
+                    "type": "boolean"
+                  },
+                  "summary": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "signInFrequencyHours": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "maxActiveGlobalAdmins": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "minTotalGlobalAdmins": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              },
+              "itar-cui": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "applicable",
+                  "summary"
+                ],
+                "properties": {
+                  "applicable": {
+                    "type": "boolean"
+                  },
+                  "summary": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "signInFrequencyHours": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "maxActiveGlobalAdmins": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "minTotalGlobalAdmins": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          },
+          "properties": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "tier",
+                "expected",
+                "notes"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "tier": {
+                  "type": "string",
+                  "enum": [
+                    "TierA",
+                    "TierB",
+                    "DriftAuditOnly",
+                    "ManualPortalOnly"
+                  ]
+                },
+                "expected": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "standard",
+                    "itar-cui"
+                  ],
+                  "properties": {
+                    "standard": {
+                      "type": [
+                        "boolean",
+                        "string",
+                        "integer",
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "itar-cui": {
+                      "type": [
+                        "boolean",
+                        "string",
+                        "integer",
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "notes": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "conditionalAccessTemplates": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "notes": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

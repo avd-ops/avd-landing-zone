@@ -1,0 +1,885 @@
+{
+  "schema": "avd-ops-entra-hardening-baseline/v1",
+  "version": 1,
+  "description": "Declarative Entra ID tenant hardening baseline (ENTRA-01..16) covering standard and itar-cui postures across commercial and usgov clouds.",
+  "clouds": [
+    "commercial",
+    "usgov"
+  ],
+  "postures": [
+    "standard",
+    "itar-cui"
+  ],
+  "controls": [
+    {
+      "controlId": "ENTRA-01",
+      "title": "Restrict non-admin application registration",
+      "domain": "entra",
+      "tier": "TierB",
+      "apiVersion": "v1.0",
+      "endpoint": "/v1.0/policies/authorizationPolicy",
+      "delegatedScopes": {
+        "read": [
+          "Policy.Read.All"
+        ],
+        "write": [
+          "Policy.ReadWrite.Authorization"
+        ]
+      },
+      "licenseRequirement": {
+        "plans": [],
+        "mode": "none",
+        "notes": "Included in Entra ID Free and higher."
+      },
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": {
+        "standard": {
+          "applicable": true,
+          "summary": "Set defaultUserRolePermissions.allowedToCreateApps to false."
+        },
+        "itar-cui": {
+          "applicable": true,
+          "summary": "Set defaultUserRolePermissions.allowedToCreateApps to false."
+        }
+      },
+      "properties": [
+        {
+          "name": "defaultUserRolePermissions.allowedToCreateApps",
+          "tier": "TierB",
+          "expected": {
+            "standard": false,
+            "itar-cui": false
+          },
+          "notes": "Prevents standard users from registering arbitrary Entra applications."
+        }
+      ],
+      "notes": "Batched in the single merged authorizationPolicy PATCH when Tier B (-IncludeDisruptiveChanges) is enabled."
+    },
+    {
+      "controlId": "ENTRA-02",
+      "title": "Restrict non-admin security group creation",
+      "domain": "entra",
+      "tier": "TierB",
+      "apiVersion": "v1.0",
+      "endpoint": "/v1.0/policies/authorizationPolicy",
+      "delegatedScopes": {
+        "read": [
+          "Policy.Read.All"
+        ],
+        "write": [
+          "Policy.ReadWrite.Authorization"
+        ]
+      },
+      "licenseRequirement": {
+        "plans": [],
+        "mode": "none",
+        "notes": "Included in Entra ID Free and higher."
+      },
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": {
+        "standard": {
+          "applicable": true,
+          "summary": "Set defaultUserRolePermissions.allowedToCreateSecurityGroups to false."
+        },
+        "itar-cui": {
+          "applicable": true,
+          "summary": "Set defaultUserRolePermissions.allowedToCreateSecurityGroups to false."
+        }
+      },
+      "properties": [
+        {
+          "name": "defaultUserRolePermissions.allowedToCreateSecurityGroups",
+          "tier": "TierB",
+          "expected": {
+            "standard": false,
+            "itar-cui": false
+          },
+          "notes": "Prevents unmanaged security group sprawl."
+        }
+      ]
+    },
+    {
+      "controlId": "ENTRA-03",
+      "title": "Restrict non-admin tenant creation",
+      "domain": "entra",
+      "tier": "TierB",
+      "apiVersion": "v1.0",
+      "endpoint": "/v1.0/policies/authorizationPolicy",
+      "delegatedScopes": {
+        "read": [
+          "Policy.Read.All"
+        ],
+        "write": [
+          "Policy.ReadWrite.Authorization"
+        ]
+      },
+      "licenseRequirement": {
+        "plans": [],
+        "mode": "none",
+        "notes": "Included in Entra ID Free and higher."
+      },
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": {
+        "standard": {
+          "applicable": true,
+          "summary": "Set defaultUserRolePermissions.allowedToCreateTenants to false."
+        },
+        "itar-cui": {
+          "applicable": true,
+          "summary": "Set defaultUserRolePermissions.allowedToCreateTenants to false."
+        }
+      },
+      "properties": [
+        {
+          "name": "defaultUserRolePermissions.allowedToCreateTenants",
+          "tier": "TierB",
+          "expected": {
+            "standard": false,
+            "itar-cui": false
+          },
+          "notes": "Prevents shadow tenant creation by non-administrators."
+        }
+      ]
+    },
+    {
+      "controlId": "ENTRA-04",
+      "title": "Restrict non-admin BitLocker recovery key reading",
+      "domain": "entra",
+      "tier": "TierB",
+      "apiVersion": "v1.0",
+      "endpoint": "/v1.0/policies/authorizationPolicy",
+      "delegatedScopes": {
+        "read": [
+          "Policy.Read.All"
+        ],
+        "write": [
+          "Policy.ReadWrite.Authorization"
+        ]
+      },
+      "licenseRequirement": {
+        "plans": [],
+        "mode": "none",
+        "notes": "Included in Entra ID Free and higher."
+      },
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": {
+        "standard": {
+          "applicable": true,
+          "summary": "Set defaultUserRolePermissions.allowedToReadBitlockerKeysForOwnedDevice to false."
+        },
+        "itar-cui": {
+          "applicable": true,
+          "summary": "Set defaultUserRolePermissions.allowedToReadBitlockerKeysForOwnedDevice to false."
+        }
+      },
+      "properties": [
+        {
+          "name": "defaultUserRolePermissions.allowedToReadBitlockerKeysForOwnedDevice",
+          "tier": "TierB",
+          "expected": {
+            "standard": false,
+            "itar-cui": false
+          },
+          "notes": "Prevents users from self-retrieving BitLocker recovery keys on owned devices."
+        }
+      ]
+    },
+    {
+      "controlId": "ENTRA-05",
+      "title": "Default user read-other-users invariant check",
+      "domain": "entra",
+      "tier": "DriftAuditOnly",
+      "apiVersion": "v1.0",
+      "endpoint": "/v1.0/policies/authorizationPolicy",
+      "delegatedScopes": {
+        "read": [
+          "Policy.Read.All"
+        ],
+        "write": []
+      },
+      "licenseRequirement": {
+        "plans": [],
+        "mode": "none",
+        "notes": "Included in Entra ID Free and higher."
+      },
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": {
+        "standard": {
+          "applicable": true,
+          "summary": "Audit allowedToReadOtherUsers; preserve false with warning if already restricted, otherwise assert true."
+        },
+        "itar-cui": {
+          "applicable": true,
+          "summary": "Audit allowedToReadOtherUsers; preserve false with warning if already restricted, otherwise assert true."
+        }
+      },
+      "properties": [
+        {
+          "name": "defaultUserRolePermissions.allowedToReadOtherUsers",
+          "tier": "DriftAuditOnly",
+          "expected": {
+            "standard": true,
+            "itar-cui": true
+          },
+          "notes": "Never mutated automatically; if tenant already has false, emit warning and preserve false."
+        }
+      ]
+    },
+    {
+      "controlId": "ENTRA-06",
+      "title": "Restrict agent blueprint creation and audit agent ID directory roles",
+      "domain": "entra",
+      "tier": "ManualPortalOnly",
+      "apiVersion": "portal",
+      "endpoint": "/v1.0/directoryRoles",
+      "delegatedScopes": {
+        "read": [
+          "RoleManagement.Read.Directory",
+          "Directory.Read.All"
+        ],
+        "write": []
+      },
+      "licenseRequirement": {
+        "plans": [],
+        "mode": "none",
+        "notes": "Portal configuration check plus read-only role assignment audit."
+      },
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": {
+        "standard": {
+          "applicable": true,
+          "summary": "Manual portal check for Users can create agent blueprints = No and read-only audit of Agent ID Developer / Agent ID Administrator roles by displayName."
+        },
+        "itar-cui": {
+          "applicable": true,
+          "summary": "Manual portal check for Users can create agent blueprints = No and read-only audit of Agent ID Developer / Agent ID Administrator roles by displayName."
+        }
+      },
+      "properties": [
+        {
+          "name": "portal.usersCanCreateAgentBlueprints",
+          "tier": "ManualPortalOnly",
+          "expected": {
+            "standard": "No",
+            "itar-cui": "No"
+          },
+          "notes": "No public Graph API property documented as of 2026-12 (https://learn.microsoft.com/entra/identity/enterprise-apps/delegate-app-roles); operator verifies in Entra admin center."
+        },
+        {
+          "name": "directoryRoles.agentIdRoles",
+          "tier": "DriftAuditOnly",
+          "expected": {
+            "standard": [
+              "Agent ID Developer",
+              "Agent ID Administrator"
+            ],
+            "itar-cui": [
+              "Agent ID Developer",
+              "Agent ID Administrator"
+            ]
+          },
+          "notes": "Matched by displayName against /v1.0/directoryRoles without hardcoded unverified role template GUIDs."
+        }
+      ]
+    },
+    {
+      "controlId": "ENTRA-07",
+      "title": "Restrict guest user permissions to Restricted Guest User role",
+      "domain": "entra",
+      "tier": "TierB",
+      "apiVersion": "v1.0",
+      "endpoint": "/v1.0/policies/authorizationPolicy",
+      "delegatedScopes": {
+        "read": [
+          "Policy.Read.All"
+        ],
+        "write": [
+          "Policy.ReadWrite.Authorization"
+        ]
+      },
+      "licenseRequirement": {
+        "plans": [],
+        "mode": "none",
+        "notes": "Included in Entra ID Free and higher."
+      },
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": {
+        "standard": {
+          "applicable": true,
+          "summary": "Set guestUserRoleId to Restricted Guest (2af84b1e-32c8-42b7-82bc-daa82404023b)."
+        },
+        "itar-cui": {
+          "applicable": true,
+          "summary": "Set guestUserRoleId to Restricted Guest (2af84b1e-32c8-42b7-82bc-daa82404023b)."
+        }
+      },
+      "properties": [
+        {
+          "name": "guestUserRoleId",
+          "tier": "TierB",
+          "expected": {
+            "standard": "2af84b1e-32c8-42b7-82bc-daa82404023b",
+            "itar-cui": "2af84b1e-32c8-42b7-82bc-daa82404023b"
+          },
+          "notes": "Restricts guest users from enumerating directory objects and groups."
+        }
+      ]
+    },
+    {
+      "controlId": "ENTRA-08",
+      "title": "Harden guest invite policy, viral self-signup flags, and MSOL PowerShell block",
+      "domain": "entra",
+      "tier": "Mixed",
+      "apiVersion": "v1.0",
+      "endpoint": "/v1.0/policies/authorizationPolicy",
+      "delegatedScopes": {
+        "read": [
+          "Policy.Read.All"
+        ],
+        "write": [
+          "Policy.ReadWrite.Authorization"
+        ]
+      },
+      "licenseRequirement": {
+        "plans": [],
+        "mode": "none",
+        "notes": "Included in Entra ID Free and higher."
+      },
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": {
+        "standard": {
+          "applicable": true,
+          "summary": "Disable email-verified join and email-based subscriptions (Tier A); set allowInvitesFrom=adminsAndGuestInviters and blockMsolPowerShell=true (Tier B)."
+        },
+        "itar-cui": {
+          "applicable": true,
+          "summary": "Disable email-verified join and email-based subscriptions (Tier A); set allowInvitesFrom=none and blockMsolPowerShell=true (Tier B)."
+        }
+      },
+      "properties": [
+        {
+          "name": "allowEmailVerifiedUsersToJoinOrganization",
+          "tier": "TierA",
+          "expected": {
+            "standard": false,
+            "itar-cui": false
+          },
+          "notes": "Prevents uninvited viral self-service tenant join."
+        },
+        {
+          "name": "allowedToSignUpEmailBasedSubscriptions",
+          "tier": "TierA",
+          "expected": {
+            "standard": false,
+            "itar-cui": false
+          },
+          "notes": "Prevents unmanaged email-based viral subscriptions."
+        },
+        {
+          "name": "allowInvitesFrom",
+          "tier": "TierB",
+          "expected": {
+            "standard": "adminsAndGuestInviters",
+            "itar-cui": "none"
+          },
+          "notes": "Restricts who can invite B2B external users; none is stricter than adminsAndGuestInviters."
+        },
+        {
+          "name": "blockMsolPowerShell",
+          "tier": "TierB",
+          "expected": {
+            "standard": true,
+            "itar-cui": true
+          },
+          "notes": "Blocks legacy MSOnline PowerShell module access."
+        }
+      ]
+    },
+    {
+      "controlId": "ENTRA-09",
+      "title": "Restrict user app consent and risky app consent",
+      "domain": "entra",
+      "tier": "TierB",
+      "apiVersion": "v1.0",
+      "endpoint": "/v1.0/policies/authorizationPolicy",
+      "delegatedScopes": {
+        "read": [
+          "Policy.Read.All"
+        ],
+        "write": [
+          "Policy.ReadWrite.Authorization"
+        ]
+      },
+      "licenseRequirement": {
+        "plans": [],
+        "mode": "none",
+        "notes": "Included in Entra ID Free and higher."
+      },
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": {
+        "standard": {
+          "applicable": true,
+          "summary": "Clear permissionGrantPoliciesAssigned and set allowUserConsentForRiskyApps to false (requires ENTRA-10 enabled or reviewer groups unless overridden)."
+        },
+        "itar-cui": {
+          "applicable": true,
+          "summary": "Clear permissionGrantPoliciesAssigned and set allowUserConsentForRiskyApps to false (requires ENTRA-10 enabled or reviewer groups unless overridden)."
+        }
+      },
+      "properties": [
+        {
+          "name": "defaultUserRolePermissions.permissionGrantPoliciesAssigned",
+          "tier": "TierB",
+          "expected": {
+            "standard": [],
+            "itar-cui": []
+          },
+          "notes": "Requires admin consent workflow (ENTRA-10) unless -AllowDisableUserConsentWithoutWorkflow is passed."
+        },
+        {
+          "name": "allowUserConsentForRiskyApps",
+          "tier": "TierB",
+          "expected": {
+            "standard": false,
+            "itar-cui": false
+          },
+          "notes": "Blocks user consent to apps flagged as risky."
+        }
+      ]
+    },
+    {
+      "controlId": "ENTRA-10",
+      "title": "Enable admin consent request workflow",
+      "domain": "entra",
+      "tier": "TierA",
+      "apiVersion": "v1.0",
+      "endpoint": "/v1.0/policies/adminConsentRequestPolicy",
+      "delegatedScopes": {
+        "read": [
+          "Policy.Read.All"
+        ],
+        "write": [
+          "Policy.ReadWrite.ConsentRequest"
+        ]
+      },
+      "licenseRequirement": {
+        "plans": [],
+        "mode": "none",
+        "notes": "Included in Entra ID Free and higher."
+      },
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": {
+        "standard": {
+          "applicable": true,
+          "summary": "Enable admin consent workflow via full-object GET -> merge -> PUT when -AdminConsentReviewerGroupIds is supplied."
+        },
+        "itar-cui": {
+          "applicable": true,
+          "summary": "Enable admin consent workflow via full-object GET -> merge -> PUT when -AdminConsentReviewerGroupIds is supplied."
+        }
+      },
+      "properties": [
+        {
+          "name": "isEnabled",
+          "tier": "TierA",
+          "expected": {
+            "standard": true,
+            "itar-cui": true
+          },
+          "notes": "Requires at least one validated reviewer group via -AdminConsentReviewerGroupIds (otherwise BlockedPrerequisite)."
+        },
+        {
+          "name": "notifyReviewers",
+          "tier": "TierA",
+          "expected": {
+            "standard": true,
+            "itar-cui": true
+          },
+          "notes": "Notifies configured reviewers when users request app consent."
+        },
+        {
+          "name": "remindersEnabled",
+          "tier": "TierA",
+          "expected": {
+            "standard": true,
+            "itar-cui": true
+          },
+          "notes": "Sends reminder notifications before consent requests expire."
+        },
+        {
+          "name": "requestDurationInDays",
+          "tier": "TierA",
+          "expected": {
+            "standard": 30,
+            "itar-cui": 30
+          },
+          "notes": "Maximum 30-day pending consent request lifetime."
+        }
+      ]
+    },
+    {
+      "controlId": "ENTRA-11",
+      "title": "Authentication methods policy migration and strong method enablement",
+      "domain": "entra",
+      "tier": "Mixed",
+      "apiVersion": "v1.0",
+      "endpoint": "/v1.0/policies/authenticationMethodsPolicy",
+      "delegatedScopes": {
+        "read": [
+          "Policy.Read.All"
+        ],
+        "write": [
+          "Policy.ReadWrite.AuthenticationMethod"
+        ]
+      },
+      "licenseRequirement": {
+        "plans": [],
+        "mode": "none",
+        "notes": "Included in Entra ID Free and higher."
+      },
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": {
+        "standard": {
+          "applicable": true,
+          "summary": "Additively enable MicrosoftAuthenticator, Fido2, and TemporaryAccessPass only when non-all_users includeTargets exist; audit SMS/Voice and policyMigrationState."
+        },
+        "itar-cui": {
+          "applicable": true,
+          "summary": "Additively enable MicrosoftAuthenticator, Fido2, and TemporaryAccessPass only when non-all_users includeTargets exist; audit SMS/Voice and policyMigrationState."
+        }
+      },
+      "properties": [
+        {
+          "name": "authenticationMethodConfigurations.strongMethods",
+          "tier": "TierA",
+          "expected": {
+            "standard": [
+              "MicrosoftAuthenticator",
+              "Fido2",
+              "TemporaryAccessPass"
+            ],
+            "itar-cui": [
+              "MicrosoftAuthenticator",
+              "Fido2",
+              "TemporaryAccessPass"
+            ]
+          },
+          "notes": "Only mutated when existing non-empty includeTargets (excluding all_users) are already configured."
+        },
+        {
+          "name": "policyMigrationState",
+          "tier": "DriftAuditOnly",
+          "expected": {
+            "standard": "migrationComplete",
+            "itar-cui": "migrationComplete"
+          },
+          "notes": "Audit and manual checklist only; never auto-advance premigration -> migrationComplete."
+        },
+        {
+          "name": "authenticationMethodConfigurations.weakMethodsDisabled",
+          "tier": "DriftAuditOnly",
+          "expected": {
+            "standard": [
+              "Sms",
+              "Voice"
+            ],
+            "itar-cui": [
+              "Sms",
+              "Voice"
+            ]
+          },
+          "notes": "Audit and manual checklist only so existing user sign-in methods are not broken unattended."
+        }
+      ]
+    },
+    {
+      "controlId": "ENTRA-12",
+      "title": "Security Defaults posture audit",
+      "domain": "entra",
+      "tier": "DriftAuditOnly",
+      "apiVersion": "v1.0",
+      "endpoint": "/v1.0/policies/identitySecurityDefaultsEnforcementPolicy",
+      "delegatedScopes": {
+        "read": [
+          "Policy.Read.All"
+        ],
+        "write": []
+      },
+      "licenseRequirement": {
+        "plans": [],
+        "mode": "none",
+        "notes": "Security Defaults is free; replacing it with Conditional Access requires Entra ID P1."
+      },
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": {
+        "standard": {
+          "applicable": true,
+          "summary": "Audit Security Defaults vs Conditional Access; emit manual cutover checklist if enabled alongside CA."
+        },
+        "itar-cui": {
+          "applicable": true,
+          "summary": "Audit Security Defaults; Conditional Access is required for itar-cui posture."
+        }
+      },
+      "properties": [
+        {
+          "name": "isEnabled",
+          "tier": "DriftAuditOnly",
+          "expected": {
+            "standard": false,
+            "itar-cui": false
+          },
+          "notes": "Never mutated automatically in v1; manual cutover checklist guides safe disablement after CA enforcement."
+        }
+      ]
+    },
+    {
+      "controlId": "ENTRA-13",
+      "title": "Deploy report-only Conditional Access hardening baseline",
+      "domain": "entra",
+      "tier": "TierA",
+      "apiVersion": "v1.0",
+      "endpoint": "/v1.0/identity/conditionalAccess/policies",
+      "delegatedScopes": {
+        "read": [
+          "Policy.Read.All",
+          "Directory.Read.All"
+        ],
+        "write": [
+          "Policy.ReadWrite.ConditionalAccess"
+        ]
+      },
+      "licenseRequirement": {
+        "plans": [
+          "AAD_PREMIUM",
+          "AAD_PREMIUM_P2",
+          "SPB"
+        ],
+        "mode": "any",
+        "notes": "Requires Entra ID P1 or P2."
+      },
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": {
+        "standard": {
+          "applicable": true,
+          "summary": "Deploy 5 [avd-ops-hardening] CA policies in enabledForReportingButNotEnforced with 8h sign-in frequency.",
+          "signInFrequencyHours": 8
+        },
+        "itar-cui": {
+          "applicable": true,
+          "summary": "Deploy 5 [avd-ops-hardening] CA policies in enabledForReportingButNotEnforced with 4h sign-in frequency.",
+          "signInFrequencyHours": 4
+        }
+      },
+      "properties": [
+        {
+          "name": "conditionalAccess.state",
+          "tier": "TierA",
+          "expected": {
+            "standard": "enabledForReportingButNotEnforced",
+            "itar-cui": "enabledForReportingButNotEnforced"
+          },
+          "notes": "Never demote an already enabled policy to reportOnly; enforce >= 2 cloud-only break-glass GAs and Kerberos appId exclusion before apply."
+        },
+        {
+          "name": "conditionalAccess.signInFrequencyHours",
+          "tier": "TierA",
+          "expected": {
+            "standard": 8,
+            "itar-cui": 4
+          },
+          "notes": "Applied to the persistent browser / KMSI template."
+        }
+      ],
+      "conditionalAccessTemplates": [
+        "baselines/conditional-access/tenant-block-legacy-auth.json",
+        "baselines/conditional-access/tenant-require-mfa-all-users.json",
+        "baselines/conditional-access/tenant-phishing-resistant-mfa-admins.json",
+        "baselines/conditional-access/tenant-persistent-browser-kmsi.json",
+        "baselines/conditional-access/tenant-require-compliant-device.json"
+      ]
+    },
+    {
+      "controlId": "ENTRA-14",
+      "title": "Disable Keep Me Signed In (KMSI) portal prompt",
+      "domain": "entra",
+      "tier": "ManualPortalOnly",
+      "apiVersion": "portal",
+      "endpoint": "portal://entra/companyBranding/keepMeSignedIn",
+      "delegatedScopes": {
+        "read": [],
+        "write": []
+      },
+      "licenseRequirement": {
+        "plans": [],
+        "mode": "none",
+        "notes": "Company branding / User settings portal toggle."
+      },
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": {
+        "standard": {
+          "applicable": true,
+          "summary": "Manual portal check: Show option to remain signed in = No (ENTRA-13 reportOnly does not supersede KMSI)."
+        },
+        "itar-cui": {
+          "applicable": true,
+          "summary": "Manual portal check: Show option to remain signed in = No (ENTRA-13 reportOnly does not supersede KMSI)."
+        }
+      },
+      "properties": [
+        {
+          "name": "portal.showKeepMeSignedIn",
+          "tier": "ManualPortalOnly",
+          "expected": {
+            "standard": "No",
+            "itar-cui": "No"
+          },
+          "notes": "Report-only CA session controls do not replace portal KMSI disablement."
+        }
+      ]
+    },
+    {
+      "controlId": "ENTRA-15",
+      "title": "Disable LinkedIn account connections",
+      "domain": "entra",
+      "tier": "ManualPortalOnly",
+      "apiVersion": "portal",
+      "endpoint": "portal://entra/userSettings/linkedInAccountConnections",
+      "delegatedScopes": {
+        "read": [],
+        "write": []
+      },
+      "licenseRequirement": {
+        "plans": [],
+        "mode": "none",
+        "notes": "Entra user settings portal toggle in Commercial cloud; NotApplicable in US Government."
+      },
+      "clouds": [
+        "commercial"
+      ],
+      "postures": {
+        "standard": {
+          "applicable": true,
+          "summary": "Manual portal check in Commercial: LinkedIn account connections = Off (NotApplicable in usgov)."
+        },
+        "itar-cui": {
+          "applicable": true,
+          "summary": "Manual portal check in Commercial: LinkedIn account connections = Off (NotApplicable in usgov)."
+        }
+      },
+      "properties": [
+        {
+          "name": "portal.linkedInAccountConnections",
+          "tier": "ManualPortalOnly",
+          "expected": {
+            "standard": "Off",
+            "itar-cui": "Off"
+          },
+          "notes": "Scores NotApplicable automatically when -Cloud usgov is selected."
+        }
+      ]
+    },
+    {
+      "controlId": "ENTRA-16",
+      "title": "Privileged directory role and PIM hygiene audit",
+      "domain": "entra",
+      "tier": "DriftAuditOnly",
+      "apiVersion": "v1.0",
+      "endpoint": "/v1.0/directoryRoles",
+      "delegatedScopes": {
+        "read": [
+          "Directory.Read.All",
+          "RoleManagement.Read.Directory"
+        ],
+        "write": []
+      },
+      "licenseRequirement": {
+        "plans": [
+          "AAD_PREMIUM_P2"
+        ],
+        "mode": "optional_p2",
+        "notes": "Base /v1.0/directoryRoles audit works on all tiers; PIM schedule inspection requires Entra ID P2 or Entra ID Governance."
+      },
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": {
+        "standard": {
+          "applicable": true,
+          "summary": "Audit active human, eligible, group-derived, and nonhuman Global Administrators (<= 5 active, >= 2 total).",
+          "maxActiveGlobalAdmins": 5,
+          "minTotalGlobalAdmins": 2
+        },
+        "itar-cui": {
+          "applicable": true,
+          "summary": "Audit active human, eligible, group-derived, and nonhuman Global Administrators (<= 5 active, >= 2 total) plus PIM schedule enforcement.",
+          "maxActiveGlobalAdmins": 5,
+          "minTotalGlobalAdmins": 2
+        }
+      },
+      "properties": [
+        {
+          "name": "globalAdmin.activeHumanCountMax",
+          "tier": "DriftAuditOnly",
+          "expected": {
+            "standard": 5,
+            "itar-cui": 5
+          },
+          "notes": "Counts distinct active human Global Administrators and flags nonhuman or group-derived standing assignments."
+        },
+        {
+          "name": "globalAdmin.totalCountMin",
+          "tier": "DriftAuditOnly",
+          "expected": {
+            "standard": 2,
+            "itar-cui": 2
+          },
+          "notes": "Ensures redundant emergency administrative coverage exists."
+        }
+      ]
+    }
+  ]
+}
