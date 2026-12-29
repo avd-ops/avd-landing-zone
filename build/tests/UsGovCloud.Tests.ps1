@@ -19,7 +19,7 @@ Describe 'C26 Cloud Environment Contract and PINS.json' {
     $c26.clouds.commercial.psEnvironmentName | Should -Be 'AzureCloud'
     $c26.clouds.usgov.psEnvironmentName | Should -Be 'AzureUSGovernment'
     $c26.clouds.usgov.entraEnvironment | Should -Be 'USGov'
-    $c26.clouds.usgov.privateDnsZones.avdConnection | Should -Be 'privatelink.avd.azure.us'
+    $c26.clouds.usgov.privateDnsZones.avdConnection | Should -Be 'privatelink.wvd.azure.us'
     $c26.clouds.usgov.privateDnsZones.avdGlobal | Should -Be 'privatelink-global.wvd.azure.us'
 
     $pins = Get-Content -LiteralPath (Join-Path $script:contractsDir 'PINS.json') -Raw | ConvertFrom-Json
@@ -41,7 +41,7 @@ Describe 'C26 Cloud Environment Contract and PINS.json' {
     $gov.mgEnvironment | Should -Be 'USGov'
     $gov.endpoints.arm | Should -Be 'https://management.usgovcloudapi.net'
     $gov.endpoints.graph | Should -Be 'https://graph.microsoft.us'
-    $gov.privateDnsZones.avdConnection | Should -Be 'privatelink.avd.azure.us'
+    $gov.privateDnsZones.avdConnection | Should -Be 'privatelink.wvd.azure.us'
     $gov.privateDnsZones.avdGlobal | Should -Be 'privatelink-global.wvd.azure.us'
     ($gov.regions -contains 'usgovvirginia') | Should -BeTrue
     ($gov.regions -contains 'usgovarizona') | Should -BeTrue

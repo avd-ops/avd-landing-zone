@@ -15,6 +15,11 @@ Describe 'avd-security Bicep control plane' {
             $compiled | Should -Match 'c95b54ad-0614-4633-ab29-104b01235cbf'
             $compiled | Should -Match '"teardownManifest"\s*:'
             $compiled | Should -Not -Match '404c3081-a854-4457-ae30-26a93ef943f9'
+            $doc = $compiled | ConvertFrom-Json
+            $doc.parameters.denySessionHostEastWest.type | Should -Be 'bool'
+            $doc.parameters.denySessionHostEastWest.defaultValue | Should -BeTrue
+            $doc.outputs.eastWestIsolationEnabled.type | Should -Be 'bool'
+            $doc.outputs.eastWestIsolationEnabled.value | Should -Be "[parameters('denySessionHostEastWest')]"
         }
         finally {
             if (Test-Path $tempOut) { Remove-Item $tempOut -Force }
