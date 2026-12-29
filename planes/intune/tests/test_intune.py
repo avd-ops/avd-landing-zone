@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import subprocess
 import tempfile
@@ -15,10 +16,16 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = ROOT / "scripts"
 PROFILES_DIR = ROOT / "profiles"
 
-import sys
 
-sys.path.insert(0, str(SCRIPTS_DIR))
-import validate  # noqa: E402
+def _load_intune_validate():
+    spec = importlib.util.spec_from_file_location("avd_intune_validate", SCRIPTS_DIR / "validate.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+validate = _load_intune_validate()
 
 
 SAMPLE_ENTRA_MANIFEST = {
@@ -1149,6 +1156,58 @@ $resolver = {{
             bad_comp[key] = True
             errs = validate.validate_win365_profile(bad_comp, Path("bad-win365-comp.json"))
             self.assertTrue(any(key in e for e in errs), f"Expected error for {key}, got {errs}")
+
+    def test_tenant_hardening_baseline_and_enrollment_profiles(self) -> None:
+        schema_path = ROOT / "contracts" / "intune-hardening-baseline.schema.json"
+        baseline_path = ROOT / "baselines" / "tenant-hardening-baseline.json"
+        self.assertTrue(schema_path.is_file())
+        self.assertTrue(baseline_path.is_file())
+
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        self.assertEqual(schema["$schema"], "https://json-schema.org/draft/2020-12/schema")
+        self.assertEqual(validate.assert_recursive_no_additional_properties(schema, "schema"), [])
+
+        baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            validate.validate_hardening_baseline(baseline, Path("baselines/tenant-hardening-baseline.json"), schema),
+            [],
+        )
+        controls_by_id = {c["controlId"]: c for c in baseline["controls"]}
+        self.assertEqual(set(controls_by_id.keys()), {f"INTUNE-0{i}" for i in range(1, 7)})
+        self.assertEqual(controls_by_id["INTUNE-01"]["tier"], "TierB")
+        self.assertEqual(controls_by_id["INTUNE-02"]["tier"], "TierB")
+        self.assertEqual(controls_by_id["INTUNE-03"]["tier"], "TierA")
+        self.assertEqual(controls_by_id["INTUNE-04"]["tier"], "DriftAuditOnly")
+        self.assertEqual(controls_by_id["INTUNE-05"]["tier"], "TierA")
+        self.assertEqual(controls_by_id["INTUNE-06"]["tier"], "TierB")
+
+        # Enrollment templates exist and validate cleanly
+        plat = json.loads((PROFILES_DIR / "enrollment" / "platform-restrictions.json").read_text(encoding="utf-8"))
+        self.assertEqual(validate.validate_enrollment_profile(plat, Path("platform-restrictions.json")), [])
+        self.assertTrue(plat["windowsHomeSkuRestriction"]["platformBlocked"])
+        self.assertTrue(plat["windowsRestriction"]["personalDeviceEnrollmentBlocked"])
+
+        limit = json.loads((PROFILES_DIR / "enrollment" / "device-limit-restriction.json").read_text(encoding="utf-8"))
+        self.assertEqual(validate.validate_enrollment_profile(limit, Path("device-limit-restriction.json")), [])
+        self.assertEqual(limit["limit"], 5)
+
+        # Negative cases: extra property, missing control, broken profileRef, invalid enrollment templates
+        bad_extra = dict(baseline, unexpected="nope")
+        self.assertTrue(validate.validate_hardening_baseline(bad_extra, Path("bad.json"), schema))
+
+        bad_missing_ctrl = dict(baseline, controls=baseline["controls"][:-1])
+        self.assertTrue(validate.validate_hardening_baseline(bad_missing_ctrl, Path("bad.json"), schema))
+
+        bad_ref = json.loads(baseline_path.read_text(encoding="utf-8"))
+        bad_ref["controls"][1]["profileRefs"].append("profiles/enrollment/does-not-exist.json")
+        self.assertTrue(validate.validate_hardening_baseline(bad_ref, Path("bad-ref.json"), schema))
+
+        bad_plat = json.loads((PROFILES_DIR / "enrollment" / "platform-restrictions.json").read_text(encoding="utf-8"))
+        bad_plat["windowsHomeSkuRestriction"]["platformBlocked"] = False
+        self.assertTrue(validate.validate_enrollment_profile(bad_plat, Path("bad-plat.json")))
+
+        bad_limit = dict(limit, limit=0)
+        self.assertTrue(validate.validate_enrollment_profile(bad_limit, Path("bad-limit.json")))
 
 
 if __name__ == "__main__":

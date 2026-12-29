@@ -1,0 +1,308 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://avd-ops.dev/contracts/m365-hardening-baseline.schema.json",
+  "title": "avd-m365 tenant hardening baseline",
+  "description": "Declarative baseline schema for M365-01 through M365-07 extending vdi-workplace-baseline.json across commercial and usgov clouds.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "version",
+    "name",
+    "extendsBaseline",
+    "cloudParity",
+    "sharePointNormalized",
+    "controls"
+  ],
+  "properties": {
+    "schema": {
+      "const": "avd-ops-m365-hardening-baseline/v1"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "extendsBaseline": {
+      "const": "baselines/vdi-workplace-baseline.json"
+    },
+    "cloudParity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commercial",
+        "usgov"
+      ],
+      "properties": {
+        "commercial": {
+          "$ref": "#/$defs/cloudParityProfile"
+        },
+        "usgov": {
+          "$ref": "#/$defs/cloudParityProfile"
+        }
+      }
+    },
+    "sharePointNormalized": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "excludedFileExtensionsForSyncApp"
+      ],
+      "properties": {
+        "excludedFileExtensionsForSyncApp": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+$"
+          }
+        }
+      }
+    },
+    "controls": {
+      "type": "array",
+      "minItems": 7,
+      "items": {
+        "$ref": "#/$defs/m365Control"
+      }
+    }
+  },
+  "$defs": {
+    "scalarOrList": {
+      "type": [
+        "boolean",
+        "integer",
+        "string",
+        "array"
+      ]
+    },
+    "cloudParityProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "graphEndpoint",
+        "sharePointSuffix",
+        "exchangeEnvironmentName",
+        "teamsAdminEnvironment",
+        "spfInclude",
+        "teamsVdiDefaultMode"
+      ],
+      "properties": {
+        "graphEndpoint": {
+          "type": "string",
+          "enum": [
+            "https://graph.microsoft.com",
+            "https://graph.microsoft.us"
+          ]
+        },
+        "sharePointSuffix": {
+          "type": "string",
+          "enum": [
+            ".sharepoint.com",
+            ".sharepoint.us"
+          ]
+        },
+        "exchangeEnvironmentName": {
+          "type": "string",
+          "enum": [
+            "O365Default",
+            "O365USGovGCCHigh"
+          ]
+        },
+        "teamsAdminEnvironment": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            null,
+            "TeamsGCCH"
+          ]
+        },
+        "spfInclude": {
+          "type": "string",
+          "enum": [
+            "spf.protection.outlook.com",
+            "spf.protection.office365.us"
+          ]
+        },
+        "teamsVdiDefaultMode": {
+          "type": "string",
+          "enum": [
+            "SlimCore",
+            "WebRtc"
+          ]
+        }
+      }
+    },
+    "controlProperty": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "tier",
+        "standard",
+        "itar-cui"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tier": {
+          "type": "string",
+          "enum": [
+            "TierA",
+            "TierB",
+            "DriftAuditOnly"
+          ]
+        },
+        "standard": {
+          "$ref": "#/$defs/scalarOrList"
+        },
+        "itar-cui": {
+          "$ref": "#/$defs/scalarOrList"
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "m365Control": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "controlId",
+        "title",
+        "domain",
+        "tier",
+        "channel",
+        "endpointsOrCmdlets",
+        "delegatedScopesOrRoles",
+        "licenseRequirement",
+        "clouds",
+        "postures",
+        "safetyGates",
+        "properties"
+      ],
+      "properties": {
+        "controlId": {
+          "type": "string",
+          "pattern": "^M365-0[1-7]$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "domain": {
+          "const": "m365"
+        },
+        "tier": {
+          "type": "string",
+          "enum": [
+            "TierA",
+            "TierB",
+            "DriftAuditOnly",
+            "Mixed"
+          ]
+        },
+        "channel": {
+          "type": "string",
+          "enum": [
+            "graph",
+            "exo",
+            "teams",
+            "mixed"
+          ]
+        },
+        "endpointsOrCmdlets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "delegatedScopesOrRoles": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "read",
+            "write"
+          ],
+          "properties": {
+            "read": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "write": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "licenseRequirement": {
+          "type": "string",
+          "enum": [
+            "SHAREPOINT_OR_WAC",
+            "INTUNE_AND_M365_APPS",
+            "EXCHANGE_OR_M365_BASE",
+            "TEAMS_SERVICE_PLAN",
+            "EXCHANGE_OR_EOP",
+            "EOP_OR_MDO"
+          ]
+        },
+        "clouds": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "enum": [
+              "commercial",
+              "usgov"
+            ]
+          }
+        },
+        "postures": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "itar-cui"
+            ]
+          }
+        },
+        "safetyGates": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "properties": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/controlProperty"
+          }
+        }
+      }
+    }
+  }
+}

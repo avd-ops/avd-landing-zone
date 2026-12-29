@@ -4,17 +4,18 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
-
-import validate  # noqa: E402
+_VALIDATE_SPEC = importlib.util.spec_from_file_location("entra_validate", ROOT / "scripts" / "validate.py")
+assert _VALIDATE_SPEC is not None and _VALIDATE_SPEC.loader is not None
+validate = importlib.util.module_from_spec(_VALIDATE_SPEC)
+_VALIDATE_SPEC.loader.exec_module(validate)
 
 
 class TestEntraControlPlane(unittest.TestCase):
@@ -187,6 +188,63 @@ class TestEntraControlPlane(unittest.TestCase):
         self.assertIn("lab and ci", doc)
         self.assertIn("untested", doc)
         self.assertIn("scope tags", doc)
+
+    def test_entra_hardening_baseline_and_ca_templates(self) -> None:
+        import jsonschema
+
+        schema_path = ROOT / "contracts" / "entra-hardening-baseline.schema.json"
+        baseline_path = ROOT / "baselines" / "tenant-hardening-baseline.json"
+        self.assertTrue(schema_path.is_file())
+        self.assertTrue(baseline_path.is_file())
+
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+        self.assertEqual(schema["$schema"], "https://json-schema.org/draft/2020-12/schema")
+        jsonschema.Draft202012Validator.check_schema(schema)
+        jsonschema.validate(instance=baseline, schema=schema)
+
+        control_ids = [c["controlId"] for c in baseline["controls"]]
+        self.assertEqual(control_ids, [f"ENTRA-{i:02d}" for i in range(1, 17)])
+
+        ca_dir = ROOT / "baselines" / "conditional-access"
+        deploy_ca_dir = ROOT / "policies" / "conditional-access"
+        self.assertEqual(list(deploy_ca_dir.glob("tenant-*.json")), [])
+
+        ca_files = sorted(ca_dir.glob("tenant-*.json"))
+        self.assertEqual(len(ca_files), 5)
+        for cf in ca_files:
+            data = json.loads(cf.read_text(encoding="utf-8"))
+            self.assertTrue(data["displayName"].startswith("[avd-ops-hardening]"))
+            self.assertEqual(data["state"], "enabledForReportingButNotEnforced")
+            ca_errs: list[str] = []
+            validate.validate_hardening_ca_template(data, cf.relative_to(ROOT), ca_errs)
+            self.assertEqual(ca_errs, [])
+
+    def test_hardening_validators_reject_invalid_inputs(self) -> None:
+        import jsonschema
+
+        schema = json.loads(
+            (ROOT / "contracts" / "entra-hardening-baseline.schema.json").read_text(encoding="utf-8")
+        )
+        baseline = json.loads(
+            (ROOT / "baselines" / "tenant-hardening-baseline.json").read_text(encoding="utf-8")
+        )
+        baseline["unexpectedField"] = True
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate(instance=baseline, schema=schema)
+
+        ca_errs: list[str] = []
+        validate.validate_hardening_ca_template(
+            {
+                "displayName": "[avd-ops-hardening] Invalid Enabled Policy",
+                "state": "enabled",
+                "conditions": {"applications": {}, "users": {}},
+                "grantControls": {"operator": "OR", "builtInControls": ["block"]},
+            },
+            Path("baselines/conditional-access/tenant-block-legacy-auth.json"),
+            ca_errs,
+        )
+        self.assertTrue(any("enabledForReportingButNotEnforced" in e for e in ca_errs))
 
 
 if __name__ == "__main__":

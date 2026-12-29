@@ -39,6 +39,7 @@ Consumes `entra-manifest.json` device and user group targets and produces `intun
 ## Docs
 
 - Endpoint security policies, coexistence, first-boot EDR onboarding, and control-plane boundaries: [docs/endpoint-security.md](docs/endpoint-security.md) (`avd-intune` delivers endpoint policies; Defender for Cloud enablement stays in `avd-azure` / `avd-landing-zone` via `enableDefenderForCloud`; MDE/Defender XDR tenant-wide admin config and SOAR stay outside this repo)
+- Tenant hardening baseline (`INTUNE-01..06`): [baselines/tenant-hardening-baseline.json](baselines/tenant-hardening-baseline.json) ([schema](contracts/intune-hardening-baseline.schema.json)) and enrollment restriction templates under [profiles/enrollment/](profiles/enrollment/), audited and applied via [../../scripts/security/Invoke-AvdTenantHardening.ps1](../../scripts/security/Invoke-AvdTenantHardening.ps1)
 - Agent instructions & guardrails: [AGENTS.md](AGENTS.md)
 - Repo page on avd-ops: [avd-ops.dev/docs/repos/avd-intune](https://avd-ops.dev/docs/repos/avd-intune.html)
 

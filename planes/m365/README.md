@@ -36,6 +36,7 @@ Consumes `entra-manifest.json` user group targets and produces `m365-manifest.js
 
 ## Docs
 
+- Tenant hardening baseline (`M365-01..07`): [baselines/tenant-hardening-baseline.json](baselines/tenant-hardening-baseline.json) ([schema](contracts/m365-hardening-baseline.schema.json)), extending `baselines/vdi-workplace-baseline.json` and audited/applied via [../../scripts/security/Invoke-AvdTenantHardening.ps1](../../scripts/security/Invoke-AvdTenantHardening.ps1)
 - Agent instructions & guardrails: [AGENTS.md](AGENTS.md)
 - Repo page on avd-ops: [avd-ops.dev/docs/repos/avd-m365](https://avd-ops.dev/docs/repos/avd-m365.html)
 

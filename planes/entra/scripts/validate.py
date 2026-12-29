@@ -112,6 +112,172 @@ def validate_manifest_data(data: Any, label: str, errors: list[str]) -> None:
         errors.append(f"{label}: entraKerberosReady must be a boolean, got {kerb!r}")
 
 
+EXPECTED_HARDENING_CA_TEMPLATES = (
+    "tenant-block-legacy-auth.json",
+    "tenant-require-mfa-all-users.json",
+    "tenant-phishing-resistant-mfa-admins.json",
+    "tenant-persistent-browser-kmsi.json",
+    "tenant-require-compliant-device.json",
+)
+EXPECTED_ENTRA_CONTROL_IDS = tuple(f"ENTRA-{i:02d}" for i in range(1, 17))
+DRAFT_2020_12_URI = "https://json-schema.org/draft/2020-12/schema"
+
+
+def _check_recursive_no_additional_properties(node: Any, path: str, errors: list[str]) -> None:
+    if isinstance(node, dict):
+        node_type = node.get("type")
+        is_object_schema = node_type == "object" or (isinstance(node_type, list) and "object" in node_type)
+        if is_object_schema and node.get("additionalProperties") is not False:
+            errors.append(f"{path}: object schema must set 'additionalProperties': false")
+        for key, value in node.items():
+            if isinstance(value, (dict, list)):
+                _check_recursive_no_additional_properties(value, f"{path}.{key}", errors)
+    elif isinstance(node, list):
+        for idx, item in enumerate(node):
+            if isinstance(item, (dict, list)):
+                _check_recursive_no_additional_properties(item, f"{path}[{idx}]", errors)
+
+
+def validate_hardening_ca_template(data: Any, rel: Path, errors: list[str]) -> None:
+    if not isinstance(data, dict):
+        errors.append(f"{rel}: CA template must be a JSON object")
+        return
+
+    display_name = data.get("displayName")
+    if not isinstance(display_name, str) or not display_name.startswith("[avd-ops-hardening]"):
+        errors.append(f"{rel}: displayName must start with '[avd-ops-hardening]', got {display_name!r}")
+
+    if data.get("state") != "enabledForReportingButNotEnforced":
+        errors.append(
+            f"{rel}: state must be 'enabledForReportingButNotEnforced', got {data.get('state')!r}"
+        )
+
+    conditions = data.get("conditions")
+    if not isinstance(conditions, dict):
+        errors.append(f"{rel}: conditions must be a JSON object")
+        return
+
+    grant_controls = data.get("grantControls")
+    session_controls = data.get("sessionControls")
+    if grant_controls is None and session_controls is None:
+        errors.append(f"{rel}: must define at least one of 'grantControls' or 'sessionControls'")
+    if grant_controls is not None and not isinstance(grant_controls, dict):
+        errors.append(f"{rel}: grantControls must be an object when present")
+    if session_controls is not None and not isinstance(session_controls, dict):
+        errors.append(f"{rel}: sessionControls must be an object when present")
+
+    apps = conditions.get("applications", {})
+    users = conditions.get("users", {})
+    if not isinstance(apps, dict) or not isinstance(users, dict):
+        errors.append(f"{rel}: conditions.applications and conditions.users must be objects")
+        return
+
+    name = rel.name
+    if name == "tenant-block-legacy-auth.json":
+        client_types = conditions.get("clientAppTypes", [])
+        if not ("exchangeActiveSync" in client_types and "other" in client_types):
+            errors.append(f"{rel}: clientAppTypes must include 'exchangeActiveSync' and 'other'")
+        built_in = (grant_controls or {}).get("builtInControls", [])
+        if "block" not in built_in:
+            errors.append(f"{rel}: grantControls.builtInControls must include 'block'")
+    elif name == "tenant-require-mfa-all-users.json":
+        exclude_roles = users.get("excludeRoles", [])
+        if "d29b2b05-8046-44ba-8758-1e26182fcf32" not in exclude_roles:
+            errors.append(
+                f"{rel}: conditions.users.excludeRoles must exclude Directory Synchronization Accounts (d29b2b05-8046-44ba-8758-1e26182fcf32)"
+            )
+        exclude_apps = apps.get("excludeApplications", [])
+        if "0af06dc6-e4b5-4f28-818e-e78e62d137a5" in exclude_apps:
+            errors.append(
+                f"{rel}: must NOT exclude Windows 365 (0af06dc6-e4b5-4f28-818e-e78e62d137a5)"
+            )
+        built_in = (grant_controls or {}).get("builtInControls", [])
+        if "mfa" not in built_in:
+            errors.append(f"{rel}: grantControls.builtInControls must include 'mfa'")
+    elif name == "tenant-phishing-resistant-mfa-admins.json":
+        strength = (grant_controls or {}).get("authenticationStrength", {})
+        if not isinstance(strength, dict) or strength.get("id") != "00000000-0000-0000-0000-000000000004":
+            errors.append(
+                f"{rel}: grantControls.authenticationStrength.id must be '00000000-0000-0000-0000-000000000004'"
+            )
+        if not users.get("includeRoles"):
+            errors.append(f"{rel}: conditions.users.includeRoles must be a non-empty list")
+    elif name == "tenant-persistent-browser-kmsi.json":
+        if apps.get("includeApplications") != ["All"]:
+            errors.append(f"{rel}: conditions.applications.includeApplications must be ['All']")
+        pb = (session_controls or {}).get("persistentBrowser", {})
+        if not isinstance(pb, dict) or pb.get("mode") != "never":
+            errors.append(f"{rel}: sessionControls.persistentBrowser.mode must be 'never'")
+        sif = (session_controls or {}).get("signInFrequency", {})
+        if not isinstance(sif, dict) or sif.get("value") != 8 or sif.get("type") != "hours":
+            errors.append(f"{rel}: sessionControls.signInFrequency must default to 8 hours")
+    elif name == "tenant-require-compliant-device.json":
+        exclude_apps = apps.get("excludeApplications", [])
+        if "372140e0-b3b7-4226-8ef9-d57986796201" not in exclude_apps:
+            errors.append(
+                f"{rel}: conditions.applications.excludeApplications must exclude Azure Windows VM Sign-In (372140e0-b3b7-4226-8ef9-d57986796201)"
+            )
+        built_in = (grant_controls or {}).get("builtInControls", [])
+        if "compliantDevice" not in built_in:
+            errors.append(f"{rel}: grantControls.builtInControls must include 'compliantDevice'")
+
+
+def validate_hardening_baseline(
+    baseline_path: Path, schema_path: Path, errors: list[str]
+) -> None:
+    if not schema_path.is_file():
+        errors.append("contracts/entra-hardening-baseline.schema.json: missing baseline schema file")
+        return
+    try:
+        schema_data = json.loads(schema_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        errors.append(f"contracts/entra-hardening-baseline.schema.json: invalid JSON: {exc}")
+        return
+
+    if schema_data.get("$schema") != DRAFT_2020_12_URI:
+        errors.append(
+            f"contracts/entra-hardening-baseline.schema.json: $schema must be {DRAFT_2020_12_URI!r}"
+        )
+    _check_recursive_no_additional_properties(
+        schema_data, "contracts/entra-hardening-baseline.schema.json", errors
+    )
+
+    if not baseline_path.is_file():
+        errors.append("baselines/tenant-hardening-baseline.json: missing hardening baseline file")
+        return
+    try:
+        baseline_data = json.loads(baseline_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        errors.append(f"baselines/tenant-hardening-baseline.json: invalid JSON: {exc}")
+        return
+
+    try:
+        import jsonschema  # type: ignore
+
+        validator = jsonschema.Draft202012Validator(schema_data)
+        for err in sorted(validator.iter_errors(baseline_data), key=lambda e: list(e.path)):
+            loc = ".".join(str(p) for p in err.path) or "<root>"
+            errors.append(f"baselines/tenant-hardening-baseline.json: schema error at {loc}: {err.message}")
+    except ImportError:
+        pass
+
+    controls = baseline_data.get("controls", []) if isinstance(baseline_data, dict) else []
+    control_ids = [c.get("controlId") for c in controls if isinstance(c, dict)]
+    if sorted(control_ids) != sorted(EXPECTED_ENTRA_CONTROL_IDS):
+        errors.append(
+            f"baselines/tenant-hardening-baseline.json: controls must cover {EXPECTED_ENTRA_CONTROL_IDS[0]}..{EXPECTED_ENTRA_CONTROL_IDS[-1]}, got {control_ids}"
+        )
+
+    for c in controls:
+        if isinstance(c, dict) and c.get("controlId") == "ENTRA-13":
+            templates = c.get("conditionalAccessTemplates", [])
+            for tpl_rel in templates:
+                if not (ROOT / tpl_rel).is_file():
+                    errors.append(
+                        f"baselines/tenant-hardening-baseline.json: missing referenced CA template {tpl_rel}"
+                    )
+
+
 def validate_repo(manifest_path: Path | None = None) -> list[str]:
     errors: list[str] = []
 
@@ -134,6 +300,17 @@ def validate_repo(manifest_path: Path | None = None) -> list[str]:
         except Exception as exc:
             errors.append(f"contracts/cloud-environments.json: invalid JSON: {exc}")
 
+    validate_hardening_baseline(
+        ROOT / "baselines" / "tenant-hardening-baseline.json",
+        ROOT / "contracts" / "entra-hardening-baseline.schema.json",
+        errors,
+    )
+
+    ca_baseline_dir = ROOT / "baselines" / "conditional-access"
+    for expected_tpl in EXPECTED_HARDENING_CA_TEMPLATES:
+        if not (ca_baseline_dir / expected_tpl).is_file():
+            errors.append(f"baselines/conditional-access/{expected_tpl}: missing hardening CA template")
+
     for jf in ROOT.rglob("*.json"):
         if ".git" in jf.parts:
             continue
@@ -153,6 +330,8 @@ def validate_repo(manifest_path: Path | None = None) -> list[str]:
                     errors.append(f"{rel}: missing required key '{req}'")
             if data.get("state") not in VALID_CA_STATES:
                 errors.append(f"{rel}: invalid state {data.get('state')!r}")
+        elif jf.parent == ca_baseline_dir and jf.name.startswith("tenant-"):
+            validate_hardening_ca_template(data, rel, errors)
 
     for shf in ROOT.rglob("*.sh"):
         if ".git" in shf.parts:

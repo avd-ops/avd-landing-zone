@@ -16,6 +16,9 @@ parameters/**/*.json
 # PSRule reports
 reports/
 
+# Tenant hardening default output
+out/
+
 # OS / editor
 .DS_Store
 .vscode/

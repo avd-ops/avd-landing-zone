@@ -11,6 +11,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from jsonschema import Draft202012Validator, SchemaError
+
 ROOT = Path(__file__).resolve().parent.parent
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 FILTER_DEVICE_PROP_RE = re.compile(r"\bdevice\.([A-Za-z][A-Za-z0-9]*)\b")
@@ -280,6 +282,132 @@ def validate_win365_profile(data: Any, rel_path: Path) -> list[str]:
     return errs
 
 
+def assert_recursive_no_additional_properties(node: Any, label: str, path: str = "$") -> list[str]:
+    """Ensure every object schema node specifies additionalProperties: false."""
+    errs: list[str] = []
+    if not isinstance(node, dict):
+        return errs
+
+    node_type = node.get("type")
+    is_object = node_type == "object" or (isinstance(node_type, list) and "object" in node_type)
+    if is_object and node.get("additionalProperties") is not False:
+        errs.append(f"{label}: object schema at '{path}' must set additionalProperties: false")
+
+    for container_key in ("properties", "$defs", "definitions"):
+        container = node.get(container_key)
+        if isinstance(container, dict):
+            for prop_name, sub_schema in container.items():
+                errs.extend(
+                    assert_recursive_no_additional_properties(
+                        sub_schema, label, f"{path}.{container_key}.{prop_name}"
+                    )
+                )
+
+    for single_key in ("items", "additionalProperties", "not"):
+        sub = node.get(single_key)
+        if isinstance(sub, dict):
+            errs.extend(assert_recursive_no_additional_properties(sub, label, f"{path}.{single_key}"))
+
+    for list_key in ("allOf", "anyOf", "oneOf", "prefixItems"):
+        sub_list = node.get(list_key)
+        if isinstance(sub_list, list):
+            for idx, item in enumerate(sub_list):
+                errs.extend(assert_recursive_no_additional_properties(item, label, f"{path}.{list_key}[{idx}]"))
+
+    return errs
+
+
+def validate_enrollment_profile(data: Any, rel_path: Path) -> list[str]:
+    """Validate an Intune enrollment restriction or device limit template."""
+    errs: list[str] = []
+    if not isinstance(data, dict):
+        return [f"{rel_path}: enrollment profile root must be an object"]
+
+    odata_type = data.get("@odata.type")
+    display_name = data.get("displayName")
+    if not isinstance(display_name, str) or not display_name.startswith("[avd-ops-hardening]"):
+        errs.append(f"{rel_path}: 'displayName' must start with '[avd-ops-hardening]'")
+
+    if odata_type == "#microsoft.graph.deviceEnrollmentPlatformRestrictionsConfiguration":
+        required_blocks = (
+            "windowsRestriction",
+            "windowsHomeSkuRestriction",
+            "iosRestriction",
+            "androidRestriction",
+            "androidForWorkRestriction",
+            "macOSRestriction",
+        )
+        for key in required_blocks:
+            block = data.get(key)
+            if not isinstance(block, dict):
+                errs.append(f"{rel_path}: missing or invalid '{key}' object")
+                continue
+            for flag in ("platformBlocked", "personalDeviceEnrollmentBlocked"):
+                if not isinstance(block.get(flag), bool):
+                    errs.append(f"{rel_path}: '{key}.{flag}' must be a boolean")
+        home = data.get("windowsHomeSkuRestriction")
+        if isinstance(home, dict) and home.get("platformBlocked") is not True:
+            errs.append(f"{rel_path}: 'windowsHomeSkuRestriction.platformBlocked' must be true")
+    elif odata_type == "#microsoft.graph.deviceEnrollmentLimitConfiguration":
+        limit = data.get("limit")
+        if not isinstance(limit, int) or isinstance(limit, bool) or not (1 <= limit <= 15):
+            errs.append(f"{rel_path}: 'limit' must be an integer between 1 and 15")
+    else:
+        errs.append(
+            f"{rel_path}: '@odata.type' must be '#microsoft.graph.deviceEnrollmentPlatformRestrictionsConfiguration' "
+            "or '#microsoft.graph.deviceEnrollmentLimitConfiguration'"
+        )
+    return errs
+
+
+def validate_hardening_baseline(data: Any, rel_path: Path, schema: dict[str, Any]) -> list[str]:
+    """Validate baselines/tenant-hardening-baseline.json against intune-hardening-baseline.schema.json."""
+    errs: list[str] = []
+    validator = Draft202012Validator(schema)
+    for error in sorted(validator.iter_errors(data), key=lambda e: list(e.absolute_path)):
+        path = ".".join(str(p) for p in error.absolute_path) or "$"
+        errs.append(f"{rel_path}: schema validation failed at '{path}': {error.message}")
+
+    if not isinstance(data, dict):
+        return errs
+
+    controls = data.get("controls")
+    if isinstance(controls, list):
+        ids = [c.get("controlId") for c in controls if isinstance(c, dict)]
+        expected_ids = [f"INTUNE-0{i}" for i in range(1, 7)]
+        if ids != expected_ids:
+            errs.append(f"{rel_path}: controls must cover exact sequence {expected_ids} (got {ids})")
+
+        expected_tiers = {
+            "INTUNE-01": "TierB",
+            "INTUNE-02": "TierB",
+            "INTUNE-03": "TierA",
+            "INTUNE-04": "DriftAuditOnly",
+            "INTUNE-05": "TierA",
+            "INTUNE-06": "TierB",
+        }
+        for ctrl in controls:
+            if not isinstance(ctrl, dict):
+                continue
+            cid = ctrl.get("controlId")
+            if cid in expected_tiers and ctrl.get("tier") != expected_tiers[cid]:
+                errs.append(
+                    f"{rel_path}: {cid} tier must be {expected_tiers[cid]!r} (got {ctrl.get('tier')!r})"
+                )
+            for ref in ctrl.get("profileRefs", []):
+                if not isinstance(ref, str):
+                    continue
+                target = (ROOT / ref).resolve()
+                try:
+                    target.relative_to(ROOT.resolve())
+                except ValueError:
+                    errs.append(f"{rel_path}: {cid} profileRef '{ref}' escapes repository root")
+                    continue
+                if not target.is_file():
+                    errs.append(f"{rel_path}: {cid} profileRef '{ref}' does not exist")
+    return errs
+
+
 def validate_app_manifest(data: Any, rel_path: Path) -> list[str]:
     """Validate a declarative core host app manifest (avd-assess methods/intune.md step 8)."""
     errs: list[str] = []
@@ -342,6 +470,45 @@ def run_validation(manifest_path: Path | None = None) -> list[str]:
         except Exception as exc:
             errors.append(f"contracts/cloud-environments.json: invalid JSON: {exc}")
 
+    hardening_schema_file = ROOT / "contracts" / "intune-hardening-baseline.schema.json"
+    hardening_schema_data: dict[str, Any] | None = None
+    if not hardening_schema_file.is_file():
+        errors.append("contracts/intune-hardening-baseline.schema.json: missing hardening baseline schema")
+    else:
+        try:
+            hardening_schema_data = json.loads(hardening_schema_file.read_text(encoding="utf-8"))
+            Draft202012Validator.check_schema(hardening_schema_data)
+            if hardening_schema_data.get("$schema") != "https://json-schema.org/draft/2020-12/schema":
+                errors.append(
+                    "contracts/intune-hardening-baseline.schema.json: '$schema' must be Draft 2020-12"
+                )
+            errors.extend(
+                assert_recursive_no_additional_properties(
+                    hardening_schema_data, "contracts/intune-hardening-baseline.schema.json"
+                )
+            )
+        except (OSError, json.JSONDecodeError, SchemaError) as exc:
+            errors.append(f"contracts/intune-hardening-baseline.schema.json: invalid schema: {exc}")
+            hardening_schema_data = None
+
+    for req_enrollment in ("platform-restrictions.json", "device-limit-restriction.json"):
+        if not (ROOT / "profiles" / "enrollment" / req_enrollment).is_file():
+            errors.append(f"profiles/enrollment/{req_enrollment}: missing enrollment template")
+
+    hardening_baseline_file = ROOT / "baselines" / "tenant-hardening-baseline.json"
+    if not hardening_baseline_file.is_file():
+        errors.append("baselines/tenant-hardening-baseline.json: missing tenant hardening baseline")
+    elif hardening_schema_data is not None:
+        try:
+            hb_data = json.loads(hardening_baseline_file.read_text(encoding="utf-8"))
+            errors.extend(
+                validate_hardening_baseline(
+                    hb_data, hardening_baseline_file.relative_to(ROOT), hardening_schema_data
+                )
+            )
+        except (OSError, json.JSONDecodeError) as exc:
+            errors.append(f"baselines/tenant-hardening-baseline.json: invalid JSON: {exc}")
+
     for jf in sorted(ROOT.rglob("*.json")):
         if ".git" in jf.parts:
             continue
@@ -365,6 +532,8 @@ def run_validation(manifest_path: Path | None = None) -> list[str]:
             errors.extend(validate_win365_profile(data, rel))
         elif jf.parent == ROOT / "profiles" / "apps":
             errors.extend(validate_app_manifest(data, rel))
+        elif jf.parent == ROOT / "profiles" / "enrollment":
+            errors.extend(validate_enrollment_profile(data, rel))
 
     for tf in sorted(ROOT.rglob("*")):
         if ".git" in tf.parts or "__pycache__" in tf.parts or not tf.is_file():

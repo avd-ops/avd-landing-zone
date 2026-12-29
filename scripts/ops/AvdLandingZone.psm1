@@ -284,6 +284,13 @@ function Resolve-AvdCloudEnvironment {
   $loginEp = ([string]$entry.loginEndpoint).TrimEnd('/')
   $laEp = if ($key -eq 'usgov') { 'https://api.loganalytics.us' } else { 'https://api.loganalytics.io' }
   $defaultProfile = if ($key -eq 'usgov') { 'itar-cui' } else { 'standard' }
+  $exoEnv = if ($entry.m365 -and $entry.m365.exchangeEnvironmentName) {
+    [string]$entry.m365.exchangeEnvironmentName
+  }
+  elseif ($key -eq 'usgov') { 'O365USGovGCCHigh' }
+  else { 'O365Default' }
+  $teamsAdminEnv = if ($key -eq 'usgov') { 'TeamsGCCH' } else { $null }
+  $spfInclude = if ($key -eq 'usgov') { 'spf.protection.office365.us' } else { 'spf.protection.outlook.com' }
   return [pscustomobject]@{
     Cloud                    = $key
     AzEnvironment            = [string]$entry.psEnvironmentName
@@ -299,6 +306,11 @@ function Resolve-AvdCloudEnvironment {
       graph        = $graphEp
       login        = $loginEp
       logAnalytics = $laEp
+    }
+    M365                     = [pscustomobject]@{
+      ExchangeEnvironmentName = $exoEnv
+      TeamsAdminEnvironment   = $teamsAdminEnv
+      SpfInclude              = $spfInclude
     }
     StorageEndpointSuffix    = [string]$entry.storageEndpointSuffix
     KeyVaultDnsSuffix        = [string]$entry.keyVaultDnsSuffix
@@ -1356,7 +1368,7 @@ function Test-AvdGraphToken {
 function Invoke-AvdGraph {
   param(
     [Parameter(Mandatory)][string] $Uri,
-    [ValidateSet('GET', 'POST', 'PATCH', 'DELETE')][string] $Method = 'GET',
+    [ValidateSet('GET', 'POST', 'PATCH', 'PUT', 'DELETE')][string] $Method = 'GET',
     [object] $Body
   )
   $p = @{ Method = $Method; OutputType = 'PSObject'; ErrorAction = 'Stop' }

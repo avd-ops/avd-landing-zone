@@ -10,10 +10,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from jsonschema import Draft202012Validator, SchemaError
+
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMA_PATH = ROOT / "contracts" / "m365-manifest.schema.json"
+HARDENING_SCHEMA_PATH = ROOT / "contracts" / "m365-hardening-baseline.schema.json"
 CLOUD_ENV_PATH = ROOT / "contracts" / "cloud-environments.json"
 DEFAULT_BASELINE_PATH = ROOT / "baselines" / "vdi-workplace-baseline.json"
+HARDENING_BASELINE_PATH = ROOT / "baselines" / "tenant-hardening-baseline.json"
 
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 ALLOWED_DOMAINS = ("example.com", "contoso.com", "users.noreply.github.com")
@@ -171,6 +175,102 @@ def validate_baseline_data(data: Any, label: str, errors: list[str]) -> None:
                     )
 
 
+def assert_recursive_no_additional_properties(node: Any, label: str, path: str = "$") -> list[str]:
+    """Ensure every object schema node specifies additionalProperties: false."""
+    errs: list[str] = []
+    if not isinstance(node, dict):
+        return errs
+
+    node_type = node.get("type")
+    is_object = node_type == "object" or (isinstance(node_type, list) and "object" in node_type)
+    if is_object and node.get("additionalProperties") is not False:
+        errs.append(f"{label}: object schema at '{path}' must set additionalProperties: false")
+
+    for container_key in ("properties", "$defs", "definitions"):
+        container = node.get(container_key)
+        if isinstance(container, dict):
+            for prop_name, sub_schema in container.items():
+                errs.extend(
+                    assert_recursive_no_additional_properties(
+                        sub_schema, label, f"{path}.{container_key}.{prop_name}"
+                    )
+                )
+
+    for single_key in ("items", "additionalProperties", "not"):
+        sub = node.get(single_key)
+        if isinstance(sub, dict):
+            errs.extend(assert_recursive_no_additional_properties(sub, label, f"{path}.{single_key}"))
+
+    for list_key in ("allOf", "anyOf", "oneOf", "prefixItems"):
+        sub_list = node.get(list_key)
+        if isinstance(sub_list, list):
+            for idx, item in enumerate(sub_list):
+                errs.extend(assert_recursive_no_additional_properties(item, label, f"{path}.{list_key}[{idx}]"))
+
+    return errs
+
+
+def validate_hardening_baseline(data: Any, label: str, schema: dict[str, Any], errors: list[str]) -> None:
+    """Validate baselines/tenant-hardening-baseline.json against m365-hardening-baseline.schema.json."""
+    validator = Draft202012Validator(schema)
+    for err in sorted(validator.iter_errors(data), key=lambda e: list(e.absolute_path)):
+        path = ".".join(str(p) for p in err.absolute_path) or "$"
+        errors.append(f"{label}: schema validation failed at '{path}': {err.message}")
+
+    if not isinstance(data, dict):
+        return
+
+    extends = data.get("extendsBaseline")
+    if isinstance(extends, str):
+        ext_path = (ROOT / extends).resolve()
+        try:
+            ext_path.relative_to(ROOT.resolve())
+        except ValueError:
+            errors.append(f"{label}: extendsBaseline '{extends}' escapes repository root")
+        else:
+            if not ext_path.is_file():
+                errors.append(f"{label}: extendsBaseline '{extends}' does not exist")
+
+    norm = data.get("sharePointNormalized")
+    if isinstance(norm, dict):
+        exts = norm.get("excludedFileExtensionsForSyncApp")
+        if exts != ["pst", "ost"]:
+            errors.append(
+                f"{label}: 'sharePointNormalized.excludedFileExtensionsForSyncApp' must equal ['pst', 'ost'] (got {exts!r})"
+            )
+
+    parity = data.get("cloudParity")
+    if isinstance(parity, dict):
+        comm = parity.get("commercial", {})
+        gov = parity.get("usgov", {})
+        if comm.get("exchangeEnvironmentName") != "O365Default" or comm.get("teamsAdminEnvironment") is not None:
+            errors.append(f"{label}: commercial cloudParity mismatch")
+        if gov.get("exchangeEnvironmentName") != "O365USGovGCCHigh" or gov.get("teamsAdminEnvironment") != "TeamsGCCH":
+            errors.append(f"{label}: usgov cloudParity mismatch")
+
+    controls = data.get("controls")
+    if isinstance(controls, list):
+        ids = [c.get("controlId") for c in controls if isinstance(c, dict)]
+        expected_ids = [f"M365-0{i}" for i in range(1, 8)]
+        if ids != expected_ids:
+            errors.append(f"{label}: controls must cover exact sequence {expected_ids} (got {ids})")
+
+        for ctrl in controls:
+            if not isinstance(ctrl, dict):
+                continue
+            cid = ctrl.get("controlId")
+            if cid == "M365-03" and ctrl.get("tier") != "DriftAuditOnly":
+                errors.append(f"{label}: M365-03 tier must be 'DriftAuditOnly'")
+            if cid == "M365-01":
+                for prop in ctrl.get("properties", []):
+                    if isinstance(prop, dict) and prop.get("name") == "excludedFileExtensionsForSyncApp":
+                        for posture_key in ("standard", "itar-cui"):
+                            if prop.get(posture_key) != ["pst", "ost"]:
+                                errors.append(
+                                    f"{label}: M365-01 excludedFileExtensionsForSyncApp.{posture_key} must equal ['pst', 'ost']"
+                                )
+
+
 def validate_m365_manifest(manifest_path: Path, schema: dict[str, Any], errors: list[str]) -> None:
     """Validate an emitted m365-manifest.json against contracts/m365-manifest.schema.json."""
     label = str(manifest_path)
@@ -278,6 +378,35 @@ def run_validation(manifest_paths: list[Path] | None = None, baseline_path: Path
             validate_baseline_data(b_data, str(target_baseline), errors)
         except Exception as exc:
             errors.append(f"{target_baseline}: invalid JSON: {exc}")
+
+    hardening_schema_data: dict[str, Any] | None = None
+    if not HARDENING_SCHEMA_PATH.is_file():
+        errors.append("contracts/m365-hardening-baseline.schema.json: missing hardening schema file")
+    else:
+        try:
+            hardening_schema_data = json.loads(HARDENING_SCHEMA_PATH.read_text(encoding="utf-8"))
+            Draft202012Validator.check_schema(hardening_schema_data)
+            if hardening_schema_data.get("$schema") != "https://json-schema.org/draft/2020-12/schema":
+                errors.append("contracts/m365-hardening-baseline.schema.json: '$schema' must be Draft 2020-12")
+            errors.extend(
+                assert_recursive_no_additional_properties(
+                    hardening_schema_data, "contracts/m365-hardening-baseline.schema.json"
+                )
+            )
+        except (OSError, json.JSONDecodeError, SchemaError) as exc:
+            errors.append(f"contracts/m365-hardening-baseline.schema.json: invalid schema: {exc}")
+            hardening_schema_data = None
+
+    if not HARDENING_BASELINE_PATH.is_file():
+        errors.append("baselines/tenant-hardening-baseline.json: missing tenant hardening baseline file")
+    elif hardening_schema_data is not None:
+        try:
+            hb_data = json.loads(HARDENING_BASELINE_PATH.read_text(encoding="utf-8"))
+            validate_hardening_baseline(
+                hb_data, "baselines/tenant-hardening-baseline.json", hardening_schema_data, errors
+            )
+        except (OSError, json.JSONDecodeError) as exc:
+            errors.append(f"baselines/tenant-hardening-baseline.json: invalid JSON: {exc}")
 
     if manifest_paths and schema_data:
         for mp in manifest_paths:

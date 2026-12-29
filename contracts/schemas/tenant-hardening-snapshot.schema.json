@@ -1,0 +1,202 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://avd-ops.dev/schemas/avd-ops-tenant-hardening-snapshot/v1.json",
+  "title": "avd-ops-tenant-hardening-snapshot/v1: snapshot, journal entry, and receipt",
+  "description": "Repo-local schema covering pre-change-snapshot.json, apply-journal.jsonl entries, and apply-receipt.json.",
+  "oneOf": [
+    { "$ref": "#/$defs/snapshot" },
+    { "$ref": "#/$defs/journalEntry" },
+    { "$ref": "#/$defs/receipt" }
+  ],
+  "$defs": {
+    "cloud": {
+      "enum": ["commercial", "usgov"]
+    },
+    "posture": {
+      "enum": ["standard", "itar-cui"]
+    },
+    "plane": {
+      "enum": ["entra", "intune", "m365", "azure"]
+    },
+    "controlId": {
+      "type": "string",
+      "pattern": "^(ENTRA|INTUNE|M365|AZURE)-[0-9]{2}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "executionId",
+        "createdUtc",
+        "createdByOid",
+        "tenantId",
+        "cloud",
+        "subscriptionId",
+        "posture",
+        "resources"
+      ],
+      "properties": {
+        "schema": { "const": "avd-ops-tenant-hardening-snapshot/v1" },
+        "executionId": { "type": "string", "minLength": 1 },
+        "createdUtc": { "type": "string", "format": "date-time" },
+        "createdByOid": { "type": "string", "minLength": 1 },
+        "tenantId": { "type": "string", "minLength": 1 },
+        "cloud": { "$ref": "#/$defs/cloud" },
+        "subscriptionId": { "type": ["string", "null"] },
+        "posture": { "$ref": "#/$defs/posture" },
+        "resources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "controlId",
+              "plane",
+              "resourceType",
+              "resourceId",
+              "endpoint",
+              "apiVersion",
+              "state"
+            ],
+            "properties": {
+              "controlId": { "$ref": "#/$defs/controlId" },
+              "plane": { "$ref": "#/$defs/plane" },
+              "resourceType": { "type": "string", "minLength": 1 },
+              "resourceId": { "type": "string", "minLength": 1 },
+              "endpoint": { "type": "string", "minLength": 1 },
+              "apiVersion": { "type": "string", "minLength": 1 },
+              "state": { "type": ["object", "null"] },
+              "parameterBag": { "type": ["object", "null"] },
+              "prioritySnapshot": {
+                "type": ["array", "null"],
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id", "priority"],
+                  "properties": {
+                    "id": { "type": "string", "minLength": 1 },
+                    "displayName": { "type": "string" },
+                    "priority": { "type": "integer", "minimum": 0 }
+                  }
+                }
+              },
+              "assignmentsSnapshot": {
+                "type": ["array", "null"],
+                "items": { "type": "object" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "journalEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "executionId",
+        "controlId",
+        "operationId",
+        "plane",
+        "resourceId",
+        "action",
+        "beforeHash",
+        "observedAfterHash",
+        "createdResourceId",
+        "status",
+        "timestampUtc",
+        "reversibility"
+      ],
+      "properties": {
+        "schema": { "const": "avd-ops-tenant-hardening-journal-entry/v1" },
+        "executionId": { "type": "string", "minLength": 1 },
+        "controlId": { "$ref": "#/$defs/controlId" },
+        "operationId": { "type": "string", "minLength": 1 },
+        "plane": { "$ref": "#/$defs/plane" },
+        "resourceId": { "type": "string", "minLength": 1 },
+        "action": { "type": "string", "minLength": 1 },
+        "beforeHash": {
+          "oneOf": [
+            { "$ref": "#/$defs/sha256" },
+            { "type": "null" }
+          ]
+        },
+        "observedAfterHash": {
+          "type": ["string", "null"]
+        },
+        "createdResourceId": {
+          "type": ["string", "null"]
+        },
+        "status": {
+          "enum": ["planned", "succeeded", "failed", "rolledBack", "skipped"]
+        },
+        "timestampUtc": { "type": "string", "format": "date-time" },
+        "reversibility": {
+          "enum": ["reversible", "irreversible", "created"]
+        }
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "executionId",
+        "completedUtc",
+        "tenantId",
+        "cloud",
+        "snapshotSha256",
+        "journalSha256",
+        "createdResources",
+        "summary"
+      ],
+      "properties": {
+        "schema": { "const": "avd-ops-tenant-hardening-receipt/v1" },
+        "executionId": { "type": "string", "minLength": 1 },
+        "completedUtc": { "type": "string", "format": "date-time" },
+        "tenantId": { "type": "string", "minLength": 1 },
+        "cloud": { "$ref": "#/$defs/cloud" },
+        "snapshotSha256": { "$ref": "#/$defs/sha256" },
+        "journalSha256": { "$ref": "#/$defs/sha256" },
+        "createdResources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "controlId",
+              "plane",
+              "resourceType",
+              "id",
+              "displayName",
+              "stamp"
+            ],
+            "properties": {
+              "controlId": { "$ref": "#/$defs/controlId" },
+              "plane": { "$ref": "#/$defs/plane" },
+              "resourceType": { "type": "string", "minLength": 1 },
+              "id": { "type": "string", "minLength": 1 },
+              "displayName": { "type": "string", "minLength": 1 },
+              "stamp": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "summary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["succeeded", "failed", "skipped"],
+          "properties": {
+            "succeeded": { "type": "integer", "minimum": 0 },
+            "failed": { "type": "integer", "minimum": 0 },
+            "skipped": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    }
+  }
+}

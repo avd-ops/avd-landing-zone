@@ -36,6 +36,12 @@ Identity and zero-trust access control plane (`avd-entra`) for Desktop DevOps ac
 
 Produces `entra-manifest.json` (logical group roles, dynamic device membership rules, Conditional Access baseline state, and Entra Kerberos readiness) consumed by [avd-intune](https://github.com/avd-ops/avd-intune#readme), [avd-m365](https://github.com/avd-ops/avd-m365#readme), [avd-azure](https://github.com/avd-ops/avd-azure#readme), and [avd-power-platform](https://github.com/avd-ops/avd-power-platform#readme).
 
+## Tenant Hardening Baseline
+
+- Declarative control catalog (`ENTRA-01..16`, `standard` & `itar-cui`, `commercial` & `usgov`): [baselines/tenant-hardening-baseline.json](baselines/tenant-hardening-baseline.json) ([schema](contracts/entra-hardening-baseline.schema.json)).
+- Report-only (`enabledForReportingButNotEnforced`) `[avd-ops-hardening]` Conditional Access templates: [baselines/conditional-access/](baselines/conditional-access/).
+- Orchestrated read-only audit, tiered apply, and rollback entry point: `scripts/security/Invoke-AvdTenantHardening.ps1`.
+
 ## Docs
 
 - Agent instructions & guardrails: [AGENTS.md](AGENTS.md)

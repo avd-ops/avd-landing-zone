@@ -50,6 +50,32 @@
     'e8611ab8-c189-46e8-94e1-60213ab1f814', // Privileged Role Administrator
     'fdd7a751-b60b-444a-984c-02652fe8fa1c', // Groups Administrator
     'fe930be7-5e62-47db-91af-98c3a49a38b1', // User Administrator
+    // Tenant hardening sweep: Entra, Intune, M365, and Azure built-in roles, apps, strengths, and initiatives
+    '2af84b1e-32c8-42b7-82bc-daa82404023b', // Entra Restricted Guest User role template ID
+    '10dae51f-b6af-4016-8d66-8c2a99b929b3', // Entra Guest User role template ID
+    'a0b1b346-4d3e-4e8b-98f8-753987be4970', // Entra User role template ID
+    '00000000-0000-0000-0000-000000000004', // Built-in Phishing-Resistant MFA Authentication Strength
+    '8e3af657-a8ff-443c-a75c-2fe8c4bcb635', // Azure Owner built-in role definition
+    '18d7d88d-d35e-4fb5-a5c3-7773c20a72d9', // Azure User Access Administrator built-in role definition
+    '1f3afdf9-d0c9-4c3d-847f-89da613e70a8', // Microsoft Cloud Security Benchmark (MCSB) initiative
+    'd5264498-16f4-418a-b659-fa7ef418175f', // FedRAMP High built-in initiative
+    '179d1daa-458f-4e47-8086-2a68d0d6c38f', // NIST SP 800-53 Rev 5 built-in initiative
+    '270efc09-cd0d-444b-a71f-39af4910ec45', // Windows Cloud Login
+    '0af06dc6-e4b5-4f28-818e-e78e62d137a5', // Windows 365
+    '372140e0-b3b7-4226-8ef9-d57986796201', // Azure Windows VM Sign-In
+    'd29b2b05-8046-44ba-8758-1e26182fcf32', // Entra Directory Synchronization Accounts role template ID
+    '194ae4cb-b126-40b2-bd5b-6091b380977d', // Security Administrator
+    'b1be1c3e-b65d-4f19-8427-f6fa0d97feb9', // Conditional Access Administrator
+    '0526716b-113d-4c15-b2c8-68e3c22b9f80', // Authentication Policy Administrator
+    'c4e39bd9-1100-46d3-8c65-fb160da0071f', // Authentication Administrator
+    '7be44c8a-adaf-4e2a-84d6-ab2649e08a13', // Privileged Authentication Administrator
+    '29232cdf-9323-42fd-ade2-1d097af3e4de', // Exchange Administrator
+    'f28a1f50-f6e7-4571-818b-6a12f2af6b6c', // SharePoint Administrator
+    '3a2c62db-5318-420d-8d74-23affee5d9d5', // Intune Administrator
+    '9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3', // Application Administrator
+    '158c047a-c907-4556-b7ef-446551a6b5f7', // Cloud Application Administrator
+    '8ac3fc64-6eca-42ea-9e69-59f4c7b60eb2', // Hybrid Identity Administrator
+    '69091246-20e8-4a56-aa4d-066075b2a7a8', // Teams Administrator
     // Windows policy registry keys in WDOT's profile (scripts/image/wdot/profile/PolicyRegSettings.json)
     '309dce9b-bef4-4119-9921-a851fb12f0f4',
     '67144949-5132-4859-8036-a737b43825d8',

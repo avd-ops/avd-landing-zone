@@ -1,0 +1,29 @@
+{
+  "@odata.type": "#microsoft.graph.deviceEnrollmentPlatformRestrictionsConfiguration",
+  "displayName": "[avd-ops-hardening] Platform Enrollment Restrictions",
+  "description": "Blocks Windows Home SKU and personal consumer enrollments while allowing corporate Windows, AVD, and Windows 365 hosts.",
+  "windowsRestriction": {
+    "platformBlocked": false,
+    "personalDeviceEnrollmentBlocked": true
+  },
+  "windowsHomeSkuRestriction": {
+    "platformBlocked": true,
+    "personalDeviceEnrollmentBlocked": true
+  },
+  "iosRestriction": {
+    "platformBlocked": true,
+    "personalDeviceEnrollmentBlocked": true
+  },
+  "androidRestriction": {
+    "platformBlocked": true,
+    "personalDeviceEnrollmentBlocked": true
+  },
+  "androidForWorkRestriction": {
+    "platformBlocked": false,
+    "personalDeviceEnrollmentBlocked": true
+  },
+  "macOSRestriction": {
+    "platformBlocked": true,
+    "personalDeviceEnrollmentBlocked": true
+  }
+}

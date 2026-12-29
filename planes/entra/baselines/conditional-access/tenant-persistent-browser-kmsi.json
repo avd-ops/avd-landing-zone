@@ -1,0 +1,36 @@
+{
+  "displayName": "[avd-ops-hardening] Disable Persistent Browser Session (KMSI)",
+  "state": "enabledForReportingButNotEnforced",
+  "conditions": {
+    "clientAppTypes": [
+      "browser"
+    ],
+    "applications": {
+      "includeApplications": [
+        "All"
+      ]
+    },
+    "users": {
+      "includeUsers": [
+        "All"
+      ],
+      "excludeUsers": [
+        "{{breakGlassUserIds}}"
+      ],
+      "excludeGroups": [
+        "{{breakGlassGroupId}}"
+      ]
+    }
+  },
+  "sessionControls": {
+    "persistentBrowser": {
+      "mode": "never",
+      "isEnabled": true
+    },
+    "signInFrequency": {
+      "value": 8,
+      "type": "hours",
+      "isEnabled": true
+    }
+  }
+}

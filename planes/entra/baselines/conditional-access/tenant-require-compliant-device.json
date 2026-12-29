@@ -1,0 +1,42 @@
+{
+  "displayName": "[avd-ops-hardening] Require Compliant Device for All Users",
+  "state": "enabledForReportingButNotEnforced",
+  "conditions": {
+    "clientAppTypes": [
+      "all"
+    ],
+    "platforms": {
+      "includePlatforms": [
+        "windows",
+        "macOS",
+        "iOS",
+        "android"
+      ]
+    },
+    "applications": {
+      "includeApplications": [
+        "All"
+      ],
+      "excludeApplications": [
+        "372140e0-b3b7-4226-8ef9-d57986796201"
+      ]
+    },
+    "users": {
+      "includeUsers": [
+        "All"
+      ],
+      "excludeUsers": [
+        "{{breakGlassUserIds}}"
+      ],
+      "excludeGroups": [
+        "{{breakGlassGroupId}}"
+      ]
+    }
+  },
+  "grantControls": {
+    "operator": "OR",
+    "builtInControls": [
+      "compliantDevice"
+    ]
+  }
+}

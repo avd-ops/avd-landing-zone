@@ -1,0 +1,1577 @@
+# Personal project, not for production use. Provided as is, without warranty of any kind (MIT License, see LICENSE). Not affiliated with the author's employer or with Microsoft.
+# Offline Pester acceptance and regression tests for Cross-Plane Microsoft Tenant & Control-Plane Hardening Sweep.
+# Run: Invoke-Pester -Path ./build/tests/TenantHardening.Tests.ps1 -CI
+
+BeforeAll {
+  $script:root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+  Import-Module (Join-Path $script:root 'scripts/ops/AvdLandingZone.psm1') -Force
+  Import-Module (Join-Path $script:root 'scripts/security/AvdTenantHardening.psm1') -Force
+
+  $script:hardeningScript = Join-Path $script:root 'scripts/security/Invoke-AvdTenantHardening.ps1'
+  $script:reportSchemaPath = Join-Path $script:root 'contracts/schemas/tenant-hardening-report.schema.json'
+  $script:snapshotSchemaPath = Join-Path $script:root 'contracts/schemas/tenant-hardening-snapshot.schema.json'
+
+  # Synthetic non-real test identifiers (never real tenant/user/sub IDs).
+  $script:testTenantId = '11111111-1111-4111-8111-111111111111'
+  $script:otherTenantId = '22222222-2222-4222-8222-222222222222'
+  $script:testSubId = '33333333-3333-4333-8333-333333333333'
+  $script:operatorOid = '44444444-4444-4444-8444-444444444444'
+  $script:bgUser1 = '55555555-5555-4555-8555-555555555551'
+  $script:bgUser2 = '55555555-5555-4555-8555-555555555552'
+  $script:bgGroupId = '66666666-6666-4666-8666-666666666661'
+  $script:reviewerGroupId = '77777777-7777-4777-8777-777777777771'
+  $script:kerberosAppId = '88888888-8888-4888-8888-888888888881'
+  $script:kerberosSpObjId = '88888888-8888-4888-8888-888888888882'
+  $script:syncAppDomainGuid = '99999999-9999-4999-8999-999999999991'
+
+  function script:New-MockMgContext {
+    param(
+      [string] $TenantId = $script:testTenantId,
+      [string] $Environment = 'Global',
+      [string] $AuthType = 'Delegated'
+    )
+    return [pscustomobject]@{
+      TenantId    = $TenantId
+      Environment = $Environment
+      AuthType    = $AuthType
+      Account     = 'operator@example.com'
+    }
+  }
+
+  function script:New-MockAzContext {
+    param(
+      [string] $TenantId = $script:testTenantId,
+      [string] $SubscriptionId = $script:testSubId,
+      [string] $EnvironmentName = 'AzureCloud',
+      [string] $AccountType = 'User'
+    )
+    return [pscustomobject]@{
+      Environment  = [pscustomobject]@{ Name = $EnvironmentName }
+      Tenant       = [pscustomobject]@{ Id = $TenantId }
+      Subscription = [pscustomobject]@{ Id = $SubscriptionId }
+      Account      = [pscustomobject]@{ Type = $AccountType; Id = 'operator@example.com' }
+    }
+  }
+
+  function script:New-FullLicenseSkuList {
+    return @(
+      [pscustomobject]@{
+        skuPartNumber    = 'ENTERPRISEPREMIUM'
+        capabilityStatus = 'Enabled'
+        prepaidUnits     = [pscustomobject]@{ enabled = 25; warning = 0 }
+        servicePlans     = @(
+          [pscustomobject]@{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' },
+          [pscustomobject]@{ servicePlanName = 'INTUNE_A'; provisioningStatus = 'Success' },
+          [pscustomobject]@{ servicePlanName = 'THREAT_INTELLIGENCE'; provisioningStatus = 'Success' },
+          [pscustomobject]@{ servicePlanName = 'OFFICESUBSCRIPTION'; provisioningStatus = 'Success' },
+          [pscustomobject]@{ servicePlanName = 'SHAREPOINTENTERPRISE'; provisioningStatus = 'Success' },
+          [pscustomobject]@{ servicePlanName = 'TEAMS1'; provisioningStatus = 'Success' },
+          [pscustomobject]@{ servicePlanName = 'M365_ADVANCED_AUDITING'; provisioningStatus = 'Success' },
+          [pscustomobject]@{ servicePlanName = 'EXCHANGE_S_ENTERPRISE'; provisioningStatus = 'Success' }
+        )
+      },
+      [pscustomobject]@{
+        skuPartNumber    = 'CPC_E_2C_8GB_128GB'
+        capabilityStatus = 'Enabled'
+        prepaidUnits     = [pscustomobject]@{ enabled = 10; warning = 0 }
+        servicePlans     = @()
+      }
+    )
+  }
+
+  function script:New-StatefulMockBackend {
+    param(
+      [switch] $Compliant,
+      [string] $Cloud = 'commercial'
+    )
+    $calls = [System.Collections.Generic.List[object]]::new()
+    $state = [ordered]@{
+      nextId                = 100
+      skus                  = New-FullLicenseSkuList
+      me                    = [pscustomobject]@{ id = $script:operatorOid; userPrincipalName = 'operator@example.com' }
+      users                 = @{
+        $script:bgUser1     = [pscustomobject]@{ id = $script:bgUser1; accountEnabled = $true; userType = 'Member'; onPremisesSyncEnabled = $null }
+        $script:bgUser2     = [pscustomobject]@{ id = $script:bgUser2; accountEnabled = $true; userType = 'Member'; onPremisesSyncEnabled = $false }
+        $script:operatorOid = [pscustomobject]@{ id = $script:operatorOid; accountEnabled = $true; userType = 'Member'; onPremisesSyncEnabled = $false }
+      }
+      directoryRoles        = @(
+        [pscustomobject]@{
+          id             = 'role-ga'
+          roleTemplateId = '62e90394-69f5-4237-9190-012177145e10'
+          displayName    = 'Global Administrator'
+          members        = @(
+            [pscustomobject]@{ id = $script:bgUser1; '@odata.type' = '#microsoft.graph.user' },
+            [pscustomobject]@{ id = $script:bgUser2; '@odata.type' = '#microsoft.graph.user' }
+          )
+        }
+      )
+      authorizationPolicy   = [pscustomobject]@{
+        id                                        = 'authorizationPolicy'
+        allowEmailVerifiedUsersToJoinOrganization = (-not $Compliant)
+        allowedToSignUpEmailBasedSubscriptions    = (-not $Compliant)
+        allowInvitesFrom                          = $(if ($Compliant) { 'adminsAndGuestInviters' } else { 'everyone' })
+        blockMsolPowerShell                       = [bool]$Compliant
+        guestUserRoleId                           = $(if ($Compliant) { '2af84b1e-32c8-42b7-82bc-daa82404023b' } else { 'a0b1b346-4d3e-4e8b-98f8-753987be4970' })
+        allowUserConsentForRiskyApps              = (-not $Compliant)
+        defaultUserRolePermissions                = [pscustomobject]@{
+          allowedToCreateApps                      = (-not $Compliant)
+          allowedToCreateSecurityGroups            = (-not $Compliant)
+          allowedToCreateTenants                   = (-not $Compliant)
+          allowedToReadBitlockerKeysForOwnedDevice = (-not $Compliant)
+          allowedToReadOtherUsers                  = $true
+          permissionGrantPoliciesAssigned          = $(if ($Compliant) { @() } else { @('ManagePermissionGrantsForSelf.microsoft-user-default-low') })
+          customPreservedFlag                      = 'keep-me'
+        }
+      }
+      adminConsentPolicy    = [pscustomobject]@{
+        '@odata.context'      = 'https://graph.microsoft.com/v1.0/$metadata#policies/adminConsentRequestPolicy/$entity'
+        isEnabled             = [bool]$Compliant
+        notifyReviewers       = [bool]$Compliant
+        remindersEnabled      = [bool]$Compliant
+        requestDurationInDays = 30
+        version               = 2
+        reviewers             = $(if ($Compliant) { @([pscustomobject]@{ query = "/groups/$($script:reviewerGroupId)"; queryType = 'MicrosoftGraph'; queryRoot = 'MicrosoftGraph' }) } else { @() })
+      }
+      authMethodsPolicy     = [pscustomobject]@{
+        policyMigrationState             = $(if ($Compliant) { 'migrationComplete' } else { 'premigration' })
+        authenticationMethodConfigurations = @(
+          [pscustomobject]@{
+            id             = 'MicrosoftAuthenticator'
+            '@odata.type'  = '#microsoft.graph.microsoftAuthenticatorAuthenticationMethodConfiguration'
+            state          = $(if ($Compliant) { 'enabled' } else { 'disabled' })
+            includeTargets = @([pscustomobject]@{ id = 'group-target-1'; targetType = 'group' })
+          },
+          [pscustomobject]@{
+            id             = 'Fido2'
+            '@odata.type'  = '#microsoft.graph.fido2AuthenticationMethodConfiguration'
+            state          = $(if ($Compliant) { 'enabled' } else { 'disabled' })
+            includeTargets = @([pscustomobject]@{ id = 'all_users'; targetType = 'group' })
+          },
+          [pscustomobject]@{
+            id             = 'TemporaryAccessPass'
+            '@odata.type'  = '#microsoft.graph.temporaryAccessPassAuthenticationMethodConfiguration'
+            state          = $(if ($Compliant) { 'enabled' } else { 'disabled' })
+            includeTargets = @()
+          },
+          [pscustomobject]@{
+            id    = 'Sms'
+            state = $(if ($Compliant) { 'disabled' } else { 'enabled' })
+          }
+        )
+      }
+      securityDefaults      = [pscustomobject]@{ isEnabled = (-not $Compliant) }
+      caPolicies            = @()
+      intuneSettings        = [pscustomobject]@{ secureByDefault = [bool]$Compliant }
+      managedDevices        = @(
+        [pscustomobject]@{ id = 'dev-1'; complianceState = 'compliant'; lastSyncDateTime = '2026-12-29T00:00:00Z' }
+      )
+      enrollmentConfigs     = @(
+        [pscustomobject]@{
+          id            = 'defaultPlatformRestrictions'
+          '@odata.type' = '#microsoft.graph.deviceEnrollmentPlatformRestrictionsConfiguration'
+          displayName   = 'All users and all devices'
+          priority      = 0
+          windowsRestriction        = [pscustomobject]@{ platformBlocked = $false; personalDeviceEnrollmentBlocked = [bool]$Compliant }
+          windowsHomeSkuRestriction = [pscustomobject]@{ platformBlocked = [bool]$Compliant }
+        },
+        [pscustomobject]@{
+          id            = 'defaultLimit'
+          '@odata.type' = '#microsoft.graph.deviceEnrollmentLimitConfiguration'
+          displayName   = 'All users'
+          priority      = 0
+          limit         = 15
+        },
+        [pscustomobject]@{
+          id            = 'custom-enroll-1'
+          '@odata.type' = '#microsoft.graph.deviceEnrollmentLimitConfiguration'
+          displayName   = 'Existing Custom Limit'
+          priority      = 1
+          limit         = 10
+          assignments   = @([pscustomobject]@{ target = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.allLicensedUsersAssignmentTarget' } })
+        }
+      )
+      assignmentFilters     = @()
+      compliancePolicies    = @()
+      win365Provisioning    = @(
+        [pscustomobject]@{
+          id                     = 'w365-pp-1'
+          enableSingleSignOn     = [bool]$Compliant
+          domainJoinConfigurations = @([pscustomobject]@{ domainJoinType = 'hybridAzureADJoin'; onPremisesConnectionId = 'anc-1' })
+          microsoftManagedDesktop = [pscustomobject]@{ managedType = 'notManaged'; profile = '' }
+        }
+      )
+      win365UserSettings    = @(
+        [pscustomobject]@{
+          id                  = 'w365-us-1'
+          localAdminEnabled   = (-not $Compliant)
+          restorePointSetting = [pscustomobject]@{ frequencyType = $(if ($Compliant) { 'fourHours' } else { 'invalidFreq' }) }
+        }
+      )
+      sharePointSettings    = [pscustomobject]@{
+        sharingCapability                               = $(if ($Compliant) { 'existingExternalUserSharingOnly' } else { 'externalUserAndGuestSharing' })
+        isRequireAcceptingUserToMatchInvitedUserEnabled = [bool]$Compliant
+        excludedFileExtensionsForSyncApp                = $(if ($Compliant) { @('pst', 'ost') } else { @('.zip') })
+        isResharingByExternalUsersEnabled               = (-not $Compliant)
+        isUnmanagedSyncAppForTenantRestricted           = [bool]$Compliant
+        allowedDomainGuidsForSyncApp                    = $(if ($Compliant) { @($script:syncAppDomainGuid) } else { @() })
+        isFileActivityNotificationEnabled               = [bool]$Compliant
+        isLegacyAuthProtocolsEnabled                    = (-not $Compliant)
+        idleSessionSignOut                              = [pscustomobject]@{
+          isEnabled               = [bool]$Compliant
+          warnAfterInSeconds      = $(if ($Compliant) { 2700 } else { 3600 })
+          signOutAfterInSeconds   = $(if ($Compliant) { 3600 } else { 7200 })
+        }
+      }
+      exoAuditConfig        = [pscustomobject]@{ UnifiedAuditLogIngestionEnabled = [bool]$Compliant }
+      exoOrgConfig          = [pscustomobject]@{ IsDehydrated = $false; OAuth2ClientProfileEnabled = [bool]$Compliant }
+      exoTransportConfig    = [pscustomobject]@{ SmtpClientAuthenticationDisabled = [bool]$Compliant }
+      exoRemoteDomains      = @([pscustomobject]@{ Name = 'Default'; AutoForwardEnabled = (-not $Compliant) })
+      exoOutboundSpam       = @(
+        [pscustomobject]@{ Name = 'Default'; AutoForwardingMode = $(if ($Compliant) { 'Off' } else { 'Automatic' }); RecommendedPolicyType = $null; ManagedByPreset = $false },
+        [pscustomobject]@{ Name = 'Standard Preset Security Policy'; AutoForwardingMode = 'Off'; RecommendedPolicyType = 'Standard'; ManagedByPreset = $true }
+      )
+      exoDkimConfigs        = @([pscustomobject]@{ Domain = 'fabricam-test.example'; Enabled = [bool]$Compliant })
+      exoAntiPhish          = @(
+        [pscustomobject]@{ Name = 'Office365 AntiPhish Default'; EnableSpoofIntelligence = [bool]$Compliant; HonorDmarcPolicy = [bool]$Compliant; EnableMailboxIntelligenceProtection = [bool]$Compliant; RecommendedPolicyType = $null; ManagedByPreset = $false },
+        [pscustomobject]@{ Name = 'Strict Preset Security Policy'; EnableSpoofIntelligence = $false; HonorDmarcPolicy = $false; EnableMailboxIntelligenceProtection = $false; RecommendedPolicyType = 'Strict'; ManagedByPreset = $true }
+      )
+      teamsFederation       = [pscustomobject]@{
+        AllowTeamsConsumer             = (-not $Compliant)
+        AllowTeamsConsumerInbound      = (-not $Compliant)
+        ExternalAccessWithTrialTenants = $(if ($Compliant) { 'Blocked' } else { 'Allowed' })
+        AllowAllKnownDomains           = $true
+        AllowedDomains                 = [pscustomobject]@{ AllowedDomain = @() }
+        AllowedDomainsAsAList          = $null
+      }
+      teamsMeetingPolicy    = [pscustomobject]@{
+        AllowAnonymousUsersToJoinMeeting         = (-not $Compliant)
+        AllowExternalParticipantGiveRequestControl = (-not $Compliant)
+      }
+    }
+
+    $graphInvoker = {
+      param($Method, $Uri, $Body)
+      $calls.Add([pscustomobject]@{ Plane = 'graph'; Method = $Method; Uri = $Uri; Body = $Body })
+      if ($Method -eq 'GET') {
+        switch -Regex ($Uri) {
+          '^/?v1\.0/me' { return $state.me }
+          '^/?v1\.0/subscribedSkus' { return [pscustomobject]@{ value = $state.skus } }
+          '^/?v1\.0/users/([^/?]+)' {
+            $uid = $Matches[1]
+            return $state.users[$uid]
+          }
+          '^/?v1\.0/directoryRoles$' { return [pscustomobject]@{ value = $state.directoryRoles } }
+          '^/?v1\.0/servicePrincipals' {
+            if ($Uri -match [regex]::Escape($script:kerberosAppId)) {
+              return [pscustomobject]@{ value = @([pscustomobject]@{ id = $script:kerberosSpObjId; appId = $script:kerberosAppId }) }
+            }
+            return [pscustomobject]@{ value = @() }
+          }
+          '^/?v1\.0/policies/authorizationPolicy' { return $state.authorizationPolicy }
+          '^/?v1\.0/policies/adminConsentRequestPolicy' { return $state.adminConsentPolicy }
+          '^/?v1\.0/policies/authenticationMethodsPolicy/authenticationMethodConfigurations/([^/?]+)$' {
+            $mid = $Matches[1]
+            return ($state.authMethodsPolicy.authenticationMethodConfigurations | Where-Object { $_.id -eq $mid } | Select-Object -First 1)
+          }
+          '^/?v1\.0/policies/authenticationMethodsPolicy$' { return $state.authMethodsPolicy }
+          '^/?v1\.0/policies/identitySecurityDefaultsEnforcementPolicy' { return $state.securityDefaults }
+          '^/?v1\.0/identity/conditionalAccess/policies/([^/?]+)$' {
+            $caPolId = $Matches[1]
+            return ($state.caPolicies | Where-Object { $_.id -eq $caPolId } | Select-Object -First 1)
+          }
+          '^/?v1\.0/identity/conditionalAccess/policies' { return [pscustomobject]@{ value = $state.caPolicies } }
+          '^/?v1\.0/deviceManagement/settings' { return $state.intuneSettings }
+          '^/?v1\.0/deviceManagement/managedDevices' { return [pscustomobject]@{ value = $state.managedDevices } }
+          '^/?(v1\.0|beta)/deviceManagement/deviceEnrollmentConfigurations/([^/?]+)$' {
+            $eid = $Matches[2]
+            return ($state.enrollmentConfigs | Where-Object { $_.id -eq $eid } | Select-Object -First 1)
+          }
+          '^/?(v1\.0|beta)/deviceManagement/deviceEnrollmentConfigurations' { return [pscustomobject]@{ value = $state.enrollmentConfigs } }
+          '^/?beta/deviceManagement/assignmentFilters' { return [pscustomobject]@{ value = $state.assignmentFilters } }
+          '^/?beta/deviceManagement/configurationPolicies' { return [pscustomobject]@{ value = @() } }
+          '^/?beta/deviceManagement/intents' { return [pscustomobject]@{ value = @() } }
+          '^/?v1\.0/deviceManagement/deviceCompliancePolicies' { return [pscustomobject]@{ value = $state.compliancePolicies } }
+          '^/?v1\.0/deviceManagement/virtualEndpoint/provisioningPolicies/([^/?]+)$' {
+            $ppid = $Matches[1]
+            return ($state.win365Provisioning | Where-Object { $_.id -eq $ppid } | Select-Object -First 1)
+          }
+          '^/?v1\.0/deviceManagement/virtualEndpoint/provisioningPolicies' { return [pscustomobject]@{ value = $state.win365Provisioning } }
+          '^/?v1\.0/deviceManagement/virtualEndpoint/userSettings/([^/?]+)$' {
+            $usid = $Matches[1]
+            return ($state.win365UserSettings | Where-Object { $_.id -eq $usid } | Select-Object -First 1)
+          }
+          '^/?v1\.0/deviceManagement/virtualEndpoint/userSettings' { return [pscustomobject]@{ value = $state.win365UserSettings } }
+          '^/?v1\.0/deviceManagement/virtualEndpoint/onPremisesConnections' { return [pscustomobject]@{ value = @() } }
+          '^/?v1\.0/admin/sharepoint/settings' { return $state.sharePointSettings }
+          '^/?beta/admin/microsoft365Apps/installationOptions' { return [pscustomobject]@{ updateChannel = 'MonthlyEnterprise' } }
+          '^/?v1\.0/domains' { return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'fabricam-test.example'; isVerified = $true }) } }
+          '^/?v1\.0/roleManagement/directory/roleEligibilitySchedules' { return [pscustomobject]@{ value = @() } }
+          default { return [pscustomobject]@{ value = @() } }
+        }
+      }
+      elseif ($Method -eq 'PATCH') {
+        if ($Uri -match '^/?v1\.0/policies/authorizationPolicy') {
+          $cur = $state.authorizationPolicy
+          foreach ($k in $Body.Keys) {
+            if ($k -eq 'defaultUserRolePermissions') {
+              foreach ($dk in $Body[$k].Keys) {
+                $cur.defaultUserRolePermissions | Add-Member -NotePropertyName $dk -NotePropertyValue $Body[$k][$dk] -Force
+              }
+            }
+            else {
+              $cur | Add-Member -NotePropertyName $k -NotePropertyValue $Body[$k] -Force
+            }
+          }
+          return $cur
+        }
+        if ($Uri -match '^/?v1\.0/policies/authenticationMethodsPolicy/authenticationMethodConfigurations/([^/?]+)') {
+          $mid = $Matches[1]
+          $cfg = $state.authMethodsPolicy.authenticationMethodConfigurations | Where-Object { $_.id -eq $mid } | Select-Object -First 1
+          if ($cfg) { $cfg.state = $Body.state }
+          return $cfg
+        }
+        if ($Uri -match '^/?v1\.0/deviceManagement$') {
+          $state.intuneSettings.secureByDefault = [bool]$Body.settings.secureByDefault
+          return $state.intuneSettings
+        }
+        if ($Uri -match '^/?(v1\.0|beta)/deviceManagement/deviceEnrollmentConfigurations/([^/?]+)$') {
+          $eid = $Matches[2]
+          $ec = $state.enrollmentConfigs | Where-Object { $_.id -eq $eid } | Select-Object -First 1
+          return $ec
+        }
+        if ($Uri -match '^/?v1\.0/deviceManagement/virtualEndpoint/provisioningPolicies/([^/?]+)$') {
+          $ppid = $Matches[1]
+          $pp = $state.win365Provisioning | Where-Object { $_.id -eq $ppid } | Select-Object -First 1
+          if ($pp) { $pp.enableSingleSignOn = $Body.enableSingleSignOn }
+          return $pp
+        }
+        if ($Uri -match '^/?v1\.0/deviceManagement/virtualEndpoint/userSettings/([^/?]+)$') {
+          $usid = $Matches[1]
+          $us = $state.win365UserSettings | Where-Object { $_.id -eq $usid } | Select-Object -First 1
+          if ($us) {
+            $us.localAdminEnabled = $Body.localAdminEnabled
+            $us.restorePointSetting = [pscustomobject]$Body.restorePointSetting
+          }
+          return $us
+        }
+        if ($Uri -match '^/?v1\.0/admin/sharepoint/settings') {
+          foreach ($k in $Body.Keys) {
+            $val = if ($Body[$k] -is [System.Collections.IDictionary]) { [pscustomobject]$Body[$k] } else { $Body[$k] }
+            $state.sharePointSettings | Add-Member -NotePropertyName $k -NotePropertyValue $val -Force
+          }
+          return $state.sharePointSettings
+        }
+        return $Body
+      }
+      elseif ($Method -eq 'PUT') {
+        if ($Uri -match '^/?v1\.0/policies/adminConsentRequestPolicy') {
+          $obj = [pscustomobject]$Body
+          $state.adminConsentPolicy = $obj
+          return $obj
+        }
+        return $Body
+      }
+      elseif ($Method -eq 'POST') {
+        $newId = "created-$($state.nextId)"
+        $state.nextId++
+        if ($Uri -match '^/?v1\.0/identity/conditionalAccess/policies$') {
+          $created = $Body | ConvertTo-Json -Depth 20 | ConvertFrom-Json -Depth 20
+          $created | Add-Member -NotePropertyName 'id' -NotePropertyValue $newId -Force
+          $state.caPolicies += $created
+          return $created
+        }
+        if ($Uri -match '^/?(v1\.0|beta)/deviceManagement/deviceEnrollmentConfigurations$') {
+          $created = [pscustomobject]$Body
+          $created | Add-Member -NotePropertyName 'id' -NotePropertyValue $newId -Force
+          $state.enrollmentConfigs += $created
+          return $created
+        }
+        if ($Uri -match '^/?beta/deviceManagement/assignmentFilters$') {
+          $created = [pscustomobject]$Body
+          $created | Add-Member -NotePropertyName 'id' -NotePropertyValue $newId -Force
+          $state.assignmentFilters += $created
+          return $created
+        }
+        if ($Uri -match '^/?v1\.0/deviceManagement/deviceCompliancePolicies$') {
+          $created = $Body | ConvertTo-Json -Depth 20 | ConvertFrom-Json -Depth 20
+          $created | Add-Member -NotePropertyName 'id' -NotePropertyValue $newId -Force
+          $state.compliancePolicies += $created
+          return $created
+        }
+        return [pscustomobject]@{ id = $newId }
+      }
+      elseif ($Method -eq 'DELETE') {
+        $state.caPolicies = @($state.caPolicies | Where-Object { $Uri -notmatch [regex]::Escape($_.id) })
+        $state.enrollmentConfigs = @($state.enrollmentConfigs | Where-Object { $Uri -notmatch [regex]::Escape($_.id) })
+        $state.assignmentFilters = @($state.assignmentFilters | Where-Object { $Uri -notmatch [regex]::Escape($_.id) })
+        $state.compliancePolicies = @($state.compliancePolicies | Where-Object { $Uri -notmatch [regex]::Escape($_.id) })
+        return $null
+      }
+    }
+
+    $armInvoker = {
+      param($Method, $Path, $Body)
+      $calls.Add([pscustomobject]@{ Plane = 'arm'; Method = $Method; Path = $Path; Body = $Body })
+      switch -Regex ($Path) {
+        'roleAssignments' { return [pscustomobject]@{ value = @() } }
+        'pricings' { return [pscustomobject]@{ value = @([pscustomobject]@{ name = 'VirtualMachines'; properties = [pscustomobject]@{ pricingTier = 'Standard'; subPlan = 'P2'; extensions = @() } }) } }
+        'policyAssignments' {
+          return [pscustomobject]@{
+            value = @(
+              [pscustomobject]@{ properties = [pscustomobject]@{ policyDefinitionId = '/providers/Microsoft.Authorization/policySetDefinitions/1f3afdf9-d0c9-4c3d-847f-89da613e70a8' } },
+              [pscustomobject]@{ properties = [pscustomobject]@{ policyDefinitionId = '/providers/Microsoft.Authorization/policySetDefinitions/d5264498-16f4-418a-b659-fa7ef418175f' } },
+              [pscustomobject]@{ properties = [pscustomobject]@{ policyDefinitionId = '/providers/Microsoft.Authorization/policySetDefinitions/179d1daa-458f-4e47-8086-2a68d0d6c38f' } }
+            )
+          }
+        }
+        'policyStates/latest/summarize' { return [pscustomobject]@{ value = @([pscustomobject]@{ results = [pscustomobject]@{ nonCompliantResources = 0 } }) } }
+        'diagnosticSettings' {
+          return [pscustomobject]@{
+            value = @([pscustomobject]@{ name = 'actlog'; properties = [pscustomobject]@{ logs = @([pscustomobject]@{ categoryGroup = 'allLogs'; enabled = $true; retentionPolicy = [pscustomobject]@{ enabled = $true; days = 365 } }) } })
+          }
+        }
+        'storageAccounts' { return [pscustomobject]@{ value = @() } }
+        'vaults' { return [pscustomobject]@{ value = @() } }
+        'budgets' { return [pscustomobject]@{ value = @([pscustomobject]@{ name = 'monthly' }) } }
+        'locks' { return [pscustomobject]@{ value = @([pscustomobject]@{ name = 'sub-lock' }) } }
+        default { return [pscustomobject]@{ value = @() } }
+      }
+    }
+
+    $exoEnvName = if ($Cloud -eq 'usgov') { 'O365USGovGCCHigh' } else { 'O365Default' }
+    $exoUri = if ($Cloud -eq 'usgov') { 'https://outlook.office365.us/powershell-liveid/' } else { 'https://outlook.office365.com/powershell-liveid/' }
+    $exoInvoker = {
+      param($Command, $Parameters)
+      $calls.Add([pscustomobject]@{ Plane = 'exo'; Command = $Command; Parameters = $Parameters })
+      switch ($Command) {
+        'Get-ConnectionInformation' { return @([pscustomobject]@{ ExchangeEnvironmentName = $exoEnvName; ConnectionUri = $exoUri; TenantId = $script:testTenantId }) }
+        'Get-AdminAuditLogConfig' { return $state.exoAuditConfig }
+        'Get-OrganizationConfig' { return $state.exoOrgConfig }
+        'Get-TransportConfig' { return $state.exoTransportConfig }
+        'Get-RemoteDomain' { return $state.exoRemoteDomains }
+        'Get-HostedOutboundSpamFilterPolicy' { return $state.exoOutboundSpam }
+        'Get-DkimSigningConfig' { return $state.exoDkimConfigs }
+        'Get-AntiPhishPolicy' { return $state.exoAntiPhish }
+        'Set-AdminAuditLogConfig' { $state.exoAuditConfig.UnifiedAuditLogIngestionEnabled = $Parameters.UnifiedAuditLogIngestionEnabled; return $null }
+        'Set-OrganizationConfig' { $state.exoOrgConfig.OAuth2ClientProfileEnabled = $Parameters.OAuth2ClientProfileEnabled; return $null }
+        'Set-TransportConfig' { $state.exoTransportConfig.SmtpClientAuthenticationDisabled = $Parameters.SmtpClientAuthenticationDisabled; return $null }
+        'Set-RemoteDomain' {
+          $rd = $state.exoRemoteDomains | Where-Object { $_.Name -eq $Parameters.Identity } | Select-Object -First 1
+          if ($rd) { $rd.AutoForwardEnabled = $Parameters.AutoForwardEnabled }
+          return $null
+        }
+        'Set-HostedOutboundSpamFilterPolicy' {
+          $osp = $state.exoOutboundSpam | Where-Object { $_.Name -eq $Parameters.Identity } | Select-Object -First 1
+          if ($osp) { $osp.AutoForwardingMode = $Parameters.AutoForwardingMode }
+          return $null
+        }
+        'Set-AntiPhishPolicy' {
+          $ap = $state.exoAntiPhish | Where-Object { $_.Name -eq $Parameters.Identity } | Select-Object -First 1
+          if ($ap) {
+            if ($Parameters.ContainsKey('EnableSpoofIntelligence')) { $ap.EnableSpoofIntelligence = $Parameters.EnableSpoofIntelligence }
+            if ($Parameters.ContainsKey('HonorDmarcPolicy')) { $ap.HonorDmarcPolicy = $Parameters.HonorDmarcPolicy }
+            if ($Parameters.ContainsKey('EnableMailboxIntelligenceProtection')) { $ap.EnableMailboxIntelligenceProtection = $Parameters.EnableMailboxIntelligenceProtection }
+          }
+          return $null
+        }
+        default { return $null }
+      }
+    }
+
+    $teamsEnvName = if ($Cloud -eq 'usgov') { 'TeamsGCCH' } else { '' }
+    $teamsInvoker = {
+      param($Command, $Parameters)
+      $calls.Add([pscustomobject]@{ Plane = 'teams'; Command = $Command; Parameters = $Parameters })
+      switch ($Command) {
+        'Get-CsTenant' { return [pscustomobject]@{ TenantId = $script:testTenantId; TeamsEnvironmentName = $teamsEnvName } }
+        'Get-CsTenantFederationConfiguration' { return $state.teamsFederation }
+        'Get-CsTeamsMeetingPolicy' { return $state.teamsMeetingPolicy }
+        'Set-CsTenantFederationConfiguration' {
+          foreach ($k in $Parameters.Keys) {
+            $state.teamsFederation | Add-Member -NotePropertyName $k -NotePropertyValue $Parameters[$k] -Force
+          }
+          return $null
+        }
+        'Set-CsTeamsMeetingPolicy' {
+          foreach ($k in $Parameters.Keys) {
+            if ($k -ne 'Identity') {
+              $state.teamsMeetingPolicy | Add-Member -NotePropertyName $k -NotePropertyValue $Parameters[$k] -Force
+            }
+          }
+          return $null
+        }
+        default { return $null }
+      }
+    }
+
+    $spfHost = if ($Cloud -eq 'usgov') { 'spf.protection.office365.us' } else { 'spf.protection.outlook.com' }
+    $dnsInvoker = {
+      param($Name, $RecordType)
+      $calls.Add([pscustomobject]@{ Plane = 'dns'; Name = $Name; RecordType = $RecordType })
+      if ($Name -like '_dmarc.*') { return @('v=DMARC1; p=reject; rua=mailto:dmarc@fabricam-test.example') }
+      return @("v=spf1 include:$spfHost -all")
+    }
+
+    return [pscustomobject]@{
+      State        = $state
+      Calls        = $calls
+      GraphInvoker = $graphInvoker.GetNewClosure()
+      ArmInvoker   = $armInvoker.GetNewClosure()
+      ExoInvoker   = $exoInvoker.GetNewClosure()
+      TeamsInvoker = $teamsInvoker.GetNewClosure()
+      DnsInvoker   = $dnsInvoker.GetNewClosure()
+    }
+  }
+
+  function script:Assert-MatchesJsonSchema {
+    param(
+      [Parameter(Mandatory)][string] $JsonPath,
+      [Parameter(Mandatory)][string] $SchemaPath
+    )
+    $code = "import json, sys; from jsonschema import Draft202012Validator; schema = json.load(open(sys.argv[1], encoding='utf-8')); data = json.load(open(sys.argv[2], encoding='utf-8')); Draft202012Validator(schema).validate(data)"
+    $py = Get-Command py -ErrorAction SilentlyContinue
+    if ($py) {
+      $out = & $py.Source -3 -c $code $SchemaPath $JsonPath 2>&1
+    }
+    else {
+      $py3 = Get-Command python3 -ErrorAction SilentlyContinue
+      if (-not $py3) { $py3 = Get-Command python -ErrorAction SilentlyContinue }
+      if (-not $py3) { return }
+      $out = & $py3.Source -c $code $SchemaPath $JsonPath 2>&1
+    }
+    $LASTEXITCODE | Should -Be 0 -Because "Schema validation failed for '$JsonPath': $out"
+  }
+}
+
+# =====================================================================
+# 1. Shared Plumbing: Resolve-AvdCloudEnvironment & Invoke-AvdGraph
+# =====================================================================
+Describe 'Shared Plumbing Extensions (AvdLandingZone.psm1)' {
+  It 'adds M365 endpoint and SPF metadata on Resolve-AvdCloudEnvironment for commercial and usgov' {
+    $comm = Resolve-AvdCloudEnvironment -Cloud 'commercial'
+    $comm.AzEnvironment | Should -Be 'AzureCloud'
+    $comm.MgEnvironment | Should -Be 'Global'
+    $comm.M365.ExchangeEnvironmentName | Should -Be 'O365Default'
+    $comm.M365.TeamsAdminEnvironment | Should -BeNullOrEmpty
+    $comm.M365.SpfInclude | Should -Be 'spf.protection.outlook.com'
+
+    $gov = Resolve-AvdCloudEnvironment -Cloud 'usgov'
+    $gov.AzEnvironment | Should -Be 'AzureUSGovernment'
+    $gov.MgEnvironment | Should -Be 'USGov'
+    $gov.M365.ExchangeEnvironmentName | Should -Be 'O365USGovGCCHigh'
+    $gov.M365.TeamsAdminEnvironment | Should -Be 'TeamsGCCH'
+    $gov.M365.SpfInclude | Should -Be 'spf.protection.office365.us'
+  }
+
+  Context 'Invoke-AvdGraph PUT and existing GET pagination' {
+    BeforeAll {
+      function global:Invoke-MgGraphRequest { param($Method, $Uri, $Body, $ContentType, $OutputType) $null = $Method, $Uri, $Body, $ContentType, $OutputType }
+    }
+    AfterAll {
+      Remove-Item function:global:Invoke-MgGraphRequest -ErrorAction SilentlyContinue
+    }
+
+    It 'supports PUT requests with JSON body while preserving GET pagination' {
+      $seen = [System.Collections.Generic.List[object]]::new()
+      Mock -ModuleName AvdLandingZone Invoke-MgGraphRequest {
+        $seen.Add([pscustomobject]@{ Method = $Method; Uri = $Uri; ContentType = $ContentType; Body = $Body })
+        if ($Method -eq 'PUT') { return [pscustomobject]@{ isEnabled = $true } }
+        if ($Uri -eq 'v1.0/items') { return [pscustomobject]@{ value = @(@{ id = 1 }); '@odata.nextLink' = 'v1.0/items?page=2' } }
+        return [pscustomobject]@{ value = @(@{ id = 2 }) }
+      }
+
+      $putRes = Invoke-AvdGraph -Uri 'v1.0/policies/adminConsentRequestPolicy' -Method 'PUT' -Body @{ isEnabled = $true }
+      $putRes.isEnabled | Should -BeTrue
+      ($seen | Where-Object Method -eq 'PUT').ContentType | Should -Be 'application/json'
+
+      $getRes = @(Invoke-AvdGraph -Uri 'v1.0/items' -Method 'GET')
+      $getRes.Count | Should -Be 2
+    }
+  }
+}
+
+# =====================================================================
+# 2. Zero-Write Audit Mode Choke Point & 3. -WhatIf Support
+# =====================================================================
+Describe 'Zero-Write Audit Choke Point and -WhatIf Support' {
+  It 'blocks mutating Graph verbs in audit/whatif but allows GET and directoryObjects/getByIds POST' {
+    $invoker = { param($M, $U, $B) $null = $M, $U, $B; [pscustomobject]@{ ok = $true } }
+    (Invoke-TenantHardeningGraph -Uri '/v1.0/me' -Method 'GET' -Mode 'audit' -GraphInvoker $invoker).ok | Should -BeTrue
+    (Invoke-TenantHardeningGraph -Uri '/v1.0/directoryObjects/getByIds' -Method 'POST' -Body @{ ids = @($script:bgUser1) } -Mode 'audit' -GraphInvoker $invoker).ok | Should -BeTrue
+
+    foreach ($verb in @('PATCH', 'PUT', 'DELETE')) {
+      { Invoke-TenantHardeningGraph -Uri '/v1.0/policies/authorizationPolicy' -Method $verb -Body @{} -Mode 'audit' -GraphInvoker $invoker } | Should -Throw '*Audit-mode mutation blocked*'
+      { Invoke-TenantHardeningGraph -Uri '/v1.0/policies/authorizationPolicy' -Method $verb -Body @{} -Mode 'whatif' -GraphInvoker $invoker } | Should -Throw '*Audit-mode mutation blocked*'
+    }
+    { Invoke-TenantHardeningGraph -Uri '/v1.0/identity/conditionalAccess/policies' -Method 'POST' -Body @{} -Mode 'audit' -GraphInvoker $invoker } | Should -Throw '*Audit-mode mutation blocked*'
+  }
+
+  It 'blocks mutating ARM verbs in audit/whatif but allows PolicyInsights summarize POST' {
+    $invoker = { param($M, $P, $B) $null = $M, $P, $B; [pscustomobject]@{ value = @(); ok = $true } }
+    (Invoke-TenantHardeningArm -Path "/subscriptions/$($script:testSubId)/providers/Microsoft.Authorization/roleAssignments" -Method 'GET' -Mode 'audit' -ArmInvoker $invoker).ok | Should -BeTrue
+    (Invoke-TenantHardeningArm -Path "/subscriptions/$($script:testSubId)/providers/Microsoft.PolicyInsights/policyStates/latest/summarize?api-version=2019-10-01" -Method 'POST' -Body @{} -Mode 'audit' -ArmInvoker $invoker).ok | Should -BeTrue
+
+    foreach ($verb in @('PATCH', 'PUT', 'DELETE')) {
+      { Invoke-TenantHardeningArm -Path "/subscriptions/$($script:testSubId)/providers/Microsoft.Security/pricings/VirtualMachines" -Method $verb -Body @{} -Mode 'audit' -ArmInvoker $invoker } | Should -Throw '*Audit-mode mutation blocked*'
+    }
+    { Invoke-TenantHardeningArm -Path "/subscriptions/$($script:testSubId)/providers/Microsoft.Authorization/locks/l1" -Method 'POST' -Body @{} -Mode 'audit' -ArmInvoker $invoker } | Should -Throw '*Audit-mode mutation blocked*'
+  }
+
+  It 'blocks non-read EXO and Teams cmdlets in audit/whatif while allowing Get-* and Test-*' {
+    $exoInv = { param($C, $P) $null = $P; [pscustomobject]@{ cmd = $C } }
+    $teamsInv = { param($C, $P) $null = $P; [pscustomobject]@{ cmd = $C } }
+    (Invoke-TenantHardeningExo -Command 'Get-TransportConfig' -Mode 'audit' -ExoInvoker $exoInv).cmd | Should -Be 'Get-TransportConfig'
+    (Invoke-TenantHardeningTeams -Command 'Get-CsTenant' -Mode 'audit' -TeamsInvoker $teamsInv).cmd | Should -Be 'Get-CsTenant'
+
+    foreach ($badExo in @('Set-TransportConfig', 'New-RemoteDomain', 'Remove-RemoteDomain', 'Enable-OrganizationCustomization', 'Disable-JournalRule')) {
+      { Invoke-TenantHardeningExo -Command $badExo -Mode 'audit' -ExoInvoker $exoInv } | Should -Throw '*Audit-mode mutation blocked*'
+    }
+    foreach ($badTeams in @('Set-CsTenantFederationConfiguration', 'New-CsTeamsMeetingPolicy', 'Remove-CsTeamsMeetingPolicy')) {
+      { Invoke-TenantHardeningTeams -Command $badTeams -Mode 'whatif' -TeamsInvoker $teamsInv } | Should -Throw '*Audit-mode mutation blocked*'
+    }
+  }
+
+  Context 'End-to-end CLI audit and -WhatIf via Invoke-AvdTenantHardening.ps1' {
+    BeforeAll {
+      $tid = $script:testTenantId
+      $sub = $script:testSubId
+      Set-Item -Path function:global:Get-MgContext -Value ({
+        [pscustomobject]@{ TenantId = $tid; Environment = 'Global'; AuthType = 'Delegated'; Account = 'operator@example.com' }
+      }.GetNewClosure())
+      Set-Item -Path function:global:Get-AzContext -Value ({
+        [pscustomobject]@{
+          Environment  = [pscustomobject]@{ Name = 'AzureCloud' }
+          Tenant       = [pscustomobject]@{ Id = $tid }
+          Subscription = [pscustomobject]@{ Id = $sub }
+          Account      = [pscustomobject]@{ Type = 'User'; Id = 'operator@example.com' }
+        }
+      }.GetNewClosure())
+    }
+    AfterAll {
+      Remove-Item function:global:Get-MgContext, function:global:Get-AzContext -ErrorAction SilentlyContinue
+    }
+
+    It 'executes zero mutating calls in default audit mode across all 4 domains while allowing AZURE-03 summarize POST' {
+      $b = New-StatefulMockBackend
+      $outDir = Join-Path $TestDrive 'cli-audit-out'
+      $snapDir = Join-Path $TestDrive 'cli-audit-snap'
+
+      $res = & $script:hardeningScript `
+        -OutputDir $outDir -SnapshotPath $snapDir `
+        -IncludeExoChecks -IncludeTeamsChecks -IncludeDnsChecks `
+        -GraphInvoker $b.GraphInvoker -ArmInvoker $b.ArmInvoker -ExoInvoker $b.ExoInvoker -TeamsInvoker $b.TeamsInvoker -DnsInvoker $b.DnsInvoker
+
+      $res.Mode | Should -Be 'audit'
+      $res.ApplyResult | Should -BeNullOrEmpty
+      @($b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -ne 'GET' }).Count | Should -Be 0
+      @($b.Calls | Where-Object { $_.Plane -eq 'arm' -and $_.Method -ne 'GET' -and $_.Path -notmatch 'policyStates/latest/summarize' }).Count | Should -Be 0
+      @($b.Calls | Where-Object { $_.Plane -eq 'arm' -and $_.Method -eq 'POST' -and $_.Path -match 'policyStates/latest/summarize' }).Count | Should -Be 1
+      @($b.Calls | Where-Object { $_.Plane -eq 'exo' -and $_.Command -notmatch '^(Get|Test)-' }).Count | Should -Be 0
+      @($b.Calls | Where-Object { $_.Plane -eq 'teams' -and $_.Command -notmatch '^(Get|Test)-' }).Count | Should -Be 0
+      Test-Path (Join-Path $outDir 'scorecard.json') | Should -BeTrue
+      Assert-MatchesJsonSchema -JsonPath (Join-Path $outDir 'scorecard.json') -SchemaPath $script:reportSchemaPath
+    }
+
+    It 'supports -WhatIf with ConfirmImpact=High, marks Planned controls, and creates zero snapshot files' {
+      $cmd = Get-Command $script:hardeningScript
+      $cmd.Parameters.ContainsKey('WhatIf') | Should -BeTrue
+      $cmd.Parameters.ContainsKey('Confirm') | Should -BeTrue
+
+      $b = New-StatefulMockBackend
+      $outDir = Join-Path $TestDrive 'cli-whatif-out'
+      $snapDir = Join-Path $TestDrive 'cli-whatif-snap'
+
+      $res = & $script:hardeningScript `
+        -Apply -IncludeDisruptiveChanges -ExpectedTenantId $script:testTenantId `
+        -AdminConsentReviewerGroupIds @($script:reviewerGroupId) `
+        -BreakGlassUserIds @($script:bgUser1, $script:bgUser2) -ExcludedAvdKerberosAppIds @($script:kerberosAppId) `
+        -OutputDir $outDir -SnapshotPath $snapDir -WhatIf `
+        -GraphInvoker $b.GraphInvoker -ArmInvoker $b.ArmInvoker -ExoInvoker $b.ExoInvoker -TeamsInvoker $b.TeamsInvoker
+
+      $res.Mode | Should -Be 'whatif'
+      $res.ApplyResult.SnapshotPath | Should -BeNullOrEmpty
+      Test-Path $snapDir | Should -BeFalse
+      @($b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -ne 'GET' }).Count | Should -Be 0
+      ($res.Report.controls | Where-Object controlId -eq 'ENTRA-01').status | Should -Be 'Planned'
+      ($res.Report.controls | Where-Object controlId -eq 'ENTRA-13').status | Should -Be 'Planned'
+      ($res.Report.controls | Where-Object controlId -eq 'INTUNE-01').status | Should -Be 'Planned'
+    }
+  }
+}
+
+# =====================================================================
+# 4. Per-Property Tier A vs Tier B Gating & Never Weakening Stronger
+# =====================================================================
+Describe 'Per-Property Tier A vs Tier B Gating and Stronger Preservation' {
+  It 'applies only Tier A flags on -Apply without -IncludeDisruptiveChanges even when Tier B ControlIds are specified' {
+    $b = New-StatefulMockBackend
+    $preflight = Test-TenantHardeningPreflight -Domains @('entra', 'intune', 'm365') -Mode 'apply' -ExpectedTenantId $script:testTenantId -OutputDir (Join-Path $TestDrive 'tierA-out') -SnapshotPath (Join-Path $TestDrive 'tierA-snap') -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+    $audit = Invoke-TenantHardeningAudit -Domains @('entra', 'intune', 'm365') -Preflight $preflight -Capabilities $caps -Baselines $base -IncludeExoChecks -IncludeTeamsChecks -GraphInvoker $b.GraphInvoker -ExoInvoker $b.ExoInvoker -TeamsInvoker $b.TeamsInvoker
+
+    $null = Invoke-TenantHardeningApply -Domains @('entra', 'intune', 'm365') -ControlIds @('ENTRA-01', 'ENTRA-08', 'INTUNE-01', 'INTUNE-03', 'M365-01', 'M365-04', 'M365-05') -ExecutionId 'exec-tier-a' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit -IncludeExoChecks -IncludeTeamsChecks -GraphInvoker $b.GraphInvoker -ExoInvoker $b.ExoInvoker -TeamsInvoker $b.TeamsInvoker -Confirm:$false
+
+    # ENTRA-08: Tier A flags patched; Tier B flags & ENTRA-01 untouched.
+    $authzPatch = $b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'PATCH' -and $_.Uri -eq '/v1.0/policies/authorizationPolicy' } | Select-Object -First 1
+    $authzPatch | Should -Not -BeNullOrEmpty
+    $authzPatch.Body['allowEmailVerifiedUsersToJoinOrganization'] | Should -BeFalse
+    $authzPatch.Body['allowedToSignUpEmailBasedSubscriptions'] | Should -BeFalse
+    $authzPatch.Body.Contains('allowInvitesFrom') | Should -BeFalse
+    $authzPatch.Body.Contains('blockMsolPowerShell') | Should -BeFalse
+    $b.State.authorizationPolicy.defaultUserRolePermissions.allowedToCreateApps | Should -BeTrue
+
+    # INTUNE-01 (Tier B) untouched despite -ControlIds; INTUNE-03 (Tier A) created.
+    @($b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Uri -eq '/v1.0/deviceManagement' -and $_.Method -eq 'PATCH' }).Count | Should -Be 0
+    @($b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Uri -eq '/beta/deviceManagement/assignmentFilters' -and $_.Method -eq 'POST' }).Count | Should -BeGreaterThan 0
+
+    # M365-01: Tier A only; M365-04: UnifiedAuditLogIngestionEnabled (Tier A) yes, OAuth2 (Tier B) no; M365-05 (Tier B) no.
+    $spPatch = $b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Uri -eq '/v1.0/admin/sharepoint/settings' -and $_.Method -eq 'PATCH' } | Select-Object -First 1
+    $spPatch.Body['isRequireAcceptingUserToMatchInvitedUserEnabled'] | Should -BeTrue
+    $spPatch.Body['excludedFileExtensionsForSyncApp'] | Should -Contain 'pst'
+    $spPatch.Body['excludedFileExtensionsForSyncApp'] | Should -Contain 'ost'
+    $spPatch.Body.Contains('sharingCapability') | Should -BeFalse
+    $b.State.exoAuditConfig.UnifiedAuditLogIngestionEnabled | Should -BeTrue
+    $b.State.exoOrgConfig.OAuth2ClientProfileEnabled | Should -BeFalse
+    @($b.Calls | Where-Object { $_.Plane -eq 'teams' -and $_.Command -like 'Set-*' }).Count | Should -Be 0
+  }
+
+  It 'never weakens Stronger existing settings in ENTRA-08, INTUNE-02, M365-01, or M365-02' {
+    $b = New-StatefulMockBackend
+    $b.State.authorizationPolicy.allowInvitesFrom = 'none'
+    $b.State.enrollmentConfigs[2].limit = 2
+    $b.State.sharePointSettings.sharingCapability = 'disabled'
+    $b.State.sharePointSettings.idleSessionSignOut = [pscustomobject]@{ isEnabled = $true; warnAfterInSeconds = 600; signOutAfterInSeconds = 900 }
+
+    $preflight = Test-TenantHardeningPreflight -Domains @('entra', 'intune', 'm365') -Mode 'apply' -ExpectedTenantId $script:testTenantId -OutputDir (Join-Path $TestDrive 'str-out') -SnapshotPath (Join-Path $TestDrive 'str-snap') -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+    $audit = Invoke-TenantHardeningAudit -Domains @('entra', 'intune', 'm365') -Posture 'standard' -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker
+
+    ($audit.Controls | Where-Object controlId -eq 'M365-01').status | Should -Be 'Drift'
+    ($audit.Controls | Where-Object controlId -eq 'M365-02').status | Should -Be 'Drift'
+
+    $null = Invoke-TenantHardeningApply -Domains @('entra', 'intune', 'm365') -Posture 'standard' -IncludeDisruptiveChanges -ControlIds @('ENTRA-08', 'M365-01', 'M365-02') -ExecutionId 'exec-stronger' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit -GraphInvoker $b.GraphInvoker -Confirm:$false
+
+    $b.State.authorizationPolicy.allowInvitesFrom | Should -Be 'none'
+    $b.State.sharePointSettings.sharingCapability | Should -Be 'disabled'
+    $b.State.sharePointSettings.idleSessionSignOut.warnAfterInSeconds | Should -Be 600
+    $b.State.sharePointSettings.idleSessionSignOut.signOutAfterInSeconds | Should -Be 900
+
+    # When all properties meet or exceed baseline, audit emits Stronger.
+    $b2 = New-StatefulMockBackend -Compliant
+    $b2.State.authorizationPolicy.allowInvitesFrom = 'none'
+    $b2.State.enrollmentConfigs[2].limit = 2
+    $b2.State.sharePointSettings.sharingCapability = 'disabled'
+    $b2.State.sharePointSettings.idleSessionSignOut = [pscustomobject]@{ isEnabled = $true; warnAfterInSeconds = 600; signOutAfterInSeconds = 900 }
+    $audit2 = Invoke-TenantHardeningAudit -Domains @('entra', 'intune', 'm365') -Posture 'standard' -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b2.GraphInvoker
+    ($audit2.Controls | Where-Object controlId -eq 'ENTRA-08').status | Should -Be 'Stronger'
+    ($audit2.Controls | Where-Object controlId -eq 'INTUNE-02').status | Should -Be 'Stronger'
+    ($audit2.Controls | Where-Object controlId -eq 'M365-01').status | Should -Be 'Stronger'
+    ($audit2.Controls | Where-Object controlId -eq 'M365-02').status | Should -Be 'Stronger'
+  }
+}
+
+# =====================================================================
+# 5. Fail-Closed Preflight Checks
+# =====================================================================
+Describe 'Fail-Closed Preflight and ENTRA-13 Break-Glass / Kerberos Gates' {
+  It 'refuses unignored git paths and symlink/reparse points, allows gitignored out/, and warns on clouddrive' {
+    { Resolve-TenantHardeningStatePath -Path (Join-Path $script:root 'scripts/security/not-ignored-out') } | Should -Throw '*inside unignored git repository path*'
+
+    $ignoredOk = Resolve-TenantHardeningStatePath -Path (Join-Path $script:root 'out/test-safe-path')
+    $ignoredOk.Path | Should -Match 'out[/\\]test-safe-path$'
+
+    $realDir = Join-Path $TestDrive 'real-target'
+    $linkPath = Join-Path $TestDrive 'link-target'
+    New-Item -ItemType Directory -Path $realDir -Force | Out-Null
+    $linkKind = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+    New-Item -ItemType $linkKind -Path $linkPath -Target $realDir | Out-Null
+    { Resolve-TenantHardeningStatePath -Path (Join-Path $linkPath 'sub') } | Should -Throw '*symlink or reparse point*'
+
+    $cdPath = Join-Path $TestDrive 'clouddrive/hardening'
+    $cdRes = Resolve-TenantHardeningStatePath -Path $cdPath -WarningAction SilentlyContinue
+    ($cdRes.Warnings -join ' ') | Should -Match 'clouddrive'
+
+    $csDefault = Resolve-TenantHardeningStatePath -IsCloudShell
+    $csDefault.Path | Should -Match '\.avdlz-hardening$'
+  }
+
+  It 'refuses app-only Graph/Az identities and missing /v1.0/me OID' {
+    $inv = { param($M, $U, $B) $null = $M, $U, $B; [pscustomobject]@{ id = $script:operatorOid } }
+    { Test-TenantHardeningPreflight -Domains @('entra') -MgContext (New-MockMgContext -AuthType 'AppOnly') -GraphInvoker $inv } | Should -Throw '*App-only Microsoft Graph*'
+    { Test-TenantHardeningPreflight -Domains @('entra', 'azure') -MgContext (New-MockMgContext) -AzContext (New-MockAzContext -AccountType 'ServicePrincipal') -GraphInvoker $inv } | Should -Throw '*service-principal*'
+    { Test-TenantHardeningPreflight -Domains @('entra') -MgContext (New-MockMgContext) -GraphInvoker { param($M, $U, $B) $null = $M, $U, $B; $null } } | Should -Throw '*no user OID*'
+  }
+
+  It 'enforces cross-cloud, tenant parity, EXO IPPS rejection, Teams environment, and -ExpectedTenantId' {
+    $b = New-StatefulMockBackend
+    { Test-TenantHardeningPreflight -Cloud 'usgov' -Domains @('entra') -MgContext (New-MockMgContext -Environment 'Global') -GraphInvoker $b.GraphInvoker } | Should -Throw '*Cross-cloud mismatch*'
+    { Test-TenantHardeningPreflight -Cloud 'usgov' -Domains @('entra', 'azure') -MgContext (New-MockMgContext -Environment 'USGov') -AzContext (New-MockAzContext -EnvironmentName 'AzureCloud') -GraphInvoker $b.GraphInvoker } | Should -Throw '*Cross-cloud mismatch*'
+    { Test-TenantHardeningPreflight -Cloud 'commercial' -Domains @('entra', 'azure') -MgContext (New-MockMgContext) -AzContext (New-MockAzContext -TenantId $script:otherTenantId) -GraphInvoker $b.GraphInvoker } | Should -Throw '*Cross-tool tenant mismatch*'
+
+    # -ExpectedTenantId mandatory for apply & rollback, and must match signed-in tenant.
+    { Test-TenantHardeningPreflight -Domains @('entra') -Mode 'apply' -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker } | Should -Throw '*-ExpectedTenantId is required*'
+    { Test-TenantHardeningPreflight -Domains @('entra') -Mode 'rollback' -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker } | Should -Throw '*-ExpectedTenantId is required*'
+    { Test-TenantHardeningPreflight -Domains @('entra') -Mode 'apply' -ExpectedTenantId $script:otherTenantId -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker } | Should -Throw '*Tenant mismatch*'
+
+    # EXO Connect-IPPSSession rejection & cloud mismatch.
+    $ippsInv = { param($C, $P) $null = $C, $P; @([pscustomobject]@{ ExchangeEnvironmentName = 'O365Default'; ConnectionUri = 'https://ps.compliance.protection.outlook.com/powershell-liveid/'; TenantId = $script:testTenantId }) }
+    { Test-TenantHardeningPreflight -Domains @('m365') -IncludeExoChecks -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker -ExoInvoker $ippsInv } | Should -Throw '*IPPS session*'
+
+    $wrongExoEnv = { param($C, $P) $null = $C, $P; @([pscustomobject]@{ ExchangeEnvironmentName = 'O365Default'; ConnectionUri = 'https://outlook.office365.com/powershell-liveid/'; TenantId = $script:testTenantId }) }
+    { Test-TenantHardeningPreflight -Cloud 'usgov' -Domains @('m365') -IncludeExoChecks -MgContext (New-MockMgContext -Environment 'USGov') -GraphInvoker $b.GraphInvoker -ExoInvoker $wrongExoEnv } | Should -Throw '*Cross-cloud mismatch*'
+
+    # Teams Get-CsTenant cloud & tenant mismatch.
+    $wrongTeams = { param($C, $P) $null = $C, $P; [pscustomobject]@{ TenantId = $script:testTenantId; TeamsEnvironmentName = 'TeamsGCCH' } }
+    { Test-TenantHardeningPreflight -Cloud 'commercial' -Domains @('m365') -IncludeTeamsChecks -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker -TeamsInvoker $wrongTeams } | Should -Throw '*Cross-cloud mismatch*'
+  }
+
+  It 'enforces ENTRA-13 break-glass rules (cloud-only Member, distinct from /me, active GA, transitive group) and Kerberos appId vs SP object ID' {
+    $b = New-StatefulMockBackend
+    # Synced user + operator user should fail >= 2 check.
+    $b.State.users['99990000-0000-4000-8000-000000000001'] = [pscustomobject]@{ id = '99990000-0000-4000-8000-000000000001'; accountEnabled = $true; userType = 'Member'; onPremisesSyncEnabled = $true }
+    $b.State.directoryRoles[0].members += [pscustomobject]@{ id = $script:operatorOid; '@odata.type' = '#microsoft.graph.user' }
+
+    { Test-Entra13ApplyPreflight -OperatorOid $script:operatorOid -BreakGlassUserIds @($script:bgUser1, $script:operatorOid, '99990000-0000-4000-8000-000000000001') -NoEntraKerberosShares -GraphInvoker $b.GraphInvoker } | Should -Throw '*>= 2 enabled, cloud-only Member*'
+
+    # Missing Kerberos parameter fails; passing SP object ID instead of appId fails.
+    { Test-Entra13ApplyPreflight -OperatorOid $script:operatorOid -BreakGlassUserIds @($script:bgUser1, $script:bgUser2) -GraphInvoker $b.GraphInvoker } | Should -Throw '*ExcludedAvdKerberosAppIds*'
+
+    $spObjIdLocal = $script:kerberosSpObjId
+    $appIdLocal = $script:kerberosAppId
+    $innerGraph = $b.GraphInvoker
+    $spFailInv = {
+      param($M, $U, $B)
+      if ($U -match [regex]::Escape("appId eq '$spObjIdLocal'")) { return [pscustomobject]@{ value = @() } }
+      if ($U -match [regex]::Escape("id eq '$spObjIdLocal'")) { return [pscustomobject]@{ value = @([pscustomobject]@{ id = $spObjIdLocal; appId = $appIdLocal }) } }
+      return (& $innerGraph $M $U $B)
+    }.GetNewClosure()
+    { Test-Entra13ApplyPreflight -OperatorOid $script:operatorOid -BreakGlassUserIds @($script:bgUser1, $script:bgUser2) -ExcludedAvdKerberosAppIds @($script:kerberosSpObjId) -GraphInvoker $spFailInv } | Should -Throw '*Service Principal object ID, not an application*'
+
+    # Transitive group expansion passes when >= 2 valid cloud-only Member GAs exist inside group.
+    $bgGroupLocal = $script:bgGroupId
+    $bg1Local = $script:bgUser1
+    $bg2Local = $script:bgUser2
+    $grpInv = {
+      param($M, $U, $B)
+      if ($U -match "groups/$bgGroupLocal/transitiveMembers") {
+        return [pscustomobject]@{
+          value = @(
+            [pscustomobject]@{ id = 'nested-grp'; '@odata.type' = '#microsoft.graph.group' },
+            [pscustomobject]@{ id = $bg1Local; '@odata.type' = '#microsoft.graph.user'; accountEnabled = $true; userType = 'Member'; onPremisesSyncEnabled = $false },
+            [pscustomobject]@{ id = $bg2Local; '@odata.type' = '#microsoft.graph.user'; accountEnabled = $true; userType = 'Member'; onPremisesSyncEnabled = $null }
+          )
+        }
+      }
+      return (& $innerGraph $M $U $B)
+    }.GetNewClosure()
+    $okPre = Test-Entra13ApplyPreflight -OperatorOid $script:operatorOid -BreakGlassGroupId $script:bgGroupId -ExcludedAvdKerberosAppIds @($script:kerberosAppId) -GraphInvoker $grpInv
+    $okPre.ValidBreakGlassUserIds.Count | Should -Be 2
+    $okPre.ValidatedKerberosAppIds | Should -Contain $script:kerberosAppId
+  }
+
+  It 'does NOT abort zero-arg audit when ENTRA-13 break-glass parameters are omitted' {
+    $b = New-StatefulMockBackend
+    $preflight = Test-TenantHardeningPreflight -Domains @('entra') -Mode 'audit' -OutputDir (Join-Path $TestDrive 'bg-warn-out') -SnapshotPath (Join-Path $TestDrive 'bg-warn-snap') -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+    $audit = Invoke-TenantHardeningAudit -Domains @('entra') -ControlIds @('ENTRA-13') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker
+    $c13 = $audit.Controls | Where-Object controlId -eq 'ENTRA-13'
+    $c13.status | Should -Be 'Drift'
+    ($c13.warnings -join ' ') | Should -Match 'break-glass'
+  }
+}
+
+# =====================================================================
+# 6. Control-Specific Behavior, License Matrix & Cloud Parity
+# =====================================================================
+Describe 'Control-Specific Behavior Across Entra, Intune, M365, and Azure' {
+  It 'performs single merged authorizationPolicy PATCH and preserves ENTRA-05 allowedToReadOtherUsers=false with warning' {
+    $b = New-StatefulMockBackend
+    $b.State.authorizationPolicy.defaultUserRolePermissions.allowedToReadOtherUsers = $false
+
+    $preflight = Test-TenantHardeningPreflight -Domains @('entra') -Mode 'apply' -ExpectedTenantId $script:testTenantId -OutputDir (Join-Path $TestDrive 'e05-out') -SnapshotPath (Join-Path $TestDrive 'e05-snap') -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+    $audit = Invoke-TenantHardeningAudit -Domains @('entra') -Preflight $preflight -Capabilities $caps -Baselines $base -AdminConsentReviewerGroupIds @($script:reviewerGroupId) -GraphInvoker $b.GraphInvoker
+
+    $c05 = $audit.Controls | Where-Object controlId -eq 'ENTRA-05'
+    $c05.status | Should -Be 'Stronger'
+    ($c05.warnings -join ' ') | Should -Match 'preserving false'
+
+    $null = Invoke-TenantHardeningApply -Domains @('entra') -IncludeDisruptiveChanges -ControlIds @('ENTRA-01', 'ENTRA-02', 'ENTRA-03', 'ENTRA-04', 'ENTRA-05', 'ENTRA-07', 'ENTRA-08', 'ENTRA-09', 'ENTRA-10', 'ENTRA-11', 'ENTRA-12', 'ENTRA-13') -ExecutionId 'exec-entra-all' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit -BreakGlassUserIds @($script:bgUser1, $script:bgUser2) -ExcludedAvdKerberosAppIds @($script:kerberosAppId) -AdminConsentReviewerGroupIds @($script:reviewerGroupId) -GraphInvoker $b.GraphInvoker -Confirm:$false
+
+    # Exactly 1 merged PATCH to authorizationPolicy; allowedToReadOtherUsers stays false; customPreservedFlag preserved.
+    $patches = @($b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'PATCH' -and $_.Uri -eq '/v1.0/policies/authorizationPolicy' })
+    $patches.Count | Should -Be 1
+    $b.State.authorizationPolicy.defaultUserRolePermissions.allowedToReadOtherUsers | Should -BeFalse
+    $b.State.authorizationPolicy.defaultUserRolePermissions.customPreservedFlag | Should -Be 'keep-me'
+    $b.State.authorizationPolicy.guestUserRoleId | Should -Be '2af84b1e-32c8-42b7-82bc-daa82404023b'
+
+    # ENTRA-10: full-object PUT merge preserves existing version/@odata.context.
+    $put10 = $b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'PUT' -and $_.Uri -eq '/v1.0/policies/adminConsentRequestPolicy' } | Select-Object -First 1
+    $put10 | Should -Not -BeNullOrEmpty
+    $put10.Body['version'] | Should -Be 2
+    $put10.Body['isEnabled'] | Should -BeTrue
+    $put10.Body['reviewers'][0].query | Should -Be "/groups/$($script:reviewerGroupId)"
+
+    # ENTRA-11: enables MicrosoftAuthenticator (non-all_users target), skips Fido2 (all_users) & TAP (empty), leaves Sms & premigration untouched.
+    ($b.State.authMethodsPolicy.authenticationMethodConfigurations | Where-Object id -eq 'MicrosoftAuthenticator').state | Should -Be 'enabled'
+    ($b.State.authMethodsPolicy.authenticationMethodConfigurations | Where-Object id -eq 'Fido2').state | Should -Be 'disabled'
+    ($b.State.authMethodsPolicy.authenticationMethodConfigurations | Where-Object id -eq 'TemporaryAccessPass').state | Should -Be 'disabled'
+    ($b.State.authMethodsPolicy.authenticationMethodConfigurations | Where-Object id -eq 'Sms').state | Should -Be 'enabled'
+    $b.State.authMethodsPolicy.policyMigrationState | Should -Be 'premigration'
+
+    # ENTRA-12: strictly DriftAuditOnly (never mutated).
+    @($b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -ne 'GET' -and $_.Uri -match 'identitySecurityDefaultsEnforcementPolicy' }).Count | Should -Be 0
+    $b.State.securityDefaults.isEnabled | Should -BeTrue
+  }
+
+  It 'ENTRA-13 keeps policies enabledForReportingButNotEnforced, never demotes enabled CA, excludes Kerberos appId, and keeps Windows 365 in MFA' {
+    $b = New-StatefulMockBackend
+    # Pre-seed an already enabled Require MFA policy - apply must NEVER demote it.
+    $b.State.caPolicies = @(
+      [pscustomobject]@{
+        id          = 'existing-mfa-enabled'
+        displayName = '[avd-ops-hardening] Require MFA for All Users'
+        state       = 'enabled'
+      }
+    )
+
+    $preflight = Test-TenantHardeningPreflight -Domains @('entra') -Mode 'apply' -ExpectedTenantId $script:testTenantId -OutputDir (Join-Path $TestDrive 'ca-out') -SnapshotPath (Join-Path $TestDrive 'ca-snap') -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+    $audit = Invoke-TenantHardeningAudit -Domains @('entra') -Posture 'itar-cui' -ControlIds @('ENTRA-13') -Preflight $preflight -Capabilities $caps -Baselines $base -BreakGlassUserIds @($script:bgUser1, $script:bgUser2) -ExcludedAvdKerberosAppIds @($script:kerberosAppId) -GraphInvoker $b.GraphInvoker
+
+    $null = Invoke-TenantHardeningApply -Domains @('entra') -Posture 'itar-cui' -ControlIds @('ENTRA-13') -ExecutionId 'exec-ca' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit -BreakGlassUserIds @($script:bgUser1, $script:bgUser2) -ExcludedAvdKerberosAppIds @($script:kerberosAppId) -GraphInvoker $b.GraphInvoker -Confirm:$false
+
+    # Existing enabled MFA policy was NOT patched/demoted.
+    @($b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Uri -match 'existing-mfa-enabled' -and $_.Method -eq 'PATCH' }).Count | Should -Be 0
+    ($b.State.caPolicies | Where-Object id -eq 'existing-mfa-enabled').state | Should -Be 'enabled'
+
+    # 4 remaining policies created strictly as enabledForReportingButNotEnforced.
+    $createdCas = @($b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'POST' -and $_.Uri -eq '/v1.0/identity/conditionalAccess/policies' })
+    $createdCas.Count | Should -Be 4
+    foreach ($cc in $createdCas) {
+      $cc.Body.state | Should -Be 'enabledForReportingButNotEnforced'
+    }
+    $compDev = ($createdCas | Where-Object { $_.Body.displayName -like '*Require Compliant Device*' }).Body
+    $compDev.conditions.applications.excludeApplications | Should -Contain '372140e0-b3b7-4226-8ef9-d57986796201'
+    $compDev.conditions.applications.excludeApplications | Should -Contain $script:kerberosAppId
+    $kmsiCa = ($createdCas | Where-Object { $_.Body.displayName -like '*Persistent Browser*' }).Body
+    $kmsiCa.sessionControls.signInFrequency.value | Should -Be 4
+
+    # Verify template on disk for Require MFA keeps Windows 365 included and excludes Directory Sync Accounts.
+    $mfaTpl = ($base.CaTemplates | Where-Object { $_.Template.displayName -like '*Require MFA*' }).Template
+    $mfaTpl.conditions.applications.includeApplications | Should -Contain 'All'
+    $mfaTpl.conditions.applications.excludeApplications | Should -Not -Contain '0af06dc6-e4b5-4f28-818e-e78e62d137a5'
+    $mfaTpl.conditions.users.excludeRoles | Should -Contain 'd29b2b05-8046-44ba-8758-1e26182fcf32'
+  }
+
+  It 'INTUNE-01 treats 403 on managedDevices as BlockedPermission (never 0 devices) and applies PATCH /v1.0/deviceManagement' {
+    $b = New-StatefulMockBackend
+    $innerGraph = $b.GraphInvoker
+    $inv403 = {
+      param($M, $U, $B)
+      if ($U -match '/v1\.0/deviceManagement/managedDevices') { throw 'Response status code does not indicate success: 403 (Forbidden).' }
+      return (& $innerGraph $M $U $B)
+    }.GetNewClosure()
+    $preflight = Test-TenantHardeningPreflight -Domains @('intune') -Mode 'apply' -ExpectedTenantId $script:testTenantId -OutputDir (Join-Path $TestDrive 'in1-out') -SnapshotPath (Join-Path $TestDrive 'in1-snap') -MgContext (New-MockMgContext) -GraphInvoker $inv403
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $inv403
+    $base = Get-TenantHardeningBaseline
+    $audit403 = Invoke-TenantHardeningAudit -Domains @('intune') -ControlIds @('INTUNE-01') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $inv403
+    ($audit403.Controls | Where-Object controlId -eq 'INTUNE-01').status | Should -Be 'BlockedPermission'
+
+    # Now with managedDevices readable and 1 compliant device -> PATCH /v1.0/deviceManagement succeeds.
+    $auditOk = Invoke-TenantHardeningAudit -Domains @('intune') -ControlIds @('INTUNE-01') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker
+    $null = Invoke-TenantHardeningApply -Domains @('intune') -IncludeDisruptiveChanges -ControlIds @('INTUNE-01') -ExecutionId 'exec-in1' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $auditOk -GraphInvoker $b.GraphInvoker -Confirm:$false
+    $p1 = $b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'PATCH' -and $_.Uri -eq '/v1.0/deviceManagement' } | Select-Object -First 1
+    $p1 | Should -Not -BeNullOrEmpty
+    $p1.Body.settings.secureByDefault | Should -BeTrue
+  }
+
+  It 'INTUNE-02 enforces 25-custom-policy cap and INTUNE-06 validates frequencyType, domainJoinType casing, and omits empty MMD profile' {
+    $b = New-StatefulMockBackend
+    for ($i = 2; $i -le 26; $i++) {
+      $b.State.enrollmentConfigs += [pscustomobject]@{ id = "custom-$i"; '@odata.type' = '#microsoft.graph.deviceEnrollmentLimitConfiguration'; displayName = "Custom $i"; priority = $i; limit = 10 }
+    }
+    $preflight = Test-TenantHardeningPreflight -Domains @('intune') -Mode 'apply' -ExpectedTenantId $script:testTenantId -OutputDir (Join-Path $TestDrive 'in2-out') -SnapshotPath (Join-Path $TestDrive 'in2-snap') -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+    $audit = Invoke-TenantHardeningAudit -Domains @('intune') -ControlIds @('INTUNE-02', 'INTUNE-06') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker
+
+    ($audit.Controls | Where-Object controlId -eq 'INTUNE-06').findings -join ' ' | Should -Match 'frequencyType'
+    { Invoke-TenantHardeningApply -Domains @('intune') -IncludeDisruptiveChanges -ControlIds @('INTUNE-02') -ExecutionId 'exec-cap' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit -GraphInvoker $b.GraphInvoker -Confirm:$false } | Should -Throw '*25-custom-enrollment-policy cap*'
+
+    $null = Invoke-TenantHardeningApply -Domains @('intune') -IncludeDisruptiveChanges -ControlIds @('INTUNE-06') -ExecutionId 'exec-w365' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit -GraphInvoker $b.GraphInvoker -Confirm:$false
+    $ppPatch = $b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'PATCH' -and $_.Uri -match 'provisioningPolicies/w365-pp-1' } | Select-Object -First 1
+    $ppPatch.Body.domainJoinConfigurations[0].domainJoinType | Should -Be 'hybridAzureADJoin'
+    $ppPatch.Body.Contains('microsoftManagedDesktop') | Should -BeFalse
+    $usPatch = $b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'PATCH' -and $_.Uri -match 'userSettings/w365-us-1' } | Select-Object -First 1
+    $usPatch.Body.restorePointSetting.frequencyType | Should -Be 'fourHours'
+  }
+
+  It 'Resolve-TenantLicenseCapabilities handles Enabled/Warning/Suspended, SPB, CPC_*, 1-seat warning, 403 Unknown/BlockedPermission, and overrides' {
+    $skuPagesInv = {
+      param($M, $U, $B)
+      $null = $M, $B
+      if ($U -eq '/v1.0/subscribedSkus') {
+        return [pscustomobject]@{
+          value             = @(
+            [pscustomobject]@{
+              skuPartNumber = 'SPB'; capabilityStatus = 'Warning'; prepaidUnits = [pscustomobject]@{ enabled = 1; warning = 1 }
+              servicePlans = @([pscustomobject]@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'PendingInput' })
+            },
+            [pscustomobject]@{
+              skuPartNumber = 'ENTERPRISEPACK'; capabilityStatus = 'Suspended'; prepaidUnits = [pscustomobject]@{ enabled = 50; warning = 0 }
+              servicePlans = @([pscustomobject]@{ servicePlanName = 'THREAT_INTELLIGENCE'; provisioningStatus = 'Success' })
+            }
+          )
+          '@odata.nextLink' = '/v1.0/subscribedSkus?page=2'
+        }
+      }
+      return [pscustomobject]@{
+        value = @(
+          [pscustomobject]@{
+            skuPartNumber = 'CPC_E_4C_16GB_128GB'; capabilityStatus = 'Enabled'; prepaidUnits = [pscustomobject]@{ enabled = 5; warning = 0 }
+            servicePlans = @()
+          }
+        )
+      }
+    }
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $skuPagesInv
+    $caps.spb | Should -BeTrue
+    $caps.entraP1 | Should -BeTrue
+    $caps.intune | Should -BeTrue
+    $caps.mdoP1 | Should -BeTrue
+    $caps.m365AppsDesktop | Should -BeTrue
+    $caps.mdoP2 | Should -BeFalse  # Suspended SKU ignored!
+    $caps.win365 | Should -BeTrue
+    ($caps.warnings -join ' ') | Should -Match 'Warning capabilityStatus'
+    ($caps.warnings -join ' ') | Should -Match 'low/trial seat count'
+
+    # 403 on subscribedSkus -> Unknown capability -> BlockedPermission on license-gated controls (never NotApplicable!).
+    $b = New-StatefulMockBackend
+    $innerGraph = $b.GraphInvoker
+    $sku403Inv = {
+      param($M, $U, $B)
+      if ($U -match '/v1\.0/subscribedSkus') { throw '403 Forbidden' }
+      return (& $innerGraph $M $U $B)
+    }.GetNewClosure()
+    $caps403 = Resolve-TenantLicenseCapabilities -GraphInvoker $sku403Inv
+    $caps403.skuProbeStatus | Should -Be 'BlockedPermission'
+    $caps403.entraP1 | Should -Be 'Unknown'
+    $preflight = Test-TenantHardeningPreflight -Domains @('entra', 'intune') -MgContext (New-MockMgContext) -GraphInvoker $sku403Inv -OutputDir (Join-Path $TestDrive 'lic403-out') -SnapshotPath (Join-Path $TestDrive 'lic403-snap')
+    $audit403 = Invoke-TenantHardeningAudit -Domains @('entra', 'intune') -ControlIds @('ENTRA-13', 'INTUNE-01') -Preflight $preflight -Capabilities $caps403 -Baselines (Get-TenantHardeningBaseline) -GraphInvoker $sku403Inv
+    ($audit403.Controls | Where-Object controlId -eq 'ENTRA-13').status | Should -Be 'BlockedPermission'
+    ($audit403.Controls | Where-Object controlId -eq 'INTUNE-01').status | Should -Be 'BlockedPermission'
+
+    # Explicit overrides unlock evaluation despite 403 SKU probe.
+    $capsOv = Resolve-TenantLicenseCapabilities -GraphInvoker $sku403Inv -EntraTier 'p2' -M365Tier 'mdo_p2' -SkipIntuneLicenseCheck -IncludeWin365
+    $capsOv.skuProbeStatus | Should -Be 'Overridden'
+    $capsOv.entraP2 | Should -BeTrue
+    $capsOv.intune | Should -BeTrue
+    $capsOv.win365 | Should -BeTrue
+    $capsOv.mdoP2 | Should -BeTrue
+  }
+
+  It 'enforces US Gov parity (ENTRA-15 NotApplicable, AZURE-03 FedRAMP/NIST, TeamsGCCH, office365.us SPF, and M365-01/04/05/06/07 behaviors)' {
+    $b = New-StatefulMockBackend -Cloud 'usgov'
+    $b.State.sharePointSettings.excludedFileExtensionsForSyncApp = @('.zip')
+    $b.State.exoOrgConfig.IsDehydrated = $true
+
+    $preflight = Test-TenantHardeningPreflight -Cloud 'usgov' -Domains @('entra', 'm365', 'azure') -IncludeExoChecks -IncludeTeamsChecks -MgContext (New-MockMgContext -Environment 'USGov') -AzContext (New-MockAzContext -EnvironmentName 'AzureUSGovernment') -GraphInvoker $b.GraphInvoker -ExoInvoker $b.ExoInvoker -TeamsInvoker $b.TeamsInvoker -OutputDir (Join-Path $TestDrive 'gov-out') -SnapshotPath (Join-Path $TestDrive 'gov-snap')
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+
+    $audit = Invoke-TenantHardeningAudit -Cloud 'usgov' -Posture 'itar-cui' -Domains @('entra', 'm365', 'azure') -IncludeExoChecks -IncludeTeamsChecks -IncludeDnsChecks -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker -ArmInvoker $b.ArmInvoker -ExoInvoker $b.ExoInvoker -TeamsInvoker $b.TeamsInvoker -DnsInvoker $b.DnsInvoker
+
+    ($audit.Controls | Where-Object controlId -eq 'ENTRA-15').status | Should -Be 'NotApplicable'
+    ($audit.Controls | Where-Object controlId -eq 'M365-04').status | Should -Be 'BlockedPrerequisite'
+    ($audit.Controls | Where-Object controlId -eq 'M365-07').status | Should -Be 'Drift'  # EXO Anti-Phish default drifted while Strict Preset skipped!
+    ($audit.Controls | Where-Object controlId -eq 'M365-07').details | Should -Match 'spf\.protection\.office365\.us'
+    ($audit.Controls | Where-Object controlId -eq 'AZURE-03').status | Should -Be 'Compliant'
+    ($audit.Controls | Where-Object controlId -eq 'AZURE-04').status | Should -Be 'Compliant'
+
+    # Apply M365-01, M365-04, M365-05, M365-06, M365-07 with dehydrated EXO org: Enable-OrganizationCustomization never called; Preset Security Policies never overwritten.
+    $preflightApply = Test-TenantHardeningPreflight -Cloud 'usgov' -Domains @('m365') -Mode 'apply' -ExpectedTenantId $script:testTenantId -IncludeExoChecks -IncludeTeamsChecks -MgContext (New-MockMgContext -Environment 'USGov') -GraphInvoker $b.GraphInvoker -ExoInvoker $b.ExoInvoker -TeamsInvoker $b.TeamsInvoker -OutputDir (Join-Path $TestDrive 'gov-app-out') -SnapshotPath (Join-Path $TestDrive 'gov-app-snap')
+    $resApply = Invoke-TenantHardeningApply -Cloud 'usgov' -Posture 'itar-cui' -Domains @('m365') -IncludeDisruptiveChanges -ExecutionId 'exec-gov-m365' -Preflight $preflightApply -Capabilities $caps -Baselines $base -AuditResult $audit -IncludeExoChecks -IncludeTeamsChecks -AllowedDomainGuidsForSyncApp @($script:syncAppDomainGuid) -GraphInvoker $b.GraphInvoker -ExoInvoker $b.ExoInvoker -TeamsInvoker $b.TeamsInvoker -Confirm:$false
+
+    @($b.Calls | Where-Object { $_.Plane -eq 'exo' -and $_.Command -eq 'Enable-OrganizationCustomization' }).Count | Should -Be 0
+    @($b.Calls | Where-Object { $_.Plane -eq 'exo' -and $_.Command -eq 'Set-AdminAuditLogConfig' }).Count | Should -Be 0
+    $b.State.sharePointSettings.excludedFileExtensionsForSyncApp | Should -Contain 'zip'
+    $b.State.sharePointSettings.excludedFileExtensionsForSyncApp | Should -Contain 'pst'
+    $b.State.sharePointSettings.excludedFileExtensionsForSyncApp | Should -Contain 'ost'
+    $b.State.sharePointSettings.excludedFileExtensionsForSyncApp | Should -Not -Contain '.zip'
+    @($b.Calls | Where-Object { $_.Plane -eq 'exo' -and $_.Parameters -and $_.Parameters.Identity -like '*Preset Security Policy*' }).Count | Should -Be 0
+
+    $snap = Get-Content -LiteralPath $resApply.SnapshotPath -Raw | ConvertFrom-Json -Depth 20
+    $fedSnap = $snap.resources | Where-Object resourceType -eq 'teamsFederationConfiguration' | Select-Object -First 1
+    $fedSnap.parameterBag.PSObject.Properties.Name | Should -Contain 'AllowAllKnownDomains'
+    $fedSnap.parameterBag.PSObject.Properties.Name | Should -Contain 'AllowedDomains'
+    $fedSnap.parameterBag.PSObject.Properties.Name | Should -Not -Contain 'AllowPublicUsers'
+  }
+
+  It 'covers AZURE-01..06 read-only edge cases: AZURE-05 exempt honey Key Vault and AZURE-06 403 vs offer NotApplicable' {
+    $b = New-StatefulMockBackend
+    $canaryKvId = "/subscriptions/$($script:testSubId)/resourceGroups/rg-canary/providers/Microsoft.KeyVault/vaults/kv-honey"
+    $innerArm = $b.ArmInvoker
+    $armEdgeInv = {
+      param($Method, $Path, $Body)
+      if ($Path -match 'vaults') {
+        return [pscustomobject]@{
+          value = @([pscustomobject]@{
+              id = $canaryKvId; name = 'kv-honey'
+              properties = [pscustomobject]@{ enableSoftDelete = $false; enablePurgeProtection = $false; enableRbacAuthorization = $false; networkAcls = [pscustomobject]@{ defaultAction = 'Allow' } }
+            })
+        }
+      }
+      if ($Path -match 'budgets') { throw 'Response status code does not indicate success: 403 (Forbidden).' }
+      return (& $innerArm $Method $Path $Body)
+    }.GetNewClosure()
+    $preflight = Test-TenantHardeningPreflight -Domains @('azure') -MgContext (New-MockMgContext) -AzContext (New-MockAzContext) -GraphInvoker $b.GraphInvoker -OutputDir (Join-Path $TestDrive 'az-out') -SnapshotPath (Join-Path $TestDrive 'az-snap')
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+
+    $audit = Invoke-TenantHardeningAudit -Domains @('azure') -ControlIds @('AZURE-02', 'AZURE-05', 'AZURE-06') -Preflight $preflight -Capabilities $caps -Baselines $base -ExemptHoneyKeyVaultResourceIds @($canaryKvId) -GraphInvoker $b.GraphInvoker -ArmInvoker $armEdgeInv
+    ($audit.Controls | Where-Object controlId -eq 'AZURE-02').warnings -join ' ' | Should -Match 'P2'
+    ($audit.Controls | Where-Object controlId -eq 'AZURE-05').status | Should -Be 'Exempt'
+    ($audit.Controls | Where-Object controlId -eq 'AZURE-06').status | Should -Be 'BlockedPermission'
+
+    $armOfferInv = {
+      param($Method, $Path, $Body)
+      if ($Path -match 'budgets') { throw '400 BadRequest: Offer MS-AZR-0036P (Sponsorship) is not supported for Consumption budgets.' }
+      return (& $innerArm $Method $Path $Body)
+    }.GetNewClosure()
+    $auditOffer = Invoke-TenantHardeningAudit -Domains @('azure') -ControlIds @('AZURE-06') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker -ArmInvoker $armOfferInv
+    ($auditOffer.Controls | Where-Object controlId -eq 'AZURE-06').status | Should -Be 'NotApplicable'
+  }
+
+  It 'handles cross-platform DNS mocking and BlockedDependency in M365-07' {
+    $b = New-StatefulMockBackend
+    $dnsRes = Invoke-TenantHardeningDns -Name 'fabricam-test.example' -RecordType 'TXT' -DnsInvoker {
+      param($Name, $RecordType)
+      $null = $Name, $RecordType
+      return @('v=spf1 include:spf.protection.outlook.com -all')
+    }
+    $dnsRes | Should -Contain 'v=spf1 include:spf.protection.outlook.com -all'
+
+    $preflight = Test-TenantHardeningPreflight -Domains @('m365') -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker -OutputDir (Join-Path $TestDrive 'dns-out') -SnapshotPath (Join-Path $TestDrive 'dns-snap')
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+    $dnsBlocked = { param($Name, $RecordType) $null = $Name, $RecordType; throw "BlockedDependency: 'dig' is required for DNS checks on Linux/Cloud Shell and was not found on PATH." }
+    $audit = Invoke-TenantHardeningAudit -Domains @('m365') -ControlIds @('M365-07') -IncludeDnsChecks -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker -DnsInvoker $dnsBlocked
+    ($audit.Controls | Where-Object controlId -eq 'M365-07').status | Should -Be 'BlockedDependency'
+  }
+}
+
+# =====================================================================
+# 7. Redaction, Sanitization & Report Export
+# =====================================================================
+Describe 'Redacted-by-Default Outputs, Sanitization, and Schema Validation' {
+  It 'strips bidi/zero-width Unicode, escapes Markdown syntax, and escapes OData single quotes' {
+    $dirty = "Evil`u{202E}`u{200B} [link](https://bad.example) | *bold* `code` <tag>"
+    (Remove-HiddenBidiChars -Text $dirty) | Should -Not -Match '[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]'
+    $safeMd = ConvertTo-SafeMarkdownText -Text $dirty
+    $safeMd | Should -Not -Match '[\u200B-\u200F\u202A-\u202E]'
+    $safeMd | Should -Match '\\\[link\\\]'
+    $safeMd | Should -Match '\\\|'
+    (Format-ODataStringLiteral -Value "O'Reilly") | Should -Be "O''Reilly"
+  }
+
+  It 'redacts tenant GUIDs, domains, IPs, emails, phones, and ExtraTerms while preserving PUBLIC_IDS and honoring -IncludeRawIdentifiers' {
+    $sample = "Tenant $($script:testTenantId) sub $($script:testSubId) user alice@acme-private.example host 203.0.113.10 private 10.2.0.5 ipv6 2001:db8::10 phone +14255550199 role 62e90394-69f5-4237-9190-012177145e10 Bearer eyJabcdef123456.abcdefghij.sig SecretCA"
+    $red = Format-TenantHardeningRedaction -Text $sample -ExtraTerms @('SecretCA')
+    $red | Should -Not -Match $script:testTenantId
+    $red | Should -Not -Match 'acme-private\.example'
+    $red | Should -Not -Match '203\.0\.113\.10'
+    $red | Should -Not -Match '2001:db8::10'
+    $red | Should -Not -Match '4255550199'
+    $red | Should -Not -Match 'SecretCA'
+    $red | Should -Match '62e90394-69f5-4237-9190-012177145e10'
+    $red | Should -Match '10\.2\.0\.5'
+    $red | Should -Match '<token>'
+
+    # -IncludeRawIdentifiers keeps tenant GUIDs/domains but still masks secrets/tokens.
+    $rawOut = Format-TenantHardeningRedaction -Text $sample -IncludeRawIdentifiers
+    $rawOut | Should -Match $script:testTenantId
+    $rawOut | Should -Match 'acme-private\.example'
+    $rawOut | Should -Not -Match 'eyJabcdef123456'
+    $rawOut | Should -Match '<token>'
+  }
+
+  It 'exports scorecard.json (valid against report schema), scorecard.md, and manual-portal-checklist.md' {
+    $b = New-StatefulMockBackend
+    $outDir = Join-Path $TestDrive 'exp-out'
+    $preflight = Test-TenantHardeningPreflight -Domains @('entra') -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker -OutputDir $outDir -SnapshotPath (Join-Path $TestDrive 'exp-snap')
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $audit = Invoke-TenantHardeningAudit -Domains @('entra') -Preflight $preflight -Capabilities $caps -Baselines (Get-TenantHardeningBaseline) -GraphInvoker $b.GraphInvoker
+
+    $art = Export-TenantHardeningArtifacts -OutputDir $outDir -ExecutionId 'exec-exp-1' -Mode 'audit' -Cloud 'commercial' -Posture 'standard' -Preflight $preflight -Capabilities $caps -Controls $audit.Controls -ExtraTerms $audit.ExtraTerms
+    Test-Path $art.ScorecardJsonPath | Should -BeTrue
+    Test-Path $art.ScorecardMarkdownPath | Should -BeTrue
+    Test-Path $art.ManualChecklistPath | Should -BeTrue
+    Assert-MatchesJsonSchema -JsonPath $art.ScorecardJsonPath -SchemaPath $script:reportSchemaPath
+
+    $jsonRaw = Get-Content -LiteralPath $art.ScorecardJsonPath -Raw
+    $jsonRaw | Should -Not -Match $script:testTenantId
+    $jsonRaw | Should -Not -Match $script:operatorOid
+    $mdRaw = Get-Content -LiteralPath $art.ScorecardMarkdownPath -Raw
+    $mdRaw | Should -Not -Match $script:testTenantId
+    $chkRaw = Get-Content -LiteralPath $art.ManualChecklistPath -Raw
+    $chkRaw | Should -Match 'ENTRA-14'
+  }
+}
+
+# =====================================================================
+# 8. 3-Artifact Durability & Drift-Checked / Interrupted Rollback
+# =====================================================================
+Describe '3-Artifact Durability, Drift-Checked Rollback, and Interrupted-Run Recovery' {
+  It 'writes valid snapshot/journal/receipt matching schema, rolls back with INTUNE-02 priority/assignment restoration, and refuses default* deletion' {
+    $b = New-StatefulMockBackend
+    $outDir = Join-Path $TestDrive 'rb-out'
+    $snapDir = Join-Path $TestDrive 'rb-snap'
+    $preflight = Test-TenantHardeningPreflight -Domains @('entra', 'intune', 'm365') -Mode 'apply' -ExpectedTenantId $script:testTenantId -IncludeExoChecks -IncludeTeamsChecks -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker -ExoInvoker $b.ExoInvoker -TeamsInvoker $b.TeamsInvoker -OutputDir $outDir -SnapshotPath $snapDir
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+    $audit = Invoke-TenantHardeningAudit -Domains @('entra', 'intune', 'm365') -IncludeExoChecks -IncludeTeamsChecks -Preflight $preflight -Capabilities $caps -Baselines $base -BreakGlassUserIds @($script:bgUser1, $script:bgUser2) -ExcludedAvdKerberosAppIds @($script:kerberosAppId) -AdminConsentReviewerGroupIds @($script:reviewerGroupId) -GraphInvoker $b.GraphInvoker -ExoInvoker $b.ExoInvoker -TeamsInvoker $b.TeamsInvoker
+
+    $appRes = Invoke-TenantHardeningApply -Domains @('entra', 'intune', 'm365') -IncludeDisruptiveChanges -ExecutionId 'exec-rb-1' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit -IncludeExoChecks -IncludeTeamsChecks -BreakGlassUserIds @($script:bgUser1, $script:bgUser2) -ExcludedAvdKerberosAppIds @($script:kerberosAppId) -AdminConsentReviewerGroupIds @($script:reviewerGroupId) -AllowedDomainGuidsForSyncApp @($script:syncAppDomainGuid) -GraphInvoker $b.GraphInvoker -ExoInvoker $b.ExoInvoker -TeamsInvoker $b.TeamsInvoker -Confirm:$false
+
+    Test-Path $appRes.SnapshotPath | Should -BeTrue
+    Test-Path $appRes.JournalPath | Should -BeTrue
+    Test-Path $appRes.ReceiptPath | Should -BeTrue
+
+    Assert-MatchesJsonSchema -JsonPath $appRes.SnapshotPath -SchemaPath $script:snapshotSchemaPath
+    Assert-MatchesJsonSchema -JsonPath $appRes.ReceiptPath -SchemaPath $script:snapshotSchemaPath
+    $jLineFile = Join-Path $TestDrive 'journal-line.json'
+    (Get-Content -LiteralPath $appRes.JournalPath | Select-Object -First 1) | Set-Content -LiteralPath $jLineFile -Encoding utf8
+    Assert-MatchesJsonSchema -JsonPath $jLineFile -SchemaPath $script:snapshotSchemaPath
+
+    # Bad SHA-256 fails closed.
+    { Invoke-TenantHardeningRollback -SnapshotFile $appRes.SnapshotPath -ExpectedSnapshotSha256 ('0' * 64) -Preflight $preflight -GraphInvoker $b.GraphInvoker -ExoInvoker $b.ExoInvoker -TeamsInvoker $b.TeamsInvoker -Confirm:$false } | Should -Throw '*SHA-256 mismatch*'
+
+    # Full rollback with valid SHA-256 succeeds, restores INTUNE-02 priority/assignments, refuses UnifiedAuditLogIngestionEnabled=$false, never touches default*.
+    $rb = Invoke-TenantHardeningRollback -SnapshotFile $appRes.SnapshotPath -ExpectedSnapshotSha256 $appRes.SnapshotSha256 -Preflight $preflight -GraphInvoker $b.GraphInvoker -ExoInvoker $b.ExoInvoker -TeamsInvoker $b.TeamsInvoker -Confirm:$false
+    $rb.Restored | Should -BeGreaterThan 0
+    $rb.Deleted | Should -BeGreaterThan 0
+    ($rb.Refused -join ' ') | Should -Match 'UnifiedAuditLogIngestionEnabled'
+    @($b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Uri -match 'setPriority' }).Count | Should -BeGreaterThan 0
+    @($b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Uri -match '/assign$' }).Count | Should -BeGreaterThan 0
+    @($b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'DELETE' -and $_.Uri -match 'default' }).Count | Should -Be 0
+    $b.State.exoAuditConfig.UnifiedAuditLogIngestionEnabled | Should -BeTrue
+  }
+
+  It 'detects post-apply live drift against observedAfterHash and refuses re-enabling Security Defaults when enabled CA exists' {
+    $b = New-StatefulMockBackend
+    $outDir = Join-Path $TestDrive 'drift-out'
+    $snapDir = Join-Path $TestDrive 'drift-snap'
+    $preflight = Test-TenantHardeningPreflight -Domains @('entra') -Mode 'apply' -ExpectedTenantId $script:testTenantId -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker -OutputDir $outDir -SnapshotPath $snapDir
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+    $audit = Invoke-TenantHardeningAudit -Domains @('entra') -ControlIds @('ENTRA-10') -Preflight $preflight -Capabilities $caps -Baselines $base -AdminConsentReviewerGroupIds @($script:reviewerGroupId) -GraphInvoker $b.GraphInvoker
+    $appRes = Invoke-TenantHardeningApply -Domains @('entra') -ControlIds @('ENTRA-10') -ExecutionId 'exec-drift' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit -AdminConsentReviewerGroupIds @($script:reviewerGroupId) -GraphInvoker $b.GraphInvoker -Confirm:$false
+
+    # Simulate out-of-band edit after apply.
+    $b.State.adminConsentPolicy.requestDurationInDays = 7
+    { Invoke-TenantHardeningRollback -SnapshotFile $appRes.SnapshotPath -ExpectedSnapshotSha256 $appRes.SnapshotSha256 -Preflight $preflight -GraphInvoker $b.GraphInvoker -Confirm:$false } | Should -Throw '*Post-apply drift detected*'
+
+    # Unsafe Security Defaults revert guard.
+    $sdSnapDir = Join-Path $TestDrive 'sd-snap'
+    New-Item -ItemType Directory -Path $sdSnapDir -Force | Out-Null
+    $sdSnapPath = Join-Path $sdSnapDir 'pre-change-snapshot.json'
+    $sdObj = [ordered]@{
+      schema         = 'avd-ops-tenant-hardening-snapshot/v1'
+      executionId    = 'exec-sd'
+      createdUtc     = '2026-12-29T00:00:00.000Z'
+      createdByOid   = $script:operatorOid
+      tenantId       = $script:testTenantId
+      cloud          = 'commercial'
+      subscriptionId = $null
+      posture        = 'standard'
+      resources      = @(
+        [ordered]@{
+          controlId  = 'ENTRA-12'
+          plane      = 'entra'
+          resourceType = 'identitySecurityDefaultsEnforcementPolicy'
+          resourceId = 'identitySecurityDefaultsEnforcementPolicy'
+          endpoint   = '/v1.0/policies/identitySecurityDefaultsEnforcementPolicy'
+          apiVersion = 'v1.0'
+          state      = @{ isEnabled = $true }
+        }
+      )
+    }
+    $sdJson = $sdObj | ConvertTo-Json -Depth 10
+    [System.IO.File]::WriteAllText($sdSnapPath, $sdJson, [System.Text.UTF8Encoding]::new($false))
+    $b.State.caPolicies = @([pscustomobject]@{ id = 'enabled-ca-1'; displayName = 'Custom'; state = 'enabled' })
+
+    $rbSd = Invoke-TenantHardeningRollback -SnapshotFile $sdSnapPath -Preflight $preflight -GraphInvoker $b.GraphInvoker -Confirm:$false
+    ($rbSd.Refused -join ' ') | Should -Match 'Security Defaults'
+  }
+
+  It 'recovers and deletes created resources from snapshot + journal when apply-receipt.json is missing (interrupted run)' {
+    $b = New-StatefulMockBackend
+    $outDir = Join-Path $TestDrive 'int-out'
+    $snapDir = Join-Path $TestDrive 'int-snap'
+    $preflight = Test-TenantHardeningPreflight -Domains @('intune') -Mode 'apply' -ExpectedTenantId $script:testTenantId -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker -OutputDir $outDir -SnapshotPath $snapDir
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+    $audit = Invoke-TenantHardeningAudit -Domains @('intune') -ControlIds @('INTUNE-03', 'INTUNE-05') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker
+    $appRes = Invoke-TenantHardeningApply -Domains @('intune') -ControlIds @('INTUNE-03', 'INTUNE-05') -ExecutionId 'exec-interrupted' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit -GraphInvoker $b.GraphInvoker -Confirm:$false
+
+    # Delete receipt to simulate crash before final receipt write.
+    Remove-Item -LiteralPath $appRes.ReceiptPath -Force
+    Test-Path $appRes.ReceiptPath | Should -BeFalse
+
+    $rb = Invoke-TenantHardeningRollback -SnapshotFile $appRes.SnapshotPath -ExpectedSnapshotSha256 $appRes.SnapshotSha256 -Preflight $preflight -GraphInvoker $b.GraphInvoker -Confirm:$false
+    $rb.Deleted | Should -BeGreaterThan 0
+    $b.State.assignmentFilters.Count | Should -Be 0
+    $b.State.compliancePolicies.Count | Should -Be 0
+  }
+}
+
+# =====================================================================
+# 9. Gate 2 Regression Guards
+# =====================================================================
+Describe 'Gate 2 Regression Guards' {
+  It 'handles HTTP 204 ($null) PATCH/PUT returns via GET fallback and strips read-only Graph metadata on rollback' {
+    $b = New-StatefulMockBackend
+    $b.State.adminConsentPolicy | Add-Member -NotePropertyName 'createdDateTime' -NotePropertyValue '2026-01-01T00:00:00Z' -Force
+    $b.State.adminConsentPolicy | Add-Member -NotePropertyName 'modifiedDateTime' -NotePropertyValue '2026-01-02T00:00:00Z' -Force
+    $b.State.adminConsentPolicy | Add-Member -NotePropertyName 'templateId' -NotePropertyValue 'tpl-ro-1' -Force
+    $innerGraph = $b.GraphInvoker
+    $inv204 = {
+      param($M, $U, $B)
+      $res = & $innerGraph $M $U $B
+      if ($M -in @('PATCH', 'PUT')) { return $null }
+      return $res
+    }.GetNewClosure()
+
+    $preflight = Test-TenantHardeningPreflight -Domains @('entra', 'intune') -Mode 'apply' -ExpectedTenantId $script:testTenantId -MgContext (New-MockMgContext) -GraphInvoker $inv204 -OutputDir (Join-Path $TestDrive 'g2-204-out') -SnapshotPath (Join-Path $TestDrive 'g2-204-snap')
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $inv204
+    $base = Get-TenantHardeningBaseline
+    $audit = Invoke-TenantHardeningAudit -Domains @('entra', 'intune') -ControlIds @('ENTRA-10', 'INTUNE-01') -Preflight $preflight -Capabilities $caps -Baselines $base -AdminConsentReviewerGroupIds @($script:reviewerGroupId) -GraphInvoker $inv204
+    $appRes = Invoke-TenantHardeningApply -Domains @('entra', 'intune') -IncludeDisruptiveChanges -ControlIds @('ENTRA-10', 'INTUNE-01') -ExecutionId 'exec-204' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit -AdminConsentReviewerGroupIds @($script:reviewerGroupId) -GraphInvoker $inv204 -Confirm:$false
+
+    $jEntries = @(Get-Content -LiteralPath $appRes.JournalPath | ForEach-Object { $_ | ConvertFrom-Json -Depth 10 })
+    $succAc = $jEntries | Where-Object { $_.controlId -eq 'ENTRA-10' -and $_.status -eq 'succeeded' } | Select-Object -First 1
+    $succAc.observedAfterHash | Should -Match '^[0-9a-f]{64}$'
+
+    $rb = Invoke-TenantHardeningRollback -SnapshotFile $appRes.SnapshotPath -ExpectedSnapshotSha256 $appRes.SnapshotSha256 -Preflight $preflight -GraphInvoker $inv204 -Confirm:$false
+    $rb.Restored | Should -Be 2
+
+    $rbPut = $b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'PUT' -and $_.Uri -eq '/v1.0/policies/adminConsentRequestPolicy' } | Select-Object -Last 1
+    $rbPut.Body.Contains('createdDateTime') | Should -BeFalse
+    $rbPut.Body.Contains('modifiedDateTime') | Should -BeFalse
+    $rbPut.Body.Contains('@odata.context') | Should -BeFalse
+    $rbPut.Body.Contains('templateId') | Should -BeFalse
+  }
+
+  It 'INTUNE-01 standalone fetches Conditional Access policies and blocks when an enabled compliantDevice CA exists' {
+    $b = New-StatefulMockBackend
+    $b.State.caPolicies = @(
+      [pscustomobject]@{
+        id            = 'ca-comp-enabled'
+        displayName   = 'Existing Compliant Device'
+        state         = 'enabled'
+        grantControls = [pscustomobject]@{ builtInControls = @('compliantDevice') }
+      }
+    )
+    $preflight = Test-TenantHardeningPreflight -Domains @('intune') -Mode 'apply' -ExpectedTenantId $script:testTenantId -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker -OutputDir (Join-Path $TestDrive 'g2-in1-out') -SnapshotPath (Join-Path $TestDrive 'g2-in1-snap')
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+    $audit = Invoke-TenantHardeningAudit -Domains @('intune') -ControlIds @('INTUNE-01') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker
+
+    { Invoke-TenantHardeningApply -Domains @('intune') -IncludeDisruptiveChanges -ControlIds @('INTUNE-01') -ExecutionId 'exec-in1-blk' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit -GraphInvoker $b.GraphInvoker -Confirm:$false } | Should -Throw '*enabled compliant-device CA*'
+    @($b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Uri -eq '/v1.0/identity/conditionalAccess/policies' }).Count | Should -BeGreaterThan 0
+
+    $appOv = Invoke-TenantHardeningApply -Domains @('intune') -IncludeDisruptiveChanges -ControlIds @('INTUNE-01') -ExecutionId 'exec-in1-ov' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit -AllowUncoveredDevicesOverride -GraphInvoker $b.GraphInvoker -Confirm:$false
+    $appOv.Succeeded | Should -Be 1
+  }
+
+  It 'preserves Stronger ENTRA-13 signInFrequency=1h and INTUNE-02 limit=1 during apply' {
+    $b = New-StatefulMockBackend
+    $b.State.caPolicies = @(
+      [pscustomobject]@{
+        id              = 'existing-kmsi-1h'
+        displayName     = '[avd-ops-hardening] Disable Persistent Browser Session (KMSI)'
+        state           = 'enabledForReportingButNotEnforced'
+        sessionControls = [pscustomobject]@{
+          signInFrequency   = [pscustomobject]@{ value = 1; type = 'hours'; isEnabled = $true }
+          persistentBrowser = [pscustomobject]@{ mode = 'never'; isEnabled = $true }
+        }
+      }
+    )
+    $b.State.enrollmentConfigs += [pscustomobject]@{
+      id            = 'existing-hardening-limit'
+      '@odata.type' = '#microsoft.graph.deviceEnrollmentLimitConfiguration'
+      displayName   = '[avd-ops-hardening] Device Enrollment Limit'
+      priority      = 2
+      limit         = 1
+    }
+    $preflight = Test-TenantHardeningPreflight -Domains @('entra', 'intune') -Mode 'apply' -ExpectedTenantId $script:testTenantId -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker -OutputDir (Join-Path $TestDrive 'g2-str-out') -SnapshotPath (Join-Path $TestDrive 'g2-str-snap')
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+    $audit = Invoke-TenantHardeningAudit -Domains @('entra', 'intune') -Posture 'standard' -ControlIds @('ENTRA-13', 'INTUNE-02') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker
+
+    $null = Invoke-TenantHardeningApply -Domains @('entra', 'intune') -Posture 'standard' -IncludeDisruptiveChanges -ControlIds @('ENTRA-13', 'INTUNE-02', 'INTUNE-03') -ExecutionId 'exec-g2-str' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit -BreakGlassUserIds @($script:bgUser1, $script:bgUser2) -NoEntraKerberosShares -GraphInvoker $b.GraphInvoker -Confirm:$false
+
+    $kmsiPatch = $b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'PATCH' -and $_.Uri -match 'existing-kmsi-1h' } | Select-Object -First 1
+    $kmsiPatch | Should -Not -BeNullOrEmpty
+    $kmsiPatch.Body.sessionControls.signInFrequency.value | Should -Be 1
+    @($b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'PATCH' -and $_.Uri -match 'existing-hardening-limit' }).Count | Should -Be 0
+  }
+
+  It 'refuses git repository root itself in Resolve-TenantHardeningStatePath and resists StrictMode on missing Graph/ARM properties' {
+    { Resolve-TenantHardeningStatePath -Path $script:root } | Should -Throw '*inside unignored git repository path*'
+
+    $sparseInv = {
+      param($M, $U, $B)
+      $null = $M, $B
+      switch -Regex ($U) {
+        '^/?v1\.0/me' { return [pscustomobject]@{ id = $script:operatorOid } }
+        '^/?v1\.0/subscribedSkus' { return [pscustomobject]@{ value = @([pscustomobject]@{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled' }) } }
+        '^/?v1\.0/policies/authorizationPolicy' { return [pscustomobject]@{ id = 'authorizationPolicy' } }
+        '^/?v1\.0/policies/identitySecurityDefaultsEnforcementPolicy' { return [pscustomobject]@{} }
+        default { return [pscustomobject]@{ value = @() } }
+      }
+    }
+    $sparseArm = {
+      param($M, $P, $B)
+      $null = $M, $B
+      if ($P -match 'roleAssignments|pricings|policyAssignments|diagnosticSettings|storageAccounts|vaults') {
+        return [pscustomobject]@{ value = @([pscustomobject]@{ name = 'item-no-props' }) }
+      }
+      return [pscustomobject]@{ value = @() }
+    }
+    $preflight = Test-TenantHardeningPreflight -Domains @('entra', 'azure') -MgContext (New-MockMgContext) -AzContext (New-MockAzContext) -GraphInvoker $sparseInv -OutputDir (Join-Path $TestDrive 'g2-sparse-out') -SnapshotPath (Join-Path $TestDrive 'g2-sparse-snap')
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $sparseInv
+    $audit = Invoke-TenantHardeningAudit -Domains @('entra', 'azure') -ControlIds @('ENTRA-01', 'ENTRA-12', 'AZURE-01', 'AZURE-02', 'AZURE-03', 'AZURE-04', 'AZURE-05') -Preflight $preflight -Capabilities $caps -Baselines (Get-TenantHardeningBaseline) -GraphInvoker $sparseInv -ArmInvoker $sparseArm
+    $audit.Controls.Count | Should -Be 7
+  }
+
+  It 'redacts .de/.local/.ai/.co.uk domains while sparing Policy.Read.All, scorecard.json, contoso.com and keeps distinct tenant/operator IDs' {
+    $txt = 'Domains corp.de ad.internal.local startup.ai partner.co.uk vs Policy.Read.All scorecard.json contoso.com'
+    $red = Format-TenantHardeningRedaction -Text $txt
+    $red | Should -Not -Match 'corp\.de'
+    $red | Should -Not -Match 'ad\.internal\.local'
+    $red | Should -Not -Match 'startup\.ai'
+    $red | Should -Not -Match 'partner\.co\.uk'
+    $red | Should -Match 'Policy\.Read\.All'
+    $red | Should -Match 'scorecard\.json'
+    $red | Should -Match 'contoso\.com'
+
+    $b = New-StatefulMockBackend
+    $outDir = Join-Path $TestDrive 'g2-red-out'
+    $preflight = Test-TenantHardeningPreflight -Domains @('entra') -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker -OutputDir $outDir -SnapshotPath (Join-Path $TestDrive 'g2-red-snap')
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $audit = Invoke-TenantHardeningAudit -Domains @('entra') -ControlIds @('ENTRA-01') -Preflight $preflight -Capabilities $caps -Baselines (Get-TenantHardeningBaseline) -GraphInvoker $b.GraphInvoker
+    $art = Export-TenantHardeningArtifacts -OutputDir $outDir -ExecutionId 'exec-g2-red' -Mode 'audit' -Cloud 'commercial' -Posture 'standard' -Preflight $preflight -Capabilities $caps -Controls $audit.Controls
+    $art.Report.tenant.tenantId | Should -Be '<id-1>'
+    $art.Report.tenant.operatorOid | Should -Be '<id-2>'
+    $md = Get-Content -LiteralPath $art.ScorecardMarkdownPath -Raw
+    $md | Should -Match '<id-1>'
+    $md | Should -Match '<id-2>'
+  }
+
+  It 'keeps mixed-tier ENTRA-08 as Drift under Tier A -Apply without -IncludeDisruptiveChanges' {
+    $b = New-StatefulMockBackend
+    $preflight = Test-TenantHardeningPreflight -Domains @('entra') -Mode 'apply' -ExpectedTenantId $script:testTenantId -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker -OutputDir (Join-Path $TestDrive 'g2-e08-out') -SnapshotPath (Join-Path $TestDrive 'g2-e08-snap')
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+    $audit = Invoke-TenantHardeningAudit -Domains @('entra') -ControlIds @('ENTRA-08') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker
+
+    $null = Invoke-TenantHardeningApply -Domains @('entra') -ControlIds @('ENTRA-08') -ExecutionId 'exec-g2-e08' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit -GraphInvoker $b.GraphInvoker -Confirm:$false
+    $b.State.authorizationPolicy.allowEmailVerifiedUsersToJoinOrganization | Should -BeFalse
+    ($audit.Controls | Where-Object controlId -eq 'ENTRA-08').status | Should -Be 'Drift'
+    ($audit.Controls | Where-Object controlId -eq 'ENTRA-08').details | Should -Match 'IncludeDisruptiveChanges'
+  }
+
+  It 'enforces M365-07 DKIM CNAME verification and INTUNE-02 AVD/Win365 host-group exemption check' {
+    $b = New-StatefulMockBackend
+    # Make Anti-Phish compliant so only DKIM is drifted.
+    $b.State.exoAntiPhish[0].EnableSpoofIntelligence = $true
+    $b.State.exoAntiPhish[0].HonorDmarcPolicy = $true
+    $b.State.exoAntiPhish[0].EnableMailboxIntelligenceProtection = $true
+
+    $preflight = Test-TenantHardeningPreflight -Domains @('m365') -Mode 'apply' -ExpectedTenantId $script:testTenantId -IncludeExoChecks -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker -ExoInvoker $b.ExoInvoker -OutputDir (Join-Path $TestDrive 'g2-dkim-out') -SnapshotPath (Join-Path $TestDrive 'g2-dkim-snap')
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+
+    $emptyDns = { param($N, $T) $null = $N, $T; return @() }
+    $auditUnver = Invoke-TenantHardeningAudit -Domains @('m365') -ControlIds @('M365-07') -IncludeExoChecks -IncludeDnsChecks -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker -ExoInvoker $b.ExoInvoker -DnsInvoker $emptyDns
+    $null = Invoke-TenantHardeningApply -Domains @('m365') -IncludeDisruptiveChanges -ControlIds @('M365-07') -ExecutionId 'exec-dkim-blk' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $auditUnver -IncludeExoChecks -GraphInvoker $b.GraphInvoker -ExoInvoker $b.ExoInvoker -DnsInvoker $emptyDns -WarningAction SilentlyContinue -Confirm:$false
+    ($auditUnver.Controls | Where-Object controlId -eq 'M365-07').status | Should -Be 'BlockedPrerequisite'
+    @($b.Calls | Where-Object { $_.Plane -eq 'exo' -and $_.Command -eq 'Set-DkimSigningConfig' }).Count | Should -Be 0
+
+    $dkimCnameDns = {
+      param($N, $T)
+      $null = $T
+      if ($N -like 'selector1._domainkey.*') { return @('selector1-fabricam._domainkey.contoso.onmicrosoft.com') }
+      if ($N -like 'selector2._domainkey.*') { return @('selector2-fabricam._domainkey.contoso.onmicrosoft.com') }
+      if ($N -like '_dmarc.*') { return @('v=DMARC1; p=reject') }
+      return @('v=spf1 include:spf.protection.outlook.com -all')
+    }
+    $exoWithDkim = {
+      param($C, $P)
+      if ($C -eq 'Set-DkimSigningConfig') {
+        $b.Calls.Add([pscustomobject]@{ Plane = 'exo'; Command = $C; Parameters = $P })
+        $b.State.exoDkimConfigs[0].Enabled = $P.Enabled
+        return $null
+      }
+      return (& ($b.ExoInvoker) $C $P)
+    }.GetNewClosure()
+    $auditVer = Invoke-TenantHardeningAudit -Domains @('m365') -ControlIds @('M365-07') -IncludeExoChecks -IncludeDnsChecks -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker -ExoInvoker $exoWithDkim -DnsInvoker $dkimCnameDns
+    $null = Invoke-TenantHardeningApply -Domains @('m365') -IncludeDisruptiveChanges -ControlIds @('M365-07') -ExecutionId 'exec-dkim-ok' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $auditVer -IncludeExoChecks -GraphInvoker $b.GraphInvoker -ExoInvoker $exoWithDkim -DnsInvoker $dkimCnameDns -Confirm:$false
+    ($auditVer.Controls | Where-Object controlId -eq 'M365-07').status | Should -Be 'Remediated'
+    @($b.Calls | Where-Object { $_.Plane -eq 'exo' -and $_.Command -eq 'Set-DkimSigningConfig' }).Count | Should -Be 1
+
+    # INTUNE-02 without AVD/Win365 filter or assignment exemption fails closed.
+    $b.State.enrollmentConfigs = @(
+      [pscustomobject]@{ id = 'defaultPlatformRestrictions'; '@odata.type' = '#microsoft.graph.deviceEnrollmentPlatformRestrictionsConfiguration'; displayName = 'All users and all devices'; priority = 0; windowsRestriction = [pscustomobject]@{ platformBlocked = $false; personalDeviceEnrollmentBlocked = $false }; windowsHomeSkuRestriction = [pscustomobject]@{ platformBlocked = $false } }
+    )
+    $preInt = Test-TenantHardeningPreflight -Domains @('intune') -Mode 'apply' -ExpectedTenantId $script:testTenantId -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker -OutputDir (Join-Path $TestDrive 'g2-in2-out') -SnapshotPath (Join-Path $TestDrive 'g2-in2-snap')
+    $audInt = Invoke-TenantHardeningAudit -Domains @('intune') -ControlIds @('INTUNE-02') -Preflight $preInt -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker
+    { Invoke-TenantHardeningApply -Domains @('intune') -IncludeDisruptiveChanges -ControlIds @('INTUNE-02') -ExecutionId 'exec-in2-ex' -Preflight $preInt -Capabilities $caps -Baselines $base -AuditResult $audInt -GraphInvoker $b.GraphInvoker -Confirm:$false } | Should -Throw '*personalDeviceEnrollmentBlocked=true requires AVD/Windows 365 host-group exemption*'
+  }
+
+  Context 'CLI ShouldProcess and ConfirmImpact = High on Invoke-AvdTenantHardening.ps1' {
+    BeforeAll {
+      $tid = $script:testTenantId
+      $sub = $script:testSubId
+      Set-Item -Path function:global:Get-MgContext -Value ({
+        [pscustomobject]@{ TenantId = $tid; Environment = 'Global'; AuthType = 'Delegated'; Account = 'operator@example.com' }
+      }.GetNewClosure())
+      Set-Item -Path function:global:Get-AzContext -Value ({
+        [pscustomobject]@{
+          Environment  = [pscustomobject]@{ Name = 'AzureCloud' }
+          Tenant       = [pscustomobject]@{ Id = $tid }
+          Subscription = [pscustomobject]@{ Id = $sub }
+          Account      = [pscustomobject]@{ Type = 'User'; Id = 'operator@example.com' }
+        }
+      }.GetNewClosure())
+    }
+    AfterAll {
+      Remove-Item function:global:Get-MgContext, function:global:Get-AzContext -ErrorAction SilentlyContinue
+    }
+
+    It 'declares ConfirmImpact=High and honors -WhatIf on -RollbackFromSnapshot without mutating' {
+      $cmd = Get-Command $script:hardeningScript
+      $cbAttr = $cmd.ScriptBlock.Attributes | Where-Object { $_ -is [System.Management.Automation.CmdletBindingAttribute] } | Select-Object -First 1
+      $cbAttr.SupportsShouldProcess | Should -BeTrue
+      $cbAttr.ConfirmImpact | Should -Be ([System.Management.Automation.ConfirmImpact]::High)
+
+      $b = New-StatefulMockBackend
+      $outDir = Join-Path $TestDrive 'g2-cli-out'
+      $snapDir = Join-Path $TestDrive 'g2-cli-snap'
+      $applyOut = & $script:hardeningScript -Domains @('entra') -ControlIds @('ENTRA-10') -Apply -ExpectedTenantId $script:testTenantId -AdminConsentReviewerGroupIds @($script:reviewerGroupId) -OutputDir $outDir -SnapshotPath $snapDir -Confirm:$false -GraphInvoker $b.GraphInvoker
+      $preCalls = $b.Calls.Count
+
+      $rbOut = & $script:hardeningScript -RollbackFromSnapshot $applyOut.ApplyResult.SnapshotPath -ExpectedSnapshotSha256 $applyOut.ApplyResult.SnapshotSha256 -ExpectedTenantId $script:testTenantId -OutputDir $outDir -SnapshotPath $snapDir -WhatIf -GraphInvoker $b.GraphInvoker
+      $rbOut.Restored | Should -Be 0
+      $rbOut.Deleted | Should -Be 0
+      @($b.Calls | Select-Object -Skip $preCalls | Where-Object { $_.Method -ne 'GET' }).Count | Should -Be 0
+    }
+  }
+}

@@ -1,0 +1,351 @@
+{
+  "schema": "avd-ops-intune-hardening-baseline/v1",
+  "version": "1.0.0",
+  "name": "[avd-ops-hardening] Intune and Windows 365 Tenant Hardening Baseline",
+  "description": "Declarative control catalog for INTUNE-01 through INTUNE-06 composing AVD assignment filters, compliance, Settings Catalog, Windows 365, and enrollment restriction templates.",
+  "controls": [
+    {
+      "controlId": "INTUNE-01",
+      "title": "Enforce Intune tenant-wide secureByDefault compliance posture",
+      "domain": "intune",
+      "tier": "TierB",
+      "apiVersion": "v1.0",
+      "endpoints": [
+        "/v1.0/deviceManagement/settings",
+        "/v1.0/deviceManagement",
+        "/v1.0/deviceManagement/managedDevices"
+      ],
+      "delegatedScopes": {
+        "read": [
+          "DeviceManagementServiceConfig.Read.All",
+          "DeviceManagementManagedDevices.Read.All"
+        ],
+        "write": [
+          "DeviceManagementServiceConfig.ReadWrite.All"
+        ]
+      },
+      "licenseRequirement": "INTUNE_A_OR_EDU_OR_SPB",
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": [
+        "standard",
+        "itar-cui"
+      ],
+      "profileRefs": [],
+      "safetyGates": [
+        "Require DeviceManagementManagedDevices.Read.All probe to succeed (403 emits BlockedPermission, never 0 devices).",
+        "Refuse mutation if uncovered or stale enrolled devices exist unless -AllowUncoveredDevicesOverride is supplied.",
+        "Refuse mutation if an enabled Require Compliant Device Conditional Access policy is active without override."
+      ],
+      "properties": [
+        {
+          "name": "secureByDefault",
+          "tier": "TierB",
+          "standard": true,
+          "itar-cui": true
+        }
+      ]
+    },
+    {
+      "controlId": "INTUNE-02",
+      "title": "Enforce device enrollment limit and platform enrollment restrictions",
+      "domain": "intune",
+      "tier": "TierB",
+      "apiVersion": "mixed",
+      "endpoints": [
+        "/v1.0/deviceManagement/deviceEnrollmentConfigurations",
+        "/beta/deviceManagement/deviceEnrollmentConfigurations",
+        "/beta/deviceManagement/deviceEnrollmentConfigurations/{id}/setPriority",
+        "/beta/deviceManagement/deviceEnrollmentConfigurations/{id}/assign"
+      ],
+      "delegatedScopes": {
+        "read": [
+          "DeviceManagementServiceConfig.Read.All"
+        ],
+        "write": [
+          "DeviceManagementServiceConfig.ReadWrite.All"
+        ]
+      },
+      "licenseRequirement": "INTUNE_A_OR_EDU_OR_SPB",
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": [
+        "standard",
+        "itar-cui"
+      ],
+      "profileRefs": [
+        "profiles/enrollment/platform-restrictions.json",
+        "profiles/enrollment/device-limit-restriction.json"
+      ],
+      "safetyGates": [
+        "Check 25-custom-policy cap before POST.",
+        "Snapshot full priority order and assignments before setPriority or assign.",
+        "Require AVD and Windows 365 host-group exemption when personalDeviceEnrollmentBlocked is true.",
+        "Never delete default* Intune singleton enrollment configurations."
+      ],
+      "properties": [
+        {
+          "name": "deviceEnrollmentLimit",
+          "tier": "TierB",
+          "standard": 5,
+          "itar-cui": 3
+        },
+        {
+          "name": "windowsHomeSkuBlocked",
+          "tier": "TierB",
+          "standard": true,
+          "itar-cui": true
+        },
+        {
+          "name": "personalDeviceEnrollmentBlocked",
+          "tier": "TierB",
+          "standard": true,
+          "itar-cui": true
+        },
+        {
+          "name": "iosPlatformBlocked",
+          "tier": "TierB",
+          "standard": true,
+          "itar-cui": true
+        },
+        {
+          "name": "androidPersonalBlocked",
+          "tier": "TierB",
+          "standard": true,
+          "itar-cui": true
+        },
+        {
+          "name": "macOSPlatformBlocked",
+          "tier": "TierB",
+          "standard": true,
+          "itar-cui": true
+        }
+      ]
+    },
+    {
+      "controlId": "INTUNE-03",
+      "title": "Deploy unassigned VDI and Cloud PC platform assignment filters",
+      "domain": "intune",
+      "tier": "TierA",
+      "apiVersion": "beta",
+      "endpoints": [
+        "/beta/deviceManagement/assignmentFilters"
+      ],
+      "delegatedScopes": {
+        "read": [
+          "DeviceManagementConfiguration.Read.All"
+        ],
+        "write": [
+          "DeviceManagementConfiguration.ReadWrite.All"
+        ]
+      },
+      "licenseRequirement": "INTUNE_A_OR_EDU_OR_SPB",
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": [
+        "standard",
+        "itar-cui"
+      ],
+      "profileRefs": [
+        "profiles/filters/avd-isolated.json",
+        "profiles/filters/avd-multisession.json",
+        "profiles/filters/avd-personal.json",
+        "profiles/filters/physical-desktop.json",
+        "profiles/filters/win365-cloudpc.json"
+      ],
+      "safetyGates": [
+        "List assignmentFilters and filter by displayName client-side (avoids server-side $filter=displayName assumptions across beta endpoints).",
+        "Create or update unassigned [avd-ops-hardening] filters without altering existing policy assignments."
+      ],
+      "properties": [
+        {
+          "name": "assignmentFiltersPresent",
+          "tier": "TierA",
+          "standard": true,
+          "itar-cui": true
+        }
+      ]
+    },
+    {
+      "controlId": "INTUNE-04",
+      "title": "Audit VDI and endpoint Settings Catalog baselines and legacy intents",
+      "domain": "intune",
+      "tier": "DriftAuditOnly",
+      "apiVersion": "beta",
+      "endpoints": [
+        "/beta/deviceManagement/configurationPolicies",
+        "/beta/deviceManagement/intents"
+      ],
+      "delegatedScopes": {
+        "read": [
+          "DeviceManagementConfiguration.Read.All"
+        ],
+        "write": []
+      },
+      "licenseRequirement": "INTUNE_A_OR_EDU_OR_SPB",
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": [
+        "standard",
+        "itar-cui"
+      ],
+      "profileRefs": [
+        "profiles/settings-catalog/avd-defender-antivirus-baseline.json",
+        "profiles/settings-catalog/avd-defender-asr-rules.json",
+        "profiles/settings-catalog/avd-defender-fslogix-exclusions.json",
+        "profiles/settings-catalog/avd-session-host-baseline.json",
+        "profiles/settings-catalog/avd-windows-update-ring.json",
+        "profiles/settings-catalog/itar-cui-session-lockdown.json"
+      ],
+      "safetyGates": [
+        "Strictly DriftAuditOnly; inspect Settings Catalog templateReference and legacy /intents without modifying policies or assignments."
+      ],
+      "properties": [
+        {
+          "name": "defenderAntivirusBaseline",
+          "tier": "DriftAuditOnly",
+          "standard": true,
+          "itar-cui": true
+        },
+        {
+          "name": "defenderAsrRules",
+          "tier": "DriftAuditOnly",
+          "standard": true,
+          "itar-cui": true
+        },
+        {
+          "name": "defenderFslogixExclusions",
+          "tier": "DriftAuditOnly",
+          "standard": true,
+          "itar-cui": true
+        },
+        {
+          "name": "sessionHostBaseline",
+          "tier": "DriftAuditOnly",
+          "standard": true,
+          "itar-cui": true
+        },
+        {
+          "name": "windowsUpdateRing",
+          "tier": "DriftAuditOnly",
+          "standard": true,
+          "itar-cui": true
+        },
+        {
+          "name": "itarCuiSessionLockdown",
+          "tier": "DriftAuditOnly",
+          "standard": false,
+          "itar-cui": true
+        }
+      ]
+    },
+    {
+      "controlId": "INTUNE-05",
+      "title": "Deploy unassigned Windows 10/11 device compliance baseline policy",
+      "domain": "intune",
+      "tier": "TierA",
+      "apiVersion": "v1.0",
+      "endpoints": [
+        "/v1.0/deviceManagement/deviceCompliancePolicies"
+      ],
+      "delegatedScopes": {
+        "read": [
+          "DeviceManagementConfiguration.Read.All"
+        ],
+        "write": [
+          "DeviceManagementConfiguration.ReadWrite.All"
+        ]
+      },
+      "licenseRequirement": "INTUNE_A_OR_EDU_OR_SPB",
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": [
+        "standard",
+        "itar-cui"
+      ],
+      "profileRefs": [
+        "profiles/compliance/avd-session-host-compliance.json"
+      ],
+      "safetyGates": [
+        "Create unassigned [avd-ops-hardening] compliance policy, or operate audit-only when assignments already exist."
+      ],
+      "properties": [
+        {
+          "name": "compliancePolicyBaseline",
+          "tier": "TierA",
+          "standard": true,
+          "itar-cui": true
+        }
+      ]
+    },
+    {
+      "controlId": "INTUNE-06",
+      "title": "Enforce Windows 365 Cloud PC SSO, least-privilege user settings, and restore point cadence",
+      "domain": "intune",
+      "tier": "TierB",
+      "apiVersion": "v1.0",
+      "endpoints": [
+        "/v1.0/deviceManagement/virtualEndpoint/provisioningPolicies",
+        "/v1.0/deviceManagement/virtualEndpoint/userSettings",
+        "/v1.0/deviceManagement/virtualEndpoint/onPremisesConnections"
+      ],
+      "delegatedScopes": {
+        "read": [
+          "CloudPC.Read.All"
+        ],
+        "write": [
+          "CloudPC.ReadWrite.All"
+        ]
+      },
+      "licenseRequirement": "WIN365_CPC",
+      "clouds": [
+        "commercial",
+        "usgov"
+      ],
+      "postures": [
+        "standard",
+        "itar-cui"
+      ],
+      "profileRefs": [
+        "profiles/win365/provisioning-policy.json",
+        "profiles/win365/user-setting.json"
+      ],
+      "safetyGates": [
+        "Gated on CPC_* SKU prefix (or -IncludeWin365); otherwise NotApplicable.",
+        "Validate restorePointSetting.frequencyType in default|fourHours|sixHours|twelveHours.",
+        "Preserve domainJoinType casing (azureADJoin or hybridAzureADJoin).",
+        "Omit empty microsoftManagedDesktop.profile."
+      ],
+      "properties": [
+        {
+          "name": "enableSingleSignOn",
+          "tier": "TierB",
+          "standard": true,
+          "itar-cui": true
+        },
+        {
+          "name": "localAdminEnabled",
+          "tier": "TierB",
+          "standard": false,
+          "itar-cui": false
+        },
+        {
+          "name": "restorePointFrequencyType",
+          "tier": "TierB",
+          "standard": "fourHours",
+          "itar-cui": "fourHours"
+        }
+      ]
+    }
+  ]
+}

@@ -55,7 +55,8 @@ Invoke-Pester -Path tests/AvdSecurity.Tests.ps1 -Output Detailed
 - Lessons learned: [docs/lessons.md](docs/lessons.md)
 - US Government parity: [docs/usgov-parity.md](docs/usgov-parity.md)
 - Upstream sources of truth & roadmap: [docs/upstream-sources.md](docs/upstream-sources.md)
-- Contracts: [avd-security-outputs.schema.json](contracts/avd-security-outputs.schema.json), [avd-security-posture.schema.json](contracts/avd-security-posture.schema.json), [avd-security-input.schema.json](contracts/avd-security-input.schema.json)
+- Contracts: [avd-security-outputs.schema.json](contracts/avd-security-outputs.schema.json), [avd-security-posture.schema.json](contracts/avd-security-posture.schema.json), [avd-security-input.schema.json](contracts/avd-security-input.schema.json), [azure-posture-baseline.schema.json](contracts/azure-posture-baseline.schema.json)
+- Non-competing read-only Azure posture baseline (`AZURE-01..06`, `DriftAuditOnly`): [baselines/azure-posture-baseline.json](baselines/azure-posture-baseline.json), consumed by `scripts/security/Invoke-AvdTenantHardening.ps1`.
 
 ## Contributing
 
