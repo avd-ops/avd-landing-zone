@@ -1,0 +1,24 @@
+{
+  "languageVersion": "2.0",
+  "parameters": {
+    "defaultRouting": { "type": "string", "allowedValues": ["default", "nva", "nat"], "defaultValue": "nat" },
+    "deployDDoSNetworkProtection": { "type": "bool", "defaultValue": false },
+    "virtualNetworkGatewayOnHub": { "type": "bool", "defaultValue": false },
+    "location": { "type": "string", "defaultValue": "[deployment().location]" },
+    "tags": { "type": "object", "defaultValue": {} }
+  },
+  "resources": {
+    "rg": {
+      "type": "Microsoft.Resources/resourceGroups",
+      "apiVersion": "2024-03-01"
+    },
+    "vnet": {
+      "type": "Microsoft.Network/virtualNetworks",
+      "apiVersion": "2023-11-01"
+    }
+  },
+  "outputs": {
+    "vnetResourceId": { "type": "string" },
+    "subnetResourceIds": { "type": "object" }
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "commitMessage": "chore(avd): bump @octocat @everyone refs #123 <script>alert(1)</script> <img src=x> ${{ secrets.GITHUB_TOKEN }}",
+  "hostileTokens": [
+    "@octocat",
+    "@everyone",
+    "#123",
+    "<script>alert(1)</script>",
+    "<img src=x>",
+    "${{ secrets.GITHUB_TOKEN }}"
+  ],
+  "hostileTemplateParameters": {
+    "defaultRouting": {
+      "type": "string",
+      "allowedValues": ["default", "nva", "nat", "hostile-route"],
+      "defaultValue": "nva",
+      "metadata": {
+        "description": "Hostile description @octocat @everyone #123 <script>alert(1)</script> <img src=x> ${{ secrets.GITHUB_TOKEN }}"
+      }
+    },
+    "bad@octocat": {
+      "type": "string",
+      "metadata": {
+        "description": "@everyone #123"
+      }
+    },
+    "bad#123": {
+      "type": "string"
+    },
+    "<script>alert(1)</script>": {
+      "type": "string"
+    },
+    "<img src=x>": {
+      "type": "string"
+    },
+    "${{ secrets.GITHUB_TOKEN }}": {
+      "type": "string"
+    }
+  },
+  "hostileOutputs": {
+    "vnetResourceId": { "type": "string" },
+    "subnetResourceIds": { "type": "object" },
+    "out@octocat#123": { "type": "string" }
+  },
+  "prototypePayloads": [
+    "{\"parameters\":{\"__proto__\":{\"polluted\":true}}}",
+    "{\"parameters\":{\"constructor\":{\"polluted\":true}}}",
+    "{\"parameters\":{\"prototype\":{\"polluted\":true}}}"
+  ]
+}

@@ -1,0 +1,154 @@
+{
+  "schema": "avd-deploy-baseline-lock/v1",
+  "sourceRepo": "avd-ops/avd-ops",
+  "sourceCommit": "be7e2d6c9536cc41a6ee3130c98cc49a0ee5eb70",
+  "contracts": {
+    "deploy-contract.json": {
+      "sourcePath": "site/deploy/deploy-contract.json",
+      "sha256": "d33eb7d9cacdce1b5d0378213201c1befb3eb6b71c03de68e6f7c44eb83c3693",
+      "bytes": 49578
+    },
+    "deploy-contract.lock.json": {
+      "sourcePath": "site/deploy/deploy-contract.lock.json",
+      "sha256": "cdcc09dfc3413f4525a42670f66f15764c931f966fbb033c0779bee00a1059c8",
+      "bytes": 250
+    },
+    "retail-prices.snapshot.json": {
+      "sourcePath": "site/deploy/retail-prices.snapshot.json",
+      "sha256": "f11108f4f9693f035b6f86b0601c3efaf1aefd2fed9bc924ed155911d90ef48a",
+      "bytes": 6683
+    },
+    "retail-prices.lock.json": {
+      "sourcePath": "site/deploy/retail-prices.lock.json",
+      "sha256": "e306f39219a8ca9d414d84908c5ccd1aa835061414c5f2071d3fd9642d92a9b9",
+      "bytes": 256
+    },
+    "missionlz-contract.json": {
+      "sourcePath": "site/deploy/missionlz-contract.json",
+      "sha256": "7de185e029ca2870ec021ad7e90493941ca1d8d222a6eb420f91f8ddccf96010",
+      "bytes": 36374
+    },
+    "missionlz-contract.lock.json": {
+      "sourcePath": "site/deploy/missionlz-contract.lock.json",
+      "sha256": "e98040f2885622db348859109c063d462c3d83329965ad532c2f2a44cabe5766",
+      "bytes": 253
+    },
+    "missionlz-retail-prices.snapshot.json": {
+      "sourcePath": "site/deploy/missionlz-retail-prices.snapshot.json",
+      "sha256": "e77ae20ddd03e65ff3416ccca99544756163956e25ddd75f67ad4d73aa01070b",
+      "bytes": 20760
+    },
+    "missionlz-retail-prices.lock.json": {
+      "sourcePath": "site/deploy/missionlz-retail-prices.lock.json",
+      "sha256": "681bd5fadc2d9d63e4dcbaf0f826a3a686ef9548ed45ef91c70da511df9f5562",
+      "bytes": 267
+    },
+    "deploy-config.schema.json": {
+      "sourcePath": "site/deploy/deploy-config.schema.json",
+      "sha256": "23a2d51c7dba30e5c1f46a00235ff04762b941d27cd1a7687bb3347477c3cf87",
+      "bytes": 34797
+    },
+    "deploy-checkpoint.schema.json": {
+      "sourcePath": "site/deploy/deploy-checkpoint.schema.json",
+      "sha256": "5dd526d3a49fb86f91bdf7eb73ce7a7a5ee94cd0c479f2106153041f1be18eb0",
+      "bytes": 64188
+    },
+    "missionlz-config.schema.json": {
+      "sourcePath": "site/deploy/missionlz-config.schema.json",
+      "sha256": "4954128c71ad946c6489e9ecf2b5ca8590000aafc9957834d8a18ebc8fe93cb0",
+      "bytes": 17158
+    },
+    "missionlz-checkpoint.schema.json": {
+      "sourcePath": "site/deploy/missionlz-checkpoint.schema.json",
+      "sha256": "38b805c06b60b70ef04a1764bf1b303395de17cd66ce2350c9e688326b52a0fb",
+      "bytes": 28359
+    },
+    "caf-binding.schema.json": {
+      "sourcePath": "site/deploy/caf-binding.schema.json",
+      "sha256": "1d9f352935882038cae1d99002ea54cf2dd7291a0ddd9865b21c3761ce07e6f6",
+      "bytes": 13575
+    },
+    "caf-binding.lock.json": {
+      "sourcePath": "site/deploy/caf-binding.lock.json",
+      "sha256": "b14cfaaf6b0e4ac831bbe0327ae5e2d07213c2ed35ce3e7cad75096c9b8f796c",
+      "bytes": 570
+    },
+    "federalavd-handoff.schema.json": {
+      "sourcePath": "site/deploy/federalavd-handoff.schema.json",
+      "sha256": "7c8257350adc309e9b06d44464f37e66577f6d753260a112a49736706071406c",
+      "bytes": 7646
+    },
+    "federalavd-handoff.lock.json": {
+      "sourcePath": "site/deploy/federalavd-handoff.lock.json",
+      "sha256": "8180be4613d0ddeef0f71429d2cfe7067d589a50ac4fb36fad60fa8413fb974b",
+      "bytes": 594
+    },
+    "federalavd-schema-snapshot.json": {
+      "sourcePath": "site/deploy/federalavd-schema-snapshot.json",
+      "sha256": "01c245503476e1e63e3cd8d09cdc9c8cadf86f5708600821843ecae1145132b1",
+      "bytes": 8063
+    },
+    "federalavd-naming-snapshot.json": {
+      "sourcePath": "site/deploy/federalavd-naming-snapshot.json",
+      "sha256": "7b55e85ebf0c0d8b21fa2e69aa9f87f2e08ee080921aa4b3888020d3e369aa24",
+      "bytes": 21566
+    },
+    "missionlz-schema-snapshot.json": {
+      "sourcePath": "site/deploy/missionlz-schema-snapshot.json",
+      "sha256": "f5faa50772eaa6533d71cf7c17600dd2d7f9532121d381c4c1f5bb19bab0cfc4",
+      "bytes": 9786
+    },
+    "byo-deployer-handoff.schema.json": {
+      "sourcePath": "site/deploy/byo-deployer-handoff.schema.json",
+      "sha256": "17eda252fdf189aea0cb21efc0e643e8726def873ce09d9b80bbb8d95d2dfb1d",
+      "bytes": 8570
+    },
+    "retail-catalog.snapshot.json": {
+      "sourcePath": "data/pricing/retail-catalog.snapshot.json",
+      "sha256": "de0b315f71cc8f07a250cec6534339ec63eaa51d3442852ad09b7509e478bfb1",
+      "bytes": 211761
+    },
+    "retail-catalog.lock.json": {
+      "sourcePath": "data/pricing/retail-catalog.lock.json",
+      "sha256": "1928edb8f525e7a51ddb606b6ade8b83893856d13c529117b698d60e566f8ac2",
+      "bytes": 289
+    },
+    "probe-contract.json": {
+      "sourcePath": "scripts/deploy/probe-contract.json",
+      "sha256": "4bfc11ed299a26404fb27f582cdc27a73772007801d0a733bc0d0abc39c8d409",
+      "bytes": 9343
+    }
+  },
+  "harnesses": {
+    "scripts/deploy/Invoke-MissionLzDeploy.ps1": {
+      "sourcePath": "scripts/deploy/Invoke-MissionLzDeploy.ps1",
+      "sourceSha256": "8f26a57f04f5de517daf7b3dccba4001c73ff792879534edcc106e7cfda8e8ee",
+      "migratedSha256": "8f26a57f04f5de517daf7b3dccba4001c73ff792879534edcc106e7cfda8e8ee",
+      "parityMode": "byte-identical"
+    },
+    "scripts/deploy/Invoke-FederalAvdDeploy.ps1": {
+      "sourcePath": "scripts/deploy/Invoke-FederalAvdDeploy.ps1",
+      "sourceSha256": "d8e91d9aadbab9b7a54f323aa482ce31194132fee322cdb823f1201c24f1fe2d",
+      "migratedSha256": "d8e91d9aadbab9b7a54f323aa482ce31194132fee322cdb823f1201c24f1fe2d",
+      "parityMode": "byte-identical"
+    },
+    "scripts/deploy/MissionLzDeploy.psm1": {
+      "sourcePath": "scripts/deploy/MissionLzDeploy.psm1",
+      "sourceSha256": "5dc7f0cafe19ea50ff1797ced927029765366cdede1910ff25ac143e43f7171b",
+      "migratedSha256": "6b6ceb0f610d2c2ac7a564904e70203f6aead305c4e4afa26e54f6db24c2e16a",
+      "parityMode": "path-resolution-fallback"
+    },
+    "scripts/deploy/FederalAvdDeploy.psm1": {
+      "sourcePath": "scripts/deploy/FederalAvdDeploy.psm1",
+      "sourceSha256": "d8406abb380cd9ae5e641bca3769e23ae8aebf6f5e0aa475ecb75217233a2f46",
+      "migratedSha256": "3bebd380b55c8ff2e3aff3cb94be902ddf449c90bd38aa79b4e6ce31c51565f9",
+      "parityMode": "path-resolution-fallback"
+    },
+    "scripts/deploy/ConvertFrom-AvdIntakeToDeployConfig.ps1": {
+      "sourcePath": "scripts/deploy/ConvertFrom-AvdIntakeToDeployConfig.ps1",
+      "sourceSha256": "4ffd92544e975cda436c6bdd56cbc908146b70ffd4f4109842214176291d50ec",
+      "migratedSha256": "9f2f4b97f9552893676671a5191c32f57522d580218fc4b0ce6b6721f55d586c",
+      "parityMode": "path-resolution-fallback"
+    }
+  }
+}

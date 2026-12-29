@@ -1,0 +1,339 @@
+{
+  "schema": "missionlz-schema-snapshot/v1",
+  "source": "https://github.com/Azure/missionlz",
+  "ref": "31545b31b8ba08c6acc35e2114f68864917c5e38",
+  "templates": {
+    "mlzCore": {
+      "path": "src/mlz.json",
+      "bicep": "src/mlz.bicep",
+      "totalParams": 113,
+      "paramNames": [
+        "additionalFwPipCount",
+        "addsAdministratorPassword",
+        "addsAdministratorUsername",
+        "addsDomainName",
+        "addsSafeModeAdminPassword",
+        "addsVmImageSku",
+        "addsVmSize",
+        "azureGatewaySubnetAddressPrefix",
+        "bastionDiagnosticsLogs",
+        "bastionDiagnosticsMetrics",
+        "bastionHostPublicIPAddressAvailabilityZones",
+        "bastionHostSubnetAddressPrefix",
+        "blobDiagnosticsLogs",
+        "blobDiagnosticsMetrics",
+        "customFirewallRuleCollectionGroups",
+        "defenderSkuTier",
+        "deployActiveDirectoryDomainServices",
+        "deployAzureGatewaySubnet",
+        "deployBastion",
+        "deployDefender",
+        "deployDefenderPlans",
+        "deployIdentity",
+        "deployLinuxVirtualMachine",
+        "deployNetworkWatcherTrafficAnalytics",
+        "deployPolicy",
+        "deploySentinel",
+        "deployWindowsVirtualMachine",
+        "deploymentNameSuffix",
+        "dnsServers",
+        "emailSecurityContact",
+        "enableProxy",
+        "environmentAbbreviation",
+        "fileDiagnosticsLogs",
+        "fileDiagnosticsMetrics",
+        "firewallClientPublicIPAddressAvailabilityZones",
+        "firewallClientSubnetAddressPrefix",
+        "firewallDiagnosticsLogs",
+        "firewallDiagnosticsMetrics",
+        "firewallIntrusionDetectionMode",
+        "firewallManagementPublicIPAddressAvailabilityZones",
+        "firewallManagementSubnetAddressPrefix",
+        "firewallSkuTier",
+        "firewallSupernetIPAddress",
+        "firewallThreatIntelMode",
+        "hubNetworkSecurityGroupDiagnosticsLogs",
+        "hubNetworkSecurityGroupRules",
+        "hubSubnetAddressPrefix",
+        "hubSubscriptionId",
+        "hubVirtualNetworkAddressPrefix",
+        "hubVirtualNetworkDiagnosticsLogs",
+        "hubVirtualNetworkDiagnosticsMetrics",
+        "hybridUseBenefit",
+        "identifier",
+        "identityNetworkSecurityGroupDiagnosticsLogs",
+        "identityNetworkSecurityGroupRules",
+        "identitySubnetAddressPrefix",
+        "identitySubscriptionId",
+        "identityVirtualNetworkAddressPrefix",
+        "identityVirtualNetworkDiagnosticsLogs",
+        "identityVirtualNetworkDiagnosticsMetrics",
+        "keyVaultDiagnosticsLogs",
+        "keyVaultDiagnosticsMetrics",
+        "linuxVmAdminPasswordOrKey",
+        "linuxVmAdminUsername",
+        "linuxVmAuthenticationType",
+        "linuxVmImageOffer",
+        "linuxVmImagePublisher",
+        "linuxVmImageSku",
+        "linuxVmImageVersion",
+        "linuxVmOsDiskType",
+        "linuxVmSize",
+        "location",
+        "logAnalyticsWorkspaceCappingDailyQuotaGb",
+        "logAnalyticsWorkspaceRetentionInDays",
+        "logAnalyticsWorkspaceSkuName",
+        "logStorageSkuName",
+        "managementVirtualMachineSize",
+        "networkInterfaceDiagnosticsMetrics",
+        "networkWatcherFlowLogsRetentionDays",
+        "networkWatcherFlowLogsType",
+        "operationsNetworkSecurityGroupDiagnosticsLogs",
+        "operationsNetworkSecurityGroupRules",
+        "operationsSubnetAddressPrefix",
+        "operationsSubscriptionId",
+        "operationsVirtualNetworkAddressPrefix",
+        "operationsVirtualNetworkDiagnosticsLogs",
+        "operationsVirtualNetworkDiagnosticsMetrics",
+        "policy",
+        "publicIPAddressDiagnosticsLogs",
+        "publicIPAddressDiagnosticsMetrics",
+        "queueDiagnosticsLogs",
+        "queueDiagnosticsMetrics",
+        "sharedServicesNetworkSecurityGroupDiagnosticsLogs",
+        "sharedServicesNetworkSecurityGroupRules",
+        "sharedServicesSubnetAddressPrefix",
+        "sharedServicesSubscriptionId",
+        "sharedServicesVirtualNetworkAddressPrefix",
+        "sharedServicesVirtualNetworkDiagnosticsLogs",
+        "sharedServicesVirtualNetworkDiagnosticsMetrics",
+        "storageAccountDiagnosticsLogs",
+        "storageAccountDiagnosticsMetrics",
+        "supportedClouds",
+        "tableDiagnosticsLogs",
+        "tableDiagnosticsMetrics",
+        "tags",
+        "windowsVmAdminPassword",
+        "windowsVmAdminUsername",
+        "windowsVmImageOffer",
+        "windowsVmImagePublisher",
+        "windowsVmImageSku",
+        "windowsVmImageVersion",
+        "windowsVmSize",
+        "windowsVmStorageAccountType"
+      ],
+      "requiredParams": [
+        "identifier"
+      ],
+      "secureStringParams": [
+        "addsAdministratorPassword",
+        "addsSafeModeAdminPassword",
+        "linuxVmAdminPasswordOrKey",
+        "windowsVmAdminPassword"
+      ],
+      "allowedValues": {
+        "environmentAbbreviation": [
+          "dev",
+          "prod",
+          "test"
+        ],
+        "firewallSkuTier": [
+          "Premium",
+          "Standard"
+        ],
+        "firewallIntrusionDetectionMode": [
+          "Alert",
+          "Deny",
+          "Off"
+        ],
+        "firewallThreatIntelMode": [
+          "Alert",
+          "Deny",
+          "Off"
+        ],
+        "defenderSkuTier": [
+          "Standard",
+          "Free"
+        ],
+        "policy": [
+          "NISTRev4",
+          "NISTRev5",
+          "IL5",
+          "CMMC"
+        ]
+      },
+      "billedDefaults": {
+        "deployDefender": true,
+        "defenderSkuTier": "Free",
+        "deployPolicy": false,
+        "policy": "NISTRev4",
+        "firewallSkuTier": "Premium",
+        "firewallIntrusionDetectionMode": "Alert",
+        "firewallThreatIntelMode": "Alert",
+        "enableProxy": true,
+        "logAnalyticsWorkspaceCappingDailyQuotaGb": -1,
+        "logStorageSkuName": "Standard_GRS",
+        "deployBastion": false,
+        "deploySentinel": false,
+        "deployNetworkWatcherTrafficAnalytics": false,
+        "deployIdentity": false,
+        "deployActiveDirectoryDomainServices": false
+      },
+      "outputs": [
+        "azureFirewallResourceId",
+        "domainControllerResourceIds",
+        "hubStorageAccountResourceId",
+        "hubVirtualNetworkResourceId",
+        "logAnalyticsWorkspaceResourceId",
+        "privateLinkScopeResourceId"
+      ]
+    },
+    "natGateway": {
+      "path": "src/add-ons/nat-gateway/solution.json",
+      "bicep": "src/add-ons/nat-gateway/solution.bicep",
+      "totalParams": 7,
+      "paramNames": [
+        "deploymentNameSuffix",
+        "environmentAbbreviation",
+        "hubVirtualNetworkResourceId",
+        "identifier",
+        "publicIpPrefixLength",
+        "tcpIdleTimeout",
+        "zone"
+      ],
+      "requiredParams": [
+        "hubVirtualNetworkResourceId",
+        "identifier"
+      ],
+      "secureStringParams": [],
+      "allowedValues": {
+        "environmentAbbreviation": [
+          "dev",
+          "prod",
+          "test"
+        ],
+        "zone": [
+          "",
+          "1",
+          "2",
+          "3"
+        ]
+      },
+      "billedDefaults": {
+        "publicIpPrefixLength": 30,
+        "tcpIdleTimeout": 4,
+        "zone": ""
+      },
+      "outputs": []
+    },
+    "vpnGateway": {
+      "path": "src/add-ons/virtual-network-gateway/solution.json",
+      "bicep": "src/add-ons/virtual-network-gateway/solution.bicep",
+      "totalParams": 12,
+      "paramNames": [
+        "customFirewallRuleCollectionGroups",
+        "deploymentNameSuffix",
+        "environmentAbbreviation",
+        "hubVirtualNetworkResourceId",
+        "identifier",
+        "localAddressPrefixes",
+        "localGatewayIpAddress",
+        "natConfiguration",
+        "operationsLogAnalyticsWorkspaceResourceId",
+        "sharedKey",
+        "virtualNetworkGatewaySku",
+        "virtualNetworkResourceIdList"
+      ],
+      "requiredParams": [
+        "hubVirtualNetworkResourceId",
+        "identifier",
+        "localAddressPrefixes",
+        "localGatewayIpAddress",
+        "operationsLogAnalyticsWorkspaceResourceId",
+        "virtualNetworkResourceIdList"
+      ],
+      "secureStringParams": [
+        "sharedKey"
+      ],
+      "allowedValues": {
+        "environmentAbbreviation": [
+          "dev",
+          "prod",
+          "test"
+        ],
+        "virtualNetworkGatewaySku": [
+          "VpnGw2",
+          "VpnGw3",
+          "VpnGw4",
+          "VpnGw5"
+        ]
+      },
+      "billedDefaults": {
+        "virtualNetworkGatewaySku": "VpnGw2"
+      },
+      "outputs": []
+    }
+  },
+  "natGatewayQuirk": {
+    "parameterName": "hubVirtualNetworkResourceId",
+    "solutionJsonSplitIndices": [
+      2,
+      4,
+      8,
+      10
+    ],
+    "solutionBicepSplitIndices": [
+      2,
+      4,
+      8,
+      10
+    ],
+    "moduleBicepSplitIndices": [
+      4
+    ],
+    "hasSubnetIndex10": true
+  },
+  "defaultFirewallCollectionGroup": {
+    "groupName": "MLZ-DefaultCollectionGroup",
+    "present": true,
+    "ruleNames": [
+      "Allow-AAD-TCP",
+      "Allow-ADDS-TCP",
+      "Allow-ADDS-UDP",
+      "Allow-ARM-TCP",
+      "Allow-KMS-TCP",
+      "Allow-KV-TCP",
+      "Allow-LAW-TCP",
+      "Allow-WindowsUpdate"
+    ],
+    "allowKvTcpOccurrences": 2
+  },
+  "privateDnsZones": {
+    "sourceFile": "src/modules/private-dns-zone-names.bicep",
+    "count": 15,
+    "keys": [
+      "agentSvc",
+      "azureAutomation",
+      "websites",
+      "websitesScm",
+      "avdFeed",
+      "avdGlobalFeed",
+      "file",
+      "queue",
+      "table",
+      "blob",
+      "vault",
+      "monitor",
+      "ods",
+      "oms",
+      "sql"
+    ],
+    "backupDisabled": true
+  },
+  "cmkInvariants": {
+    "sourceFile": "src/modules/customer-managed-keys.bicep",
+    "encryptionAtHostRequired": true,
+    "purgeProtectionHardcoded": true,
+    "usesRemoveVirtualMachineScript": true
+  }
+}

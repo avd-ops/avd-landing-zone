@@ -1,0 +1,724 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://avd-ops.dev/schemas/missionlz-config/v1.json",
+  "title": "missionlz-config/v1: MissionLZ Platform/Hub landing zone deployment configuration",
+  "description": "Strict Draft 2020-12 configuration contract shared by /deploy/ Platform LZ mode and Invoke-MissionLzDeploy.ps1. Prohibits all plaintext secureString secrets and unsupported JSON Schema keywords. Note: deployDefender defaults false (overriding upstream mlz.bicep:100 true) and deployPolicy defaults false for single-subscription greenfield deploys.",
+  "type": "object",
+  "additionalProperties": false,
+  "maxProperties": 72,
+  "required": [
+    "schema",
+    "missionLzRef",
+    "cloud",
+    "location",
+    "tenantId",
+    "approvedSubscriptions",
+    "hubSubscriptionId",
+    "identifier",
+    "environmentAbbreviation",
+    "isLab",
+    "firewallSkuTier"
+  ],
+  "$defs": {
+    "guid": {
+      "type": "string",
+      "maxLength": 36,
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "sha40": {
+      "type": "string",
+      "maxLength": 40,
+      "pattern": "^[0-9a-fA-F]{40}$"
+    },
+    "isoUtcTimestamp": {
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,7})?Z$"
+    },
+    "rfc1918Cidr": {
+      "type": "string",
+      "maxLength": 18,
+      "pattern": "^(?:10\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)|172\\.(?:1[6-9]|2\\d|3[0-1])\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)|192\\.168\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d))/(?:[8-9]|1\\d|2\\d|3[0-2])$"
+    },
+    "rfc1918OrAzureDnsIp": {
+      "type": "string",
+      "maxLength": 15,
+      "pattern": "^(?:168\\.63\\.129\\.16|10\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)|172\\.(?:1[6-9]|2\\d|3[0-1])\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)|192\\.168\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d))$"
+    },
+    "publicIpv4": {
+      "type": "string",
+      "maxLength": 15,
+      "pattern": "^(?!0\\.)(?!10\\.)(?!100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.)(?!127\\.)(?!169\\.254\\.)(?!172\\.(?:1[6-9]|2\\d|3[0-1])\\.)(?!192\\.0\\.0\\.)(?!192\\.0\\.2\\.)(?!192\\.168\\.)(?!198\\.(?:1[89])\\.)(?!198\\.51\\.100\\.)(?!203\\.0\\.113\\.)(?!22[4-9]\\.)(?!2[3-5]\\d\\.)(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)(?:\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)){3}$"
+    },
+    "asciiFqdn": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 253,
+      "pattern": "^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\\.)+[a-zA-Z]{2,63}$"
+    },
+    "safeText": {
+      "type": "string",
+      "maxLength": 500,
+      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]{1,500}$"
+    },
+    "tagKeyAscii": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^[\\x20-\\x24\\x27-\\x2e\\x30-\\x3b=\\x40-\\x5b\\x5d-\\x7e]{1,512}$"
+    },
+    "tagValueSafe": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]{0,256}$"
+    },
+    "keyVaultSecretRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 2,
+      "required": [
+        "vaultName",
+        "secretName"
+      ],
+      "properties": {
+        "vaultName": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9-]{3,24}$"
+        },
+        "secretName": {
+          "type": "string",
+          "maxLength": 127,
+          "pattern": "^[a-zA-Z0-9-]{1,127}$"
+        }
+      }
+    }
+  },
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "missionlz-config/v1"
+    },
+    "missionLzRef": {
+      "$ref": "#/$defs/sha40"
+    },
+    "labRunId": {
+      "type": "string",
+      "maxLength": 48,
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{1,47}$"
+    },
+    "cloud": {
+      "type": "string",
+      "enum": [
+        "commercial",
+        "usgov"
+      ]
+    },
+    "location": {
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^[a-z0-9]{2,32}$"
+    },
+    "tenantId": {
+      "$ref": "#/$defs/guid"
+    },
+    "approvedSubscriptions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/guid"
+      }
+    },
+    "readOnlyPlatformSubscriptions": {
+      "type": "array",
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/guid"
+      }
+    },
+    "hubSubscriptionId": {
+      "$ref": "#/$defs/guid"
+    },
+    "operationsSubscriptionId": {
+      "$ref": "#/$defs/guid"
+    },
+    "sharedServicesSubscriptionId": {
+      "$ref": "#/$defs/guid"
+    },
+    "identitySubscriptionId": {
+      "$ref": "#/$defs/guid"
+    },
+    "identifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 5,
+      "pattern": "^[a-z0-9]{1,5}$",
+      "description": "Lowercase 1-5 alphanumeric characters for MissionLZ naming compatibility."
+    },
+    "environmentAbbreviation": {
+      "type": "string",
+      "enum": [
+        "dev",
+        "test",
+        "prod"
+      ]
+    },
+    "isLab": {
+      "type": "boolean"
+    },
+    "teardownDeadlineUtc": {
+      "$ref": "#/$defs/isoUtcTimestamp"
+    },
+    "horizonHours": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 336
+    },
+    "horizonDays": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 14
+    },
+    "extendedDeadlineJustification": {
+      "$ref": "#/$defs/safeText"
+    },
+    "firewallSupernetIPAddress": {
+      "$ref": "#/$defs/rfc1918Cidr",
+      "default": "10.0.128.0/18"
+    },
+    "hubVirtualNetworkAddressPrefix": {
+      "$ref": "#/$defs/rfc1918Cidr",
+      "default": "10.0.128.0/23"
+    },
+    "operationsVirtualNetworkAddressPrefix": {
+      "$ref": "#/$defs/rfc1918Cidr",
+      "default": "10.0.131.0/24"
+    },
+    "sharedServicesVirtualNetworkAddressPrefix": {
+      "$ref": "#/$defs/rfc1918Cidr",
+      "default": "10.0.132.0/24"
+    },
+    "identityVirtualNetworkAddressPrefix": {
+      "$ref": "#/$defs/rfc1918Cidr",
+      "default": "10.0.130.0/24"
+    },
+    "plannedAvdSpokePrefixes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/rfc1918Cidr"
+      }
+    },
+    "firewallSkuTier": {
+      "type": "string",
+      "enum": [
+        "Standard",
+        "Premium"
+      ],
+      "description": "Explicitly required because upstream mlz.bicep defaults to Premium with no Basic SKU."
+    },
+    "firewallIntrusionDetectionMode": {
+      "type": "string",
+      "enum": [
+        "Off",
+        "Alert",
+        "Deny"
+      ],
+      "default": "Off"
+    },
+    "firewallThreatIntelMode": {
+      "type": "string",
+      "enum": [
+        "Off",
+        "Alert",
+        "Deny"
+      ],
+      "default": "Alert"
+    },
+    "enableProxy": {
+      "type": "boolean",
+      "default": true
+    },
+    "dnsServers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/rfc1918OrAzureDnsIp"
+      }
+    },
+    "additionalFwPipCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10,
+      "default": 0
+    },
+    "enableAvdFirewallRules": {
+      "type": "boolean",
+      "default": true
+    },
+    "enableEntraJoinRules": {
+      "type": "boolean",
+      "default": true
+    },
+    "enableShortpathTurnRule": {
+      "type": "boolean",
+      "default": true
+    },
+    "enableWindowsUpdateRules": {
+      "type": "boolean",
+      "default": true
+    },
+    "deployBastion": {
+      "type": "boolean",
+      "default": false
+    },
+    "deployWindowsVirtualMachine": {
+      "type": "boolean",
+      "default": false
+    },
+    "deployLinuxVirtualMachine": {
+      "type": "boolean",
+      "default": false
+    },
+    "windowsVmAdminUsername": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 20,
+      "pattern": "^[a-zA-Z0-9._-]{1,20}$"
+    },
+    "linuxVmAdminUsername": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "pattern": "^[a-zA-Z0-9._-]{1,32}$"
+    },
+    "linuxVmAuthenticationType": {
+      "type": "string",
+      "enum": [
+        "sshPublicKey",
+        "password"
+      ],
+      "default": "sshPublicKey"
+    },
+    "deployIdentity": {
+      "type": "boolean",
+      "default": false
+    },
+    "deployActiveDirectoryDomainServices": {
+      "type": "boolean",
+      "default": false
+    },
+    "addsDomainName": {
+      "$ref": "#/$defs/asciiFqdn"
+    },
+    "addsAdministratorUsername": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 20,
+      "pattern": "^[a-zA-Z0-9._-]{1,20}$"
+    },
+    "deployPolicy": {
+      "type": "boolean",
+      "default": false,
+      "description": "Defaults false for single-subscription greenfield deploys; enable explicitly for governed multi-sub environments."
+    },
+    "policy": {
+      "type": "string",
+      "enum": [
+        "NISTRev4",
+        "NISTRev5",
+        "IL5",
+        "CMMC"
+      ],
+      "default": "NISTRev4"
+    },
+    "deployDefender": {
+      "type": "boolean",
+      "default": false,
+      "description": "Defaults false in missionlz-config/v1, overriding upstream mlz.bicep:100 default true to avoid unexpected standing Defender charges."
+    },
+    "defenderSkuTier": {
+      "type": "string",
+      "enum": [
+        "Free",
+        "Standard"
+      ],
+      "default": "Free"
+    },
+    "deploySentinel": {
+      "type": "boolean",
+      "default": false
+    },
+    "deployNetworkWatcherTrafficAnalytics": {
+      "type": "boolean",
+      "default": false
+    },
+    "logAnalyticsDailyQuotaGb": {
+      "type": "number",
+      "minimum": 0.023,
+      "maximum": 100,
+      "default": 0.05
+    },
+    "logAnalyticsOverrunUsd": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100000,
+      "default": 5.0
+    },
+    "logStorageSkuName": {
+      "type": "string",
+      "enum": [
+        "Standard_LRS",
+        "Standard_GRS",
+        "Standard_ZRS",
+        "Standard_RAGRS"
+      ],
+      "default": "Standard_LRS"
+    },
+    "deployHubNatGateway": {
+      "type": "boolean",
+      "default": false
+    },
+    "natGatewayPublicIpPrefixLength": {
+      "type": "integer",
+      "minimum": 28,
+      "maximum": 31,
+      "default": 30
+    },
+    "natGatewayZone": {
+      "type": "string",
+      "enum": [
+        "",
+        "1",
+        "2",
+        "3"
+      ],
+      "default": ""
+    },
+    "natGatewayTcpIdleTimeout": {
+      "type": "integer",
+      "minimum": 4,
+      "maximum": 120,
+      "default": 4
+    },
+    "deployVpnGateway": {
+      "type": "boolean",
+      "default": false
+    },
+    "vpnGatewaySku": {
+      "type": "string",
+      "enum": [
+        "VpnGw2",
+        "VpnGw3",
+        "VpnGw4",
+        "VpnGw5"
+      ],
+      "default": "VpnGw2"
+    },
+    "vpnLocalGatewayIpAddress": {
+      "$ref": "#/$defs/publicIpv4"
+    },
+    "vpnLocalAddressPrefixes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/rfc1918Cidr"
+      }
+    },
+    "emitCafBindingReadOnlyPlatform": {
+      "type": "boolean",
+      "description": "Keyed strictly on subscription writability (whether the target subscription is in readOnlyPlatformSubscriptions or absent from approvedSubscriptions), never on isLab."
+    },
+    "firewallDataProcessedGb": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "logAnalyticsIngestionGb": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100000
+    },
+    "sentinelIngestionGb": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100000
+    },
+    "flowLogsGb": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100000
+    },
+    "trafficAnalyticsGb": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100000
+    },
+    "diagStorageGb": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100000
+    },
+    "keyVaultSecretRefs": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 5,
+      "propertyNames": {
+        "type": "string",
+        "enum": [
+          "addsAdministratorPassword",
+          "addsSafeModeAdminPassword",
+          "windowsVmAdminPassword",
+          "linuxVmAdminPasswordOrKey",
+          "sharedKey"
+        ]
+      },
+      "properties": {
+        "addsAdministratorPassword": {
+          "$ref": "#/$defs/keyVaultSecretRef"
+        },
+        "addsSafeModeAdminPassword": {
+          "$ref": "#/$defs/keyVaultSecretRef"
+        },
+        "windowsVmAdminPassword": {
+          "$ref": "#/$defs/keyVaultSecretRef"
+        },
+        "linuxVmAdminPasswordOrKey": {
+          "$ref": "#/$defs/keyVaultSecretRef"
+        },
+        "sharedKey": {
+          "$ref": "#/$defs/keyVaultSecretRef"
+        }
+      }
+    },
+    "tags": {
+      "type": "object",
+      "maxProperties": 45,
+      "propertyNames": {
+        "$ref": "#/$defs/tagKeyAscii"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/tagValueSafe"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "not": {
+        "required": [
+          "addsAdministratorPassword"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "addsSafeModeAdminPassword"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "windowsVmAdminPassword"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "linuxVmAdminPasswordOrKey"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "sharedKey"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "horizonDays",
+          "horizonHours"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "isLab"
+        ],
+        "properties": {
+          "isLab": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "labRunId",
+          "teardownDeadlineUtc"
+        ],
+        "properties": {
+          "environmentAbbreviation": {
+            "enum": [
+              "dev",
+              "test"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "isLab",
+          "horizonDays"
+        ],
+        "properties": {
+          "isLab": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "extendedDeadlineJustification"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "isLab",
+          "horizonHours"
+        ],
+        "properties": {
+          "isLab": {
+            "const": true
+          },
+          "horizonHours": {
+            "exclusiveMinimum": 24
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "extendedDeadlineJustification"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "firewallSkuTier",
+          "firewallIntrusionDetectionMode"
+        ],
+        "properties": {
+          "firewallSkuTier": {
+            "const": "Standard"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "firewallIntrusionDetectionMode": {
+            "const": "Off"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "policy"
+        ],
+        "properties": {
+          "policy": {
+            "const": "IL5"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "cloud": {
+            "const": "usgov"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "enableAvdFirewallRules"
+        ],
+        "properties": {
+          "enableAvdFirewallRules": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "enableProxy": {
+            "const": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "deployActiveDirectoryDomainServices"
+        ],
+        "properties": {
+          "deployActiveDirectoryDomainServices": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "deployIdentity",
+          "addsDomainName"
+        ],
+        "properties": {
+          "deployIdentity": {
+            "const": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "deployVpnGateway"
+        ],
+        "properties": {
+          "deployVpnGateway": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "vpnGatewaySku",
+          "vpnLocalGatewayIpAddress",
+          "vpnLocalAddressPrefixes"
+        ]
+      }
+    }
+  ]
+}

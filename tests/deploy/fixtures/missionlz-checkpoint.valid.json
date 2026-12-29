@@ -1,0 +1,128 @@
+{
+  "schema": "missionlz-checkpoint/v1",
+  "labRunId": "mlz-lab-20261228-01",
+  "missionLzRef": "31545b31b8ba08c6acc35e2114f68864917c5e38",
+  "cloud": "commercial",
+  "tenantId": "22222222-2222-2222-2222-222222222222",
+  "approvedSubscriptions": [
+    "11111111-1111-1111-1111-111111111111"
+  ],
+  "isLab": true,
+  "teardownDeadlineUtc": "2026-12-29T08:00:00Z",
+  "resolvedConfig": {
+    "schema": "missionlz-config/v1",
+    "missionLzRef": "31545b31b8ba08c6acc35e2114f68864917c5e38",
+    "labRunId": "mlz-lab-20261228-01",
+    "cloud": "commercial",
+    "location": "eastus2",
+    "tenantId": "22222222-2222-2222-2222-222222222222",
+    "approvedSubscriptions": [
+      "11111111-1111-1111-1111-111111111111"
+    ],
+    "hubSubscriptionId": "11111111-1111-1111-1111-111111111111",
+    "identifier": "mlz01",
+    "environmentAbbreviation": "dev",
+    "isLab": true,
+    "teardownDeadlineUtc": "2026-12-29T08:00:00Z",
+    "horizonHours": 4,
+    "firewallSkuTier": "Standard",
+    "firewallIntrusionDetectionMode": "Off",
+    "enableProxy": true,
+    "enableAvdFirewallRules": true,
+    "deployDefender": false,
+    "deployPolicy": false,
+    "logAnalyticsDailyQuotaGb": 0.05,
+    "logStorageSkuName": "Standard_LRS",
+    "emitCafBindingReadOnlyPlatform": false
+  },
+  "resolvedConfigDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "estimateDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "checkpointHmac": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "startedAtUtc": "2026-12-28T21:00:00Z",
+  "ownershipManifest": {
+    "subscriptionIds": [
+      "11111111-1111-1111-1111-111111111111"
+    ],
+    "deploymentNames": [
+      "mlz01-core-20261228-01"
+    ],
+    "resourceGroupIds": [
+      "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub"
+    ],
+    "verifiedByDeploymentOps": true
+  },
+  "stages": [
+    {
+      "stage": "mlzCore",
+      "deploymentName": "mlz01-core-20261228-01",
+      "subscriptionId": "11111111-1111-1111-1111-111111111111",
+      "location": "eastus2",
+      "status": "succeeded",
+      "startedAtUtc": "2026-12-28T21:01:00Z",
+      "completedAtUtc": "2026-12-28T21:18:00Z"
+    }
+  ],
+  "discoveredHubOutputs": {
+    "hubVirtualNetworkResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/virtualNetworks/vnet-mlz01-hub",
+    "azureFirewallResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/azureFirewalls/afw-mlz01-hub",
+    "nvaIpAddress": "10.0.128.4",
+    "hubDnsServers": [
+      "10.0.128.4"
+    ],
+    "firewallPolicyResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/firewallPolicies/afwp-mlz01-hub",
+    "logAnalyticsWorkspaceResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-ops/providers/Microsoft.OperationalInsights/workspaces/log-mlz01-ops",
+    "lawPrivateEndpointIpAddress": "10.0.131.4",
+    "privateLinkScopeResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-ops/providers/Microsoft.Insights/privateLinkScopes/ampls-mlz01-ops",
+    "privateDnsZonesResourceGroupName": "rg-mlz01-hub",
+    "privateDnsZoneResourceIds": {
+      "agentSvc": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/privateDnsZones/privatelink.agentsvc.azure-automation.net",
+      "azureAutomation": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/privateDnsZones/privatelink.azure-automation.net",
+      "websites": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/privateDnsZones/privatelink.azurewebsites.net",
+      "websitesScm": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/privateDnsZones/scm.privatelink.azurewebsites.net",
+      "avdFeed": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/privateDnsZones/privatelink.wvd.microsoft.com",
+      "avdGlobalFeed": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/privateDnsZones/privatelink-global.wvd.microsoft.com",
+      "file": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/privateDnsZones/privatelink.file.core.windows.net",
+      "queue": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/privateDnsZones/privatelink.queue.core.windows.net",
+      "table": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/privateDnsZones/privatelink.table.core.windows.net",
+      "blob": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net",
+      "vault": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/privateDnsZones/privatelink.vaultcore.azure.net",
+      "monitor": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/privateDnsZones/privatelink.monitor.azure.com",
+      "ods": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/privateDnsZones/privatelink.ods.opinsights.azure.com",
+      "oms": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/privateDnsZones/privatelink.oms.opinsights.azure.com",
+      "sql": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/privateDnsZones/privatelink.database.windows.net"
+    },
+    "virtualNetworkGatewayOnHub": false
+  },
+  "completedTeardownSteps": [],
+  "pausedState": {
+    "isPaused": false,
+    "pausePhase": "active",
+    "firewallResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/azureFirewalls/afw-mlz01-hub",
+    "vnetResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/virtualNetworks/vnet-mlz01-hub",
+    "managementIpResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/publicIPAddresses/pip-mlz01-afw-mgmt",
+    "priorPrivateIp": "10.0.128.4",
+    "ipConfigurations": [
+      {
+        "name": "ipconfig-client",
+        "subnetResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/virtualNetworks/vnet-mlz01-hub/subnets/AzureFirewallSubnet",
+        "publicIpResourceId": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-mlz01-hub/providers/Microsoft.Network/publicIPAddresses/pip-mlz01-afw-client",
+        "privateIpAddress": "10.0.128.4",
+        "isPrimary": true
+      }
+    ]
+  },
+  "writtenCostEstimate": {
+    "schema": "written-cost-estimate/v2",
+    "currency": "USD",
+    "horizonHours": 4,
+    "pricedAtUtc": "2026-12-28T21:00:00Z",
+    "priceSource": "missionlz-retail-prices-v1",
+    "estimateDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "goBatchRef": "go batch mlz-lab-20261228-01 $20.00",
+    "standingMonthlyUsd": 1067.0,
+    "horizonUsd": 14.01,
+    "logAnalyticsOverrunUsd": 5.0,
+    "retryBufferUsd": 5.0,
+    "totalCeilingUsd": 24.01
+  }
+}

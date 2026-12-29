@@ -26,22 +26,11 @@ Every script is inlined into the image template from the commit being built, so 
 
 ### 1. Build subnets in the build environment's landing zone
 
-The build VM and AIB's build container run in two subnets of one landing zone's spoke, `dev` by default, and use its egress. Redeploy that landing zone with the subnets:
-
-```bash
-# Azure Cloud Shell (Bash)
-cd ~ && { [ -d avd-landing-zone ] && git -C avd-landing-zone pull --ff-only || git clone https://github.com/avd-ops/avd-landing-zone; } && cd avd-landing-zone
-export AVD_IMAGE_BUILD_SUBNETS=true
-./scripts/deploy/deploy.sh -p parameters/dev.bicepparam -l northcentralus \
-  --users-group "AVD Users" --admins-group "AVD Admins" --what-if
-# Then the same command without --what-if.
-```
-
-Use the region, groups, sizing and power flags of that landing zone's last deployment: a flag left out falls back to the parameter file's value. The what-if should show only the two subnets and their NSG being added; anything else means a flag differs from the last deployment.
+The build VM and AIB's build container run in two subnets of one landing zone's spoke (`snet-image-build` and `snet-image-aci`, delegated to Azure Container Instances) and use its egress. Ensure those build subnets are included in the target spoke VNet (legacy root-Bicep deployments used `AVD_IMAGE_BUILD_SUBNETS=true`; see `v1.2.1-legacy-bicep` or your spoke deployment configuration).
 
 This adds `snet-image-build` (`10.100.2.128/27`) and `snet-image-aci` (`10.100.2.160/27`, delegated to Azure Container Instances), with an NSG and the hosts' NAT Gateway or hub route.
 
-**Keep `AVD_IMAGE_BUILD_SUBNETS=true` for every later deployment of that environment.** The virtual network's subnet list is replaced on each deployment, so a deployment without it tries to remove the build subnets. With `deploy.yml`, set the variable `AVD_IMAGE_BUILD_SUBNETS` to `true` in that environment's GitHub Environment. In hub mode, the hub firewall must allow:
+**Keep `AVD_IMAGE_BUILD_SUBNETS=true` for every later deployment of that environment** when redeploying a legacy root-Bicep landing zone, because its virtual network subnet list is replaced on each deployment and omitting it removes the build subnets. In hub mode, the hub firewall must allow:
 - Windows Update, the Microsoft 365 CDN and Defender updates;
 - the AIB service endpoints;
 - `github.com` and `codeload.github.com`, for WDOT.
