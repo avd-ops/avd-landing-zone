@@ -65,8 +65,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if (-not (Get-Module -Name AvdLandingZone)) {
-  Import-Module (Join-Path $PSScriptRoot 'AvdLandingZone.psm1') -ErrorAction Stop
+$expectedModulePath = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'AvdLandingZone.psm1'))
+$loadedModule = Get-Module -Name AvdLandingZone | Select-Object -First 1
+if (-not $loadedModule) {
+  Import-Module $expectedModulePath -ErrorAction Stop
+}
+elseif (-not [System.StringComparer]::OrdinalIgnoreCase.Equals([System.IO.Path]::GetFullPath($loadedModule.Path), $expectedModulePath)) {
+  Import-Module $expectedModulePath -Force -ErrorAction Stop
 }
 
 if ($Cloud -eq 'usgov' -and -not $AllowUntestedUsGov) {
@@ -82,7 +87,17 @@ Clear-AvdCheckResult
 
 $resolvedTenantId = if (-not [string]::IsNullOrWhiteSpace($TenantId)) { $TenantId } else { [string]$azCtx.Tenant.Id }
 $resolvedConfigPath = Get-AvdGraphConfigPath -ConfigPath $ConfigPath
-$cfg = Get-AvdGraphClientConfig -TenantId $resolvedTenantId -ClientId $ClientId -ReadOnly:$ReadOnly -UseDefaultApp:$UseDefaultApp -ContextScope $ContextScope -Profiles $Profiles -ConfigPath $resolvedConfigPath
+$nonEmptyProfiles = @($Profiles | Where-Object { $_ })
+$cfgParams = @{
+  TenantId      = $resolvedTenantId
+  ClientId      = $ClientId
+  ReadOnly      = $ReadOnly.IsPresent
+  UseDefaultApp = $UseDefaultApp.IsPresent
+  ContextScope  = $ContextScope
+  ConfigPath    = $resolvedConfigPath
+}
+if ($nonEmptyProfiles.Count -gt 0) { $cfgParams.Profiles = $nonEmptyProfiles }
+$cfg = Get-AvdGraphClientConfig @cfgParams
 
 if ($ClientId -and -not $UseDefaultApp) {
   if ($ReadOnly) { $env:AVD_GRAPH_RO_CLIENT_ID = $cfg.ClientId }
@@ -92,7 +107,19 @@ if ($ClientId -and -not $UseDefaultApp) {
 Write-AvdSection 'Microsoft Graph'
 $deviceLoginUrl = if ($Cloud -eq 'usgov') { 'https://microsoft.com/deviceloginus' } else { 'https://microsoft.com/devicelogin' }
 try {
-  Connect-AvdGraph -Purpose SignIn -Cloud $Cloud -ClientId $ClientId -ReadOnly:$ReadOnly -UseDefaultApp:$UseDefaultApp -TenantId $resolvedTenantId -ContextScope $cfg.ContextScope -Profiles $cfg.Profiles -ConfigPath $resolvedConfigPath
+  $cfgNonEmptyProfiles = @($cfg.Profiles | Where-Object { $_ })
+  $connectParams = @{
+    Purpose       = 'SignIn'
+    Cloud         = $Cloud
+    ClientId      = $ClientId
+    ReadOnly      = $ReadOnly.IsPresent
+    UseDefaultApp = $UseDefaultApp.IsPresent
+    TenantId      = $resolvedTenantId
+    ContextScope  = $cfg.ContextScope
+    ConfigPath    = $resolvedConfigPath
+  }
+  if ($cfgNonEmptyProfiles.Count -gt 0) { $connectParams.Profiles = $cfgNonEmptyProfiles }
+  Connect-AvdGraph @connectParams
 }
 catch {
   Add-AvdCheckResult 'Microsoft Graph' 'Signed in to Microsoft Graph' 'Fail' -Detail $_.Exception.Message -Remediation "Run this again; the device code lasts 120 seconds. Open $deviceLoginUrl first."

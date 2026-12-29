@@ -420,6 +420,23 @@ Describe 'Get-AvdGraphClientId and Get-AvdGraphClientConfig' {
     $badPath = Join-Path $gitDir 'graph-apps.json'
     { Write-AvdGraphAppsStore -Store ([ordered]@{ schema = 'avd-ops-graph-apps/v1'; tenants = [ordered]@{} }) -ConfigPath $badPath } | Should -Throw '*inside a git working tree*'
   }
+
+  It 'validates opaque base64url and GUID Graph IDs with ConvertTo-AvdSafeGraphId' {
+    $opaque = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde'
+    ConvertTo-AvdSafeGraphId -Value $opaque -Label 'grant.id' | Should -Be $opaque
+    ConvertTo-AvdSafeGraphId -Value '11111111-1111-1111-1111-111111111111' -Label 'id' | Should -Be '11111111-1111-1111-1111-111111111111'
+    foreach ($bad in @('../evil', 'a/b', 'a?b=1', 'a#b', 'a%2fb', 'has space', '', '   ')) {
+      { ConvertTo-AvdSafeGraphId -Value $bad -Label 'grant.id' } | Should -Throw '*not a safe Graph resource ID*'
+    }
+  }
+
+  It 'uses ~/clouddrive/.avd-ops/graph-apps.json only inside Azure Cloud Shell' {
+    $fakeHome = Join-Path $TestDrive ("home-" + [guid]::NewGuid().ToString('N'))
+    $fakeCloudDrive = Join-Path $fakeHome 'clouddrive'
+    New-Item -ItemType Directory -Path $fakeCloudDrive -Force | Out-Null
+    Get-AvdGraphConfigPath -HomePath $fakeHome -InCloudShell:$false | Should -Be (Join-Path (Join-Path $fakeHome '.avd-ops') 'graph-apps.json')
+    Get-AvdGraphConfigPath -HomePath $fakeHome -InCloudShell:$true | Should -Be (Join-Path (Join-Path $fakeCloudDrive '.avd-ops') 'graph-apps.json')
+  }
 }
 
 Describe 'Connect-AvdGraph delegated operator flow' {
@@ -485,6 +502,48 @@ Describe 'Connect-AvdGraph delegated operator flow' {
     Mock -ModuleName AvdLandingZone Get-MgContext { $null }
     Mock -ModuleName AvdLandingZone Connect-MgGraph { throw 'AADSTS50011: reply URL mismatch' }
     { Connect-AvdGraph -Purpose SignIn } | Should -Throw '*AADSTS50011*ms-appx-web://Microsoft.AAD.BrokerPlugin/*AADSTS7000218*'
+  }
+
+  It 'connects cleanly with -ReadOnly when graph-apps.json has empty profiles array' {
+    $env:AVD_GRAPH_RO_CLIENT_ID = $null
+    $roId = '44444444-4444-4444-4444-444444444444'
+    $cfgDir = Join-Path $TestDrive ("ro-empty-" + [guid]::NewGuid().ToString('N'))
+    $cfgPath = Join-Path $cfgDir 'graph-apps.json'
+    New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null
+    [ordered]@{
+      schema  = 'avd-ops-graph-apps/v1'
+      tenants = [ordered]@{
+        $script:tid = [ordered]@{
+          cloud     = 'commercial'
+          loginHint = 'admin@contoso.com'
+          ro        = [ordered]@{ displayName = 'avd-opsbot-ro'; clientId = $roId; profiles = @() }
+        }
+      }
+    } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $cfgPath -Encoding utf8
+
+    Mock -ModuleName AvdLandingZone Get-MgContext { $null }
+    Connect-AvdGraph -Purpose SignIn -ReadOnly -TenantId $script:tid -ConfigPath $cfgPath
+    Should -Invoke -ModuleName AvdLandingZone Connect-MgGraph -Times 1 -ParameterFilter {
+      $ClientId -eq $roId -and $ContextScope -eq 'Process'
+    }
+
+    # Reproduce Step 6 script path: Connect-AvdLandingZone.ps1 -ReadOnly with empty ro.profiles in graph-apps.json.
+    $connectScript = Join-Path $PSScriptRoot '../../scripts/ops/Connect-AvdLandingZone.ps1'
+    $roScopes = Get-AvdGraphScope -Purpose SignIn -ReadOnly
+    $roCtx = [pscustomobject]@{ TenantId = $script:tid; ClientId = $roId; Environment = 'Global'; ContextScope = 'Process'; Account = 'admin@contoso.com'; Scopes = $roScopes }
+    Mock Get-MgContext { $roCtx }
+    Mock -ModuleName AvdLandingZone Get-MgContext { $roCtx }
+    Mock Initialize-AvdAzContext {
+      [pscustomobject]@{ Account = [pscustomobject]@{ Type = 'User'; Id = 'admin@contoso.com' }; Tenant = [pscustomobject]@{ Id = $script:tid } }
+    }
+    Mock Assert-AvdCloudEnvironment { $true }
+    Mock Invoke-AvdGraph { [pscustomobject]@{ id = 'u1'; userPrincipalName = 'admin@contoso.com' } }
+    Mock Test-AvdSignInMatch {}
+    Mock Write-AvdSummary { [pscustomobject]@{ Fail = 0 } }
+    $global:LASTEXITCODE = 0
+    $out = & $connectScript -ReadOnly -TenantId $script:tid -ConfigPath $cfgPath 6>&1
+    if ($LASTEXITCODE -ne 0) { throw "Connect-AvdLandingZone.ps1 exited $LASTEXITCODE`: $($out -join ' | ')" }
+    $LASTEXITCODE | Should -Be 0
   }
 }
 
@@ -876,6 +935,82 @@ Describe 'Initialize-AvdGraphApp.ps1 lifecycle mocks' {
     $outCrit = & $script:initScript -Mode Initialize -Target rw -TenantId $s.tid -ConfigPath $s.cfgPath -Confirm:$false 6>&1
     $LASTEXITCODE | Should -Be 1
     ($outCrit -join ' ') | Should -Match "CRITICAL.*$($s.grantId)"
+  }
+
+  It 'handles opaque base64url grant.id and assignment.id during Initialize (patch + Principal prune) and Remove' {
+    $s = $global:AvdInitTest
+    $opaqueAllGrant = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde'
+    $opaquePrincGrant = 'ZyXwVuTsRqPoNmLkJiHgFeDcBa9876543210-_zyxwv'
+    $opaqueAssign = 'Q1w2E3r4T5y6U7i8O9p0A1s2D3f4G5h6J7k8L9z0X1c'
+    $s.patchedGrantUri = $null
+    $s.deletedUris = [System.Collections.Generic.List[string]]::new()
+    $store = [ordered]@{
+      schema  = 'avd-ops-graph-apps/v1'
+      tenants = [ordered]@{
+        $s.tid = [ordered]@{
+          cloud = 'commercial'
+          rw    = [ordered]@{ displayName = 'avd-opsbot'; clientId = $s.rwAppId; appObjectId = $s.rwObjId; spId = $s.rwSpId; policyId = $s.rwPolId; profiles = @() }
+        }
+      }
+    }
+    $store | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $s.cfgPath -Encoding utf8
+    $s.rwBase = (Get-AvdGraphScope -Purpose SignIn) -join ' '
+    $s.opaqueAllGrant = $opaqueAllGrant
+    $s.opaquePrincGrant = $opaquePrincGrant
+    $s.opaqueAssign = $opaqueAssign
+
+    Mock -ModuleName AvdLandingZone Invoke-MgGraphRequest {
+      $st = $global:AvdInitTest
+      $u = [uri]::UnescapeDataString($Uri)
+      $st.log.Add("$Method $u")
+      if ($u -eq 'v1.0/organization?$select=id,displayName') { return [pscustomobject]@{ value = @([pscustomobject]@{ id = $st.tid }) } }
+      if ($u -eq 'v1.0/me?$select=id,userPrincipalName') { return [pscustomobject]@{ id = $st.meId; userPrincipalName = 'admin@contoso.com' } }
+      if ($u -like 'v1.0/me/memberOf/*') { return [pscustomobject]@{ value = @([pscustomobject]@{ displayName = 'Global Administrator' }) } }
+      if ($u -eq 'v1.0/policies/defaultAppManagementPolicy') { return [pscustomobject]@{ applicationRestrictions = [pscustomobject]@{ keyCredentials = @() } } }
+      if ($u -match "servicePrincipals\?.*appId eq '00000003") { return [pscustomobject]@{ value = @([pscustomobject]@{ id = $st.graphSpId; oauth2PermissionScopes = @([pscustomobject]@{ id = 's1'; value = 'User.Read' }) }) } }
+      if ($u -match "applications\?.*appId eq '$($st.rwAppId)'") { return [pscustomobject]@{ value = @([pscustomobject]@{ id = $st.rwObjId; appId = $st.rwAppId; displayName = 'avd-opsbot' }) } }
+      if ($u -match "servicePrincipals\?.*appId eq '$($st.rwAppId)'") { return [pscustomobject]@{ value = @([pscustomobject]@{ id = $st.rwSpId; appId = $st.rwAppId; displayName = 'avd-opsbot'; appRoleAssignmentRequired = $true; accountEnabled = $true }) } }
+      if ($u.StartsWith("v1.0/applications/$($st.rwObjId)?")) {
+        return [pscustomobject]@{ id = $st.rwObjId; appId = $st.rwAppId; displayName = 'avd-opsbot'; signInAudience = 'AzureADMyOrg'; isFallbackPublicClient = $true; publicClient = [pscustomobject]@{ redirectUris = @('http://localhost', "ms-appx-web://Microsoft.AAD.BrokerPlugin/$($st.rwAppId)") }; web = [pscustomobject]@{ redirectUris = @(); implicitGrantSettings = [pscustomobject]@{ enableAccessTokenIssuance = $false; enableIdTokenIssuance = $false } }; spa = [pscustomobject]@{ redirectUris = @() }; identifierUris = @(); requiredResourceAccess = @(); passwordCredentials = @(); keyCredentials = @() }
+      }
+      if ($u -like "v1.0/applications/$($st.rwObjId)/federatedIdentityCredentials*") { return [pscustomobject]@{ value = @() } }
+      if ($u -like "v1.0/applications/$($st.rwObjId)/owners*") { return [pscustomobject]@{ value = @([pscustomobject]@{ id = $st.meId }) } }
+      if ($u.StartsWith("v1.0/servicePrincipals/$($st.rwSpId)?")) { return [pscustomobject]@{ id = $st.rwSpId; appId = $st.rwAppId; displayName = 'avd-opsbot'; appRoleAssignmentRequired = $true; accountEnabled = $true; passwordCredentials = @(); keyCredentials = @() } }
+      if ($u -like "v1.0/servicePrincipals/$($st.rwSpId)/owners*") { return [pscustomobject]@{ value = @([pscustomobject]@{ id = $st.meId }) } }
+      if ($Method -eq 'PATCH' -and $u -eq "v1.0/applications/$($st.rwObjId)") { return $null }
+      if ($u -eq "v1.0/applications/$($st.rwObjId)/appManagementPolicies") { return [pscustomobject]@{ value = @([pscustomobject]@{ id = $st.rwPolId }) } }
+      if ($u -eq "v1.0/servicePrincipals/$($st.rwSpId)/appManagementPolicies") { return [pscustomobject]@{ value = @([pscustomobject]@{ id = $st.rwPolId }) } }
+      if ($u -eq "v1.0/policies/appManagementPolicies/$($st.rwPolId)") {
+        return [pscustomobject]@{ id = $st.rwPolId; isEnabled = $true; restrictions = [pscustomobject]@{ passwordCredentials = @(
+              [pscustomobject]@{ restrictionType = 'passwordAddition'; state = 'enabled'; maxLifetime = $null; restrictForAppsCreatedAfterDateTime = '2020-01-01T00:00:00Z' },
+              [pscustomobject]@{ restrictionType = 'customPasswordAddition'; state = 'enabled'; maxLifetime = $null; restrictForAppsCreatedAfterDateTime = '2020-01-01T00:00:00Z' },
+              [pscustomobject]@{ restrictionType = 'symmetricKeyAddition'; state = 'enabled'; maxLifetime = $null; restrictForAppsCreatedAfterDateTime = '2020-01-01T00:00:00Z' }
+            ) } }
+      }
+      if ($u -match 'oauth2PermissionGrants\?') {
+        return [pscustomobject]@{ value = @(
+            [pscustomobject]@{ id = $st.opaqueAllGrant; consentType = 'AllPrincipals'; resourceId = $st.graphSpId; scope = "openid profile offline_access $($st.rwBase) Files.Read.All" },
+            [pscustomobject]@{ id = $st.opaquePrincGrant; consentType = 'Principal'; resourceId = $st.graphSpId; scope = 'User.Read' }
+          ) }
+      }
+      if ($Method -eq 'PATCH' -and $u -eq "v1.0/oauth2PermissionGrants/$($st.opaqueAllGrant)") { $st.patchedGrantUri = $u; return $null }
+      if ($Method -eq 'DELETE') { $st.deletedUris.Add($u); return $null }
+      if ($u -like "v1.0/servicePrincipals/$($st.rwSpId)/appRoleAssignedTo*") { return [pscustomobject]@{ value = @([pscustomobject]@{ id = $st.opaqueAssign; principalId = $st.meId; principalType = 'User' }) } }
+      if ($u -like "v1.0/policies/appManagementPolicies/$($st.rwPolId)/appliesTo*") { return [pscustomobject]@{ value = @() } }
+      if ($u -match 'groups\?') { return [pscustomobject]@{ value = @() } }
+      throw "Unmocked: $Method $u"
+    }
+
+    & $script:initScript -Mode Initialize -Target rw -TenantId $s.tid -ConfigPath $s.cfgPath -PruneScopes -Confirm:$false 6>$null
+    $LASTEXITCODE | Should -Be 0
+    $s.patchedGrantUri | Should -Be "v1.0/oauth2PermissionGrants/$opaqueAllGrant"
+    $s.deletedUris | Should -Contain "v1.0/oauth2PermissionGrants/$opaquePrincGrant"
+
+    $s.deletedUris.Clear()
+    & $script:initScript -Mode Remove -Target rw -TenantId $s.tid -ConfigPath $s.cfgPath -Confirm:$false 6>$null
+    $LASTEXITCODE | Should -Be 0
+    $s.deletedUris | Should -Contain "v1.0/oauth2PermissionGrants/$opaqueAllGrant"
+    $s.deletedUris | Should -Contain "v1.0/servicePrincipals/$($s.rwSpId)/appRoleAssignedTo/$opaqueAssign"
   }
 
   It 'Remove cleans partial checkpoint containing only policyId' {

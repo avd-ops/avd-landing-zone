@@ -564,6 +564,20 @@ function Test-AvdGuid {
   return ($trimmed -match $script:GraphCanonicalGuidPattern -and [guid]::TryParse($trimmed, [ref]$guid))
 }
 
+function ConvertTo-AvdSafeGraphId {
+  <# Validates a Microsoft Graph resource ID (canonical GUID or opaque base64url ID) for safe URI path interpolation. #>
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)][AllowEmptyString()][string] $Value,
+    [string] $Label = 'GraphId'
+  )
+  $trimmed = $Value.Trim()
+  if ($trimmed -notmatch '^[A-Za-z0-9_-]{1,128}$') {
+    throw "$Label '$Value' is not a safe Graph resource ID (expected 1-128 URL-safe [A-Za-z0-9_-] characters)."
+  }
+  return $trimmed
+}
+
 function Test-AvdGraphRoScope {
   <# Returns true iff Scope matches roAllowlistPatterns and matches zero roDenyPatterns (case-insensitive). #>
   [CmdletBinding()]
@@ -699,14 +713,15 @@ function Get-AvdGraphScope {
 }
 
 function Get-AvdGraphConfigPath {
-  <# Resolves the default non-secret graph-apps.json path: ~/clouddrive/.avd-ops/graph-apps.json if Cloud Shell storage is mounted, else ~/.avd-ops/graph-apps.json. #>
+  <# Resolves the default non-secret graph-apps.json path: ~/clouddrive/.avd-ops/graph-apps.json only inside Azure Cloud Shell when clouddrive is mounted, else ~/.avd-ops/graph-apps.json. #>
   param(
     [string] $ConfigPath,
-    [string] $HomePath = $(if ($HOME) { $HOME } else { [Environment]::GetFolderPath('UserProfile') })
+    [string] $HomePath = $(if ($HOME) { $HOME } else { [Environment]::GetFolderPath('UserProfile') }),
+    [bool] $InCloudShell = (-not [string]::IsNullOrWhiteSpace($env:ACC_CLOUD) -or ($env:AZUREPS_HOST_ENVIRONMENT -like 'cloud-shell*'))
   )
   if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) { return $ConfigPath }
   $cloudDrive = Join-Path $HomePath 'clouddrive'
-  $base = if (Test-Path -LiteralPath $cloudDrive) { $cloudDrive } else { $HomePath }
+  $base = if ($InCloudShell -and (Test-Path -LiteralPath $cloudDrive -PathType Container)) { $cloudDrive } else { $HomePath }
   return Join-Path (Join-Path $base '.avd-ops') 'graph-apps.json'
 }
 
@@ -1261,7 +1276,17 @@ function Connect-AvdGraph {
     return
   }
   $targetTenant = if (-not [string]::IsNullOrWhiteSpace($TenantId)) { $TenantId } elseif ($azContext -and $azContext.Tenant) { [string]$azContext.Tenant.Id } else { '' }
-  $cfg = Get-AvdGraphClientConfig -TenantId $targetTenant -ClientId $ClientId -ReadOnly:$ReadOnly -UseDefaultApp:$UseDefaultApp -ContextScope $ContextScope -Profiles $Profiles -ConfigPath $ConfigPath
+  $nonEmptyProfiles = @($Profiles | Where-Object { $_ })
+  $cfgParams = @{
+    TenantId      = $targetTenant
+    ClientId      = $ClientId
+    ReadOnly      = $ReadOnly.IsPresent
+    UseDefaultApp = $UseDefaultApp.IsPresent
+    ContextScope  = $ContextScope
+    ConfigPath    = $ConfigPath
+  }
+  if ($nonEmptyProfiles.Count -gt 0) { $cfgParams.Profiles = $nonEmptyProfiles }
+  $cfg = Get-AvdGraphClientConfig @cfgParams
   $effectiveClientId = $cfg.ClientId
   $effectiveScope = $cfg.ContextScope
   $effectiveHint = if (-not [string]::IsNullOrWhiteSpace($LoginHint)) { $LoginHint } else { $cfg.LoginHint }
