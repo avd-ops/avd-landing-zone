@@ -128,8 +128,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if (-not (Get-Module -Name AvdLandingZone)) {
-  Import-Module (Join-Path $PSScriptRoot 'AvdLandingZone.psm1') -ErrorAction Stop
+$expectedModulePath = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'AvdLandingZone.psm1'))
+$loadedModule = Get-Module -Name AvdLandingZone | Select-Object -First 1
+if (-not $loadedModule) {
+  Import-Module $expectedModulePath -ErrorAction Stop
+}
+elseif (-not [System.StringComparer]::OrdinalIgnoreCase.Equals([System.IO.Path]::GetFullPath($loadedModule.Path), $expectedModulePath)) {
+  Import-Module $expectedModulePath -Force -ErrorAction Stop
 }
 
 $script:failed = 0
@@ -624,7 +629,7 @@ if ($Mode -eq 'Remove') {
       $grants = @(try { Invoke-AvdGraph -Uri (Get-AvdGraphFilterUri -Collection oauth2PermissionGrants -Filter "clientId eq '$spId'") } catch { if (Test-IsNotFoundError "$_") { @() } else { throw } })
       foreach ($g in $grants) {
         if ($PSCmdlet.ShouldProcess("oauth2PermissionGrant $($g.id)", "Delete ($role)")) {
-          Invoke-AvdGraph -Method DELETE -Uri "v1.0/oauth2PermissionGrants/$(ConvertTo-AvdCanonicalGuid -Value ([string]$g.id) -Label 'grant.id')" | Out-Null
+          Invoke-AvdGraph -Method DELETE -Uri "v1.0/oauth2PermissionGrants/$(ConvertTo-AvdSafeGraphId -Value ([string]$g.id) -Label 'grant.id')" | Out-Null
           Write-Step Fixed "$role oauth2PermissionGrant deleted" -Detail "$($g.id) ($($g.consentType))"
         }
       }
@@ -634,7 +639,7 @@ if ($Mode -eq 'Remove') {
       foreach ($a in $assignments) {
         if ($PSCmdlet.ShouldProcess("appRoleAssignment $($a.id) on SP $spId", "Delete ($role)")) {
           try {
-            Invoke-AvdGraph -Method DELETE -Uri "v1.0/servicePrincipals/$spId/appRoleAssignedTo/$(ConvertTo-AvdCanonicalGuid -Value ([string]$a.id) -Label 'assignment.id')" | Out-Null
+            Invoke-AvdGraph -Method DELETE -Uri "v1.0/servicePrincipals/$spId/appRoleAssignedTo/$(ConvertTo-AvdSafeGraphId -Value ([string]$a.id) -Label 'assignment.id')" | Out-Null
             Write-Step Fixed "$role role assignment deleted" -Detail "$($a.id)"
           }
           catch { if (-not (Test-IsNotFoundError "$_")) { throw } }
@@ -1044,7 +1049,7 @@ foreach ($role in $roles) {
   if ($PruneScopes -and $principalGrants.Count) {
     foreach ($pg in $principalGrants) {
       if ($PSCmdlet.ShouldProcess("Principal grant $($pg.id)", "Remove colliding Principal grant ($role)")) {
-        Invoke-AvdGraph -Method DELETE -Uri "v1.0/oauth2PermissionGrants/$(ConvertTo-AvdCanonicalGuid -Value ([string]$pg.id) -Label 'grant.id')" | Out-Null
+        Invoke-AvdGraph -Method DELETE -Uri "v1.0/oauth2PermissionGrants/$(ConvertTo-AvdSafeGraphId -Value ([string]$pg.id) -Label 'grant.id')" | Out-Null
         Write-Step Fixed "$role Principal grant removed" -Detail "$($pg.id)"
       }
     }
@@ -1060,7 +1065,7 @@ foreach ($role in $roles) {
     $effectiveGrantScopes = @($targetGrantScopes)
     try {
       if ($allGrant) {
-        $gid = ConvertTo-AvdCanonicalGuid -Value ([string]$allGrant.id) -Label 'grant.id'
+        $gid = ConvertTo-AvdSafeGraphId -Value ([string]$allGrant.id) -Label 'grant.id'
         Invoke-AvdGraph -Method PATCH -Uri "v1.0/oauth2PermissionGrants/$gid" -Body @{ scope = ($effectiveGrantScopes -join ' ') } | Out-Null
       }
       else {
@@ -1078,7 +1083,7 @@ foreach ($role in $roles) {
       if ($unlistedSignIn.Count -gt 0 -and "$_" -match '400|BadRequest|Invalid|scope') {
         $fallbackScopes = @($effectiveGrantScopes | Where-Object { $_ -notin $unlistedSignIn })
         if ($allGrant) {
-          $gid = ConvertTo-AvdCanonicalGuid -Value ([string]$allGrant.id) -Label 'grant.id'
+          $gid = ConvertTo-AvdSafeGraphId -Value ([string]$allGrant.id) -Label 'grant.id'
           Invoke-AvdGraph -Method PATCH -Uri "v1.0/oauth2PermissionGrants/$gid" -Body @{ scope = ($fallbackScopes -join ' ') } | Out-Null
         }
         else {

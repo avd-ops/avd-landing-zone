@@ -65,8 +65,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if (-not (Get-Module -Name AvdLandingZone)) {
-  Import-Module (Join-Path $PSScriptRoot 'AvdLandingZone.psm1') -ErrorAction Stop
+$expectedModulePath = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'AvdLandingZone.psm1'))
+$loadedModule = Get-Module -Name AvdLandingZone | Select-Object -First 1
+if (-not $loadedModule) {
+  Import-Module $expectedModulePath -ErrorAction Stop
+}
+elseif (-not [System.StringComparer]::OrdinalIgnoreCase.Equals([System.IO.Path]::GetFullPath($loadedModule.Path), $expectedModulePath)) {
+  Import-Module $expectedModulePath -Force -ErrorAction Stop
 }
 
 if ($Cloud -eq 'usgov' -and -not $AllowUntestedUsGov) {
