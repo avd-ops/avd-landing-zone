@@ -3,17 +3,16 @@
   "description": "Declarative Windows 365 Cloud PC provisioning policy with Microsoft Entra single sign-on.",
   "cloudPcNamingTemplate": "CPC-%USERNAME:5%-%RAND:5%",
   "imageType": "gallery",
-  "imageId": "microsoftwindowsdesktop_windows-ent-cpc_win11-24h2-ent-cpc-m365",
+  "imageId": "microsoftwindowsdesktop_windows-ent-cpc_win11-25h2-ent-cpc-m365",
   "enableSingleSignOn": true,
   "domainJoinConfigurations": [
     {
-      "domainJoinType": "azureAdJoin",
+      "domainJoinType": "azureADJoin",
       "regionGroup": "usCentral",
       "regionName": "automatic"
     }
   ],
-  "microsoftManagedDesktop": {
-    "managedType": "notManaged",
-    "profile": ""
+  "windowsSetting": {
+    "locale": "en-US"
   }
 }

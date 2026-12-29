@@ -246,6 +246,29 @@ def validate_win365_profile(data: Any, rel_path: Path) -> list[str]:
         errs.append(f"{rel_path}: 'enableSingleSignOn' must be True on Windows 365 provisioning policies")
     if "localAdminEnabled" in data and data.get("localAdminEnabled") is not False:
         errs.append(f"{rel_path}: 'localAdminEnabled' must be False on Windows 365 user settings")
+    if "domainJoinConfigurations" in data:
+        dj_configs = data["domainJoinConfigurations"]
+        if not isinstance(dj_configs, list):
+            errs.append(f"{rel_path}: 'domainJoinConfigurations' must be a list")
+        else:
+            valid_dj_types = {"azureADJoin", "hybridAzureADJoin"}
+            for idx, cfg in enumerate(dj_configs):
+                if isinstance(cfg, dict) and "domainJoinType" in cfg:
+                    dj_type = cfg["domainJoinType"]
+                    if dj_type not in valid_dj_types:
+                        errs.append(
+                            f"{rel_path}: 'domainJoinConfigurations[{idx}].domainJoinType' must be one of "
+                            f"{sorted(valid_dj_types)}, got {dj_type!r}"
+                        )
+    mmd = data.get("microsoftManagedDesktop")
+    if isinstance(mmd, dict) and mmd.get("profile") == "":
+        errs.append(f"{rel_path}: 'microsoftManagedDesktop.profile' must not be an empty string")
+    rp_setting = data.get("restorePointSetting")
+    if isinstance(rp_setting, dict) and "frequencyInHours" in rp_setting:
+        errs.append(
+            f"{rel_path}: deprecated 'restorePointSetting.frequencyInHours' is not allowed; "
+            "use 'frequencyType' and 'userRestoreEnabled'"
+        )
     return errs
 
 

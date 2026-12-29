@@ -1016,7 +1016,13 @@ foreach ($compFile in $complianceFiles) {
     if ($null -ne $matchedComp -and $matchedComp.Count -gt 0 -and $null -ne $matchedComp[0]) {
         $compPolicyId = [string]$matchedComp[0].id
         $patchUri = "$graphBaseUri/beta/deviceManagement/deviceCompliancePolicies/$compPolicyId"
-        $null = Invoke-GraphRequest -Method 'PATCH' -Uri $patchUri -Body $compPayload -IsDryRun $isDryRun -CustomInvoker $GraphInvoker -GraphResource $graphBaseUri
+        $compPatchPayload = [ordered]@{}
+        foreach ($key in $compPayload.Keys) {
+            if ($key -ne 'scheduledActionsForRule') {
+                $compPatchPayload[$key] = $compPayload[$key]
+            }
+        }
+        $null = Invoke-GraphRequest -Method 'PATCH' -Uri $patchUri -Body $compPatchPayload -IsDryRun $isDryRun -CustomInvoker $GraphInvoker -GraphResource $graphBaseUri
         $wasCreated = $false
     } else {
         $postUri = "$graphBaseUri/beta/deviceManagement/deviceCompliancePolicies"
@@ -1063,7 +1069,7 @@ if ($IncludeWin365.IsPresent) {
         if (-not [string]::IsNullOrWhiteSpace($resolvedWin365AncId)) {
             $provPayload['domainJoinConfigurations'] = @(
                 [ordered]@{
-                    domainJoinType         = 'azureAdJoin'
+                    domainJoinType         = 'azureADJoin'
                     onPremisesConnectionId = $resolvedWin365AncId
                 }
             )

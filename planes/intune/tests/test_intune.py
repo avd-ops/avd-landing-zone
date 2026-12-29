@@ -1069,6 +1069,36 @@ $resolver = {{
             self.assertTrue(expected_files.issubset(optin_sources))
 
 
+    def test_win365_profile_rejects_invalid_graph_v1_fields(self) -> None:
+        bad_prov = {
+            "displayName": "[avd-ops] Bad Win365 Provisioning Policy",
+            "enableSingleSignOn": True,
+            "domainJoinConfigurations": [{"domainJoinType": "azureAdJoin"}],
+            "microsoftManagedDesktop": {"managedType": "notManaged", "profile": ""},
+        }
+        errs_prov = validate.validate_win365_profile(bad_prov, Path("bad-prov.json"))
+        self.assertTrue(any("domainJoinType" in e and "azureAdJoin" in e for e in errs_prov), f"Got {errs_prov}")
+        self.assertTrue(any("microsoftManagedDesktop.profile" in e for e in errs_prov), f"Got {errs_prov}")
+
+        bad_us = {
+            "displayName": "[avd-ops] Bad Win365 User Setting",
+            "localAdminEnabled": False,
+            "restorePointSetting": {"frequencyType": "fourHours", "frequencyInHours": 4, "userRestoreEnabled": True},
+        }
+        errs_us = validate.validate_win365_profile(bad_us, Path("bad-us.json"))
+        self.assertTrue(any("frequencyInHours" in e for e in errs_us), f"Got {errs_us}")
+
+        prov = json.loads((PROFILES_DIR / "win365" / "provisioning-policy.json").read_text(encoding="utf-8"))
+        self.assertEqual(validate.validate_win365_profile(prov, Path("provisioning-policy.json")), [])
+        self.assertEqual(prov["domainJoinConfigurations"][0]["domainJoinType"], "azureADJoin")
+        self.assertEqual(prov["imageId"], "microsoftwindowsdesktop_windows-ent-cpc_win11-25h2-ent-cpc-m365")
+
+        us = json.loads((PROFILES_DIR / "win365" / "user-setting.json").read_text(encoding="utf-8"))
+        self.assertEqual(validate.validate_win365_profile(us, Path("user-setting.json")), [])
+        self.assertEqual(us["restorePointSetting"]["frequencyType"], "fourHours")
+        self.assertNotIn("frequencyInHours", us["restorePointSetting"])
+
+
 if __name__ == "__main__":
     unittest.main()
 
