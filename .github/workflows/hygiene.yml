@@ -22,6 +22,7 @@ jobs:
       check-workflows: true
       check-lifecycle: true
       check-ps-help: true
+      ps-entry-points: 'scripts/ops/Initialize-AvdGraphApp.ps1,scripts/ops/Connect-AvdLandingZone.ps1'
       notice-files: 'README.md'
       notice-profile: 'lab-only'
       use-local-tools: false

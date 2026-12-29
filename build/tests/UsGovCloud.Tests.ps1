@@ -132,11 +132,22 @@ Describe 'Offline US Gov Retail Pricing Fallback' {
 }
 
 Describe 'Script US Gov Parameters' {
-  It 'exposes -Cloud on Connect-AvdLandingZone, Test-AvdLandingZoneReadiness, and Invoke-AvdControlPlanes' {
-    (Get-Command (Join-Path $script:root 'scripts/ops/Connect-AvdLandingZone.ps1')).Parameters.ContainsKey('Cloud') | Should -BeTrue
+  It 'exposes -Cloud on Connect-AvdLandingZone, Initialize-AvdGraphApp, Test-AvdLandingZoneReadiness, and Invoke-AvdControlPlanes' {
+    $connectCmd = Get-Command (Join-Path $script:root 'scripts/ops/Connect-AvdLandingZone.ps1')
+    $initCmd = Get-Command (Join-Path $script:root 'scripts/ops/Initialize-AvdGraphApp.ps1')
+    $connectCmd.Parameters.ContainsKey('Cloud') | Should -BeTrue
+    $connectCmd.Parameters.ContainsKey('AllowUntestedUsGov') | Should -BeTrue
+    $initCmd.Parameters.ContainsKey('Cloud') | Should -BeTrue
+    $initCmd.Parameters.ContainsKey('AllowUntestedUsGov') | Should -BeTrue
     (Get-Command (Join-Path $script:root 'scripts/ops/Test-AvdLandingZoneReadiness.ps1')).Parameters.ContainsKey('Cloud') | Should -BeTrue
     (Get-Command (Join-Path $script:root 'scripts/ops/Test-AvdLandingZoneReadiness.ps1')).Parameters.ContainsKey('OfflinePricing') | Should -BeTrue
     (Get-Command (Join-Path $script:root 'scripts/deploy/Invoke-AvdControlPlanes.ps1')).Parameters.ContainsKey('Cloud') | Should -BeTrue
     (Get-Command (Join-Path $script:root 'scripts/deploy/Invoke-AvdControlPlanes.ps1')).Parameters.ContainsKey('ComplianceProfile') | Should -BeTrue
+  }
+
+  It 'resolves usgov Graph environment to USGov and https://graph.microsoft.us' {
+    $cfg = Resolve-AvdCloudEnvironment -Cloud usgov
+    $cfg.MgEnvironment | Should -Be 'USGov'
+    $cfg.GraphEndpoint | Should -Be 'https://graph.microsoft.us'
   }
 }

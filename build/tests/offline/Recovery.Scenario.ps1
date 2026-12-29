@@ -104,7 +104,9 @@ Write-Host "RESULT status-r1-vaulted ids=$(& $ids $s)"
 
 # Everything met for R0: deployed from a pushed commit, and an identity snapshot copied.
 $global:St.deploymentRecords[0].parameters.autoShutdownRunbookUri.value = "https://raw.githubusercontent.com/contoso/avd-landing-zone/$commit/scripts/automation/Invoke-AvdPowerAction.ps1"
-$global:MgCtx = [pscustomobject]@{ TenantId = '55555555-5555-5555-5555-555555555555'; Scopes = @(Get-Content -Raw ./scripts/ops/Initialize-AvdGraphApp.ps1 | Select-String "'[A-Za-z]+\.[A-Za-z.]+'" -AllMatches | ForEach-Object { $_.Matches.Value.Trim("'") }); ClientId = $null }
+$scopeContract = Get-Content -Raw -LiteralPath ./scripts/ops/graph-delegated-scopes.json | ConvertFrom-Json
+$recoveryScopes = @($scopeContract.baseRw) + @($scopeContract.optIn.kerberos.scopes) + @($scopeContract.optIn.conditionalAccess.scopes) | Select-Object -Unique
+$global:MgCtx = [pscustomobject]@{ TenantId = '55555555-5555-5555-5555-555555555555'; Scopes = $recoveryScopes; ClientId = $null }
 [System.Threading.Thread]::Sleep(1100)
 Invoke-ScenarioStep 'export-identity' { & ./scripts/ops/Export-AvdConfiguration.ps1 -NamePrefix avdlz -Environment dev -IncludeIdentity -LocalRoot $root }
 $snap = (& $snapshots)[-1]

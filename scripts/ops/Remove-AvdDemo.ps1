@@ -142,6 +142,11 @@ function Remove-AvdStorageAppLeftover {
   if (-not $PSCmdlet.ShouldProcess($name, 'Purge from Entra deleted items (after the storage account is deleted)')) { return }
   try { Connect-AvdGraph -Purpose Cleanup }
   catch { Add-AvdCheckResult 'Entra ID' $check 'Warn' -Detail $_.Exception.Message -Remediation 'Purge it in Entra ID > App registrations > Deleted applications.'; return }
+  $mgCtx = if (Get-Command Get-MgContext -ErrorAction SilentlyContinue) { Get-MgContext } else { $null }
+  if ($mgCtx -and $mgCtx.AuthType -ne 'UserProvidedAccessToken' -and $mgCtx.Scopes -and @($mgCtx.Scopes) -notcontains 'Application.ReadWrite.All') {
+    Add-AvdCheckResult 'Entra ID' $check 'Warn' -Detail "Active Microsoft Graph sign-in is missing 'Application.ReadWrite.All' (required to purge Entra Kerberos storage apps)." -Remediation 'Run Initialize-AvdGraphApp.ps1 -IncludeKerberosSetup and reconnect with Connect-AvdLandingZone.ps1 -Profiles kerberos, or purge it in Entra ID > App registrations > Deleted applications.'
+    return
+  }
   $filter = "displayName eq '$($name.Replace("'", "''"))'"
   Write-Host '  waiting for the storage app to reach Entra''s deleted items (up to 2 minutes)' -ForegroundColor DarkGray
   $found = @()

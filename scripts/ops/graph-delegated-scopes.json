@@ -1,0 +1,118 @@
+{
+  "schema": "avd-ops-graph-delegated-scopes/v1",
+  "version": 1,
+  "graphServicePrincipalAppId": "00000003-0000-0000-c000-000000000000",
+  "signInScopes": [
+    "openid",
+    "profile",
+    "offline_access"
+  ],
+  "roAllowlistPatterns": [
+    "^User\\.Read$",
+    "^([A-Za-z]+\\.)*Read(Basic)?\\.(All|Directory)$"
+  ],
+  "roDenyPatterns": [
+    "Directory.AccessAsUser.All",
+    "user_impersonation",
+    "*.ReadWrite",
+    "*.ReadWrite.*",
+    "*.Write",
+    "*.Write.*",
+    "*.FullControl.*",
+    "*.Send",
+    "*.Send.*",
+    "*.Revoke*",
+    "*.Delete*",
+    "*.Invite*",
+    "*.Manage*",
+    "*PrivilegedOperations*",
+    "User.EnableDisableAccount.All",
+    "BitlockerKey.Read.All"
+  ],
+  "baseRo": [
+    "User.Read",
+    "Organization.Read.All",
+    "Directory.Read.All",
+    "Group.Read.All",
+    "Policy.Read.All",
+    "Application.Read.All",
+    "RoleManagement.Read.Directory",
+    "DeviceManagementConfiguration.Read.All",
+    "DeviceManagementManagedDevices.Read.All",
+    "DeviceManagementServiceConfig.Read.All",
+    "CloudPC.Read.All",
+    "SharePointTenantSettings.Read.All"
+  ],
+  "baseRw": [
+    "User.Read",
+    "Organization.Read.All",
+    "Directory.Read.All",
+    "Group.ReadWrite.All",
+    "Device.ReadWrite.All",
+    "Policy.Read.All",
+    "Application.Read.All",
+    "DeviceManagementConfiguration.ReadWrite.All",
+    "DeviceManagementManagedDevices.ReadWrite.All",
+    "DeviceManagementServiceConfig.ReadWrite.All"
+  ],
+  "optIn": {
+    "win365": {
+      "target": "rw",
+      "scopes": [
+        "CloudPC.Read.All",
+        "CloudPC.ReadWrite.All"
+      ]
+    },
+    "conditionalAccess": {
+      "target": "rw",
+      "scopes": [
+        "Policy.ReadWrite.ConditionalAccess"
+      ]
+    },
+    "kerberos": {
+      "target": "rw",
+      "scopes": [
+        "Application.ReadWrite.All",
+        "DelegatedPermissionGrant.ReadWrite.All"
+      ]
+    },
+    "labUserAdmin": {
+      "target": "rw",
+      "scopes": [
+        "User.ReadWrite.All",
+        "LicenseAssignment.ReadWrite.All",
+        "Policy.ReadWrite.AuthenticationMethod",
+        "DeviceManagementManagedDevices.PrivilegedOperations.All"
+      ]
+    },
+    "securityAudit": {
+      "target": "both",
+      "scopes": [
+        "AuditLog.Read.All",
+        "UserAuthenticationMethod.Read.All"
+      ]
+    }
+  },
+  "bootstrapScopes": [
+    "User.Read",
+    "Application.ReadWrite.All",
+    "Policy.ReadWrite.ApplicationConfiguration",
+    "AppRoleAssignment.ReadWrite.All",
+    "DelegatedPermissionGrant.ReadWrite.All",
+    "Group.Read.All",
+    "Directory.Read.All"
+  ],
+  "removeScopes": [
+    "User.Read",
+    "Application.ReadWrite.All",
+    "Policy.ReadWrite.ApplicationConfiguration",
+    "AppRoleAssignment.ReadWrite.All",
+    "DelegatedPermissionGrant.ReadWrite.All"
+  ],
+  "testScopes": [
+    "User.Read",
+    "Application.Read.All",
+    "Policy.Read.All",
+    "Directory.Read.All"
+  ]
+}
