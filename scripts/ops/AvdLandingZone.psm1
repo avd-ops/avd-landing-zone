@@ -2116,7 +2116,6 @@ function Get-AvdPSRuleFinding {
     Import-Module PSRule.Rules.Azure -RequiredVersion $script:PSRuleAzureVersion -Force -ErrorAction Stop
   }
   $out = Join-Path ([IO.Path]::GetTempPath()) "avdlz-psrule-$([guid]::NewGuid().ToString('n'))"
-  $suppressions = Join-Path $PSScriptRoot '../../.ps-rule'
   try {
     Write-Host "          Exporting $($ResourceGroupName.Count) resource groups for PSRule ..." -ForegroundColor DarkGray
     New-Item -ItemType Directory -Force -Path $out | Out-Null
@@ -2128,12 +2127,11 @@ function Get-AvdPSRuleFinding {
       Write-Host "          PSRule could not read $($exportWarnings.Count) optional setting(s); rules that need them may report a finding. Details with -Verbose." -ForegroundColor DarkGray
       $exportWarnings | ForEach-Object { Write-Verbose "Export-AzRuleData: $_" }
     }
-    # Run from the export folder: the repo's ps-rule.yaml limits input to the parameter files.
+    # Run from the export folder so PSRule evaluates only the exported JSON.
     Push-Location $out
     try {
       $src = @('PSRule.Rules.Azure')
       $invoke = @{ InputPath = (Join-Path $out '*.json'); Module = $src; Outcome = 'Fail'; WarningAction = 'SilentlyContinue'; ErrorAction = 'Stop' }
-      if (Test-Path $suppressions) { $invoke.Path = (Resolve-Path $suppressions).Path }
       @(Invoke-PSRule @invoke)
     }
     finally { Pop-Location }

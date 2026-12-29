@@ -1,162 +1,118 @@
-# Cloud-native AVD Landing Zone
+# AVD and Windows 365 Landing Zone Front Door
 
 Part of [avd-ops](https://avd-ops.dev/), the open toolkit for Azure Virtual Desktop.
 
-An **enterprise-ready Azure Virtual Desktop landing zone for greenfield, cloud-native organizations** — Entra ID-joined, Intune-managed, private by default, and deployed end to end from one Bicep template.
+An **active AI-assisted orchestration front door** for deploying a complete, contract-chained Azure Virtual Desktop (AVD) and Windows 365 landing zone over pinned upstream deployers ([`Azure/missionlz`](https://github.com/Azure/missionlz) and [`Azure/FederalAVD`](https://github.com/Azure/FederalAVD)) and non-Azure `planes/` overlays.
 
 > [!WARNING]
 > **Community research project. Use at your own risk. No warranty.**
 >
-> - This is my own personal project, built on my own time **for research and learning**. It is **not affiliated with, endorsed by or supported by my employer**, and it does not represent my employer's views, products or guidance. It is also not an official Microsoft product.
-> - Test it first in a dedicated lab subscription and tenant before using it in production; you are responsible for reviewing the code and validating it for your environment.
-> - It is provided **"as is", without warranty of any kind**, under the [MIT License](LICENSE). You use it at your own risk: you are responsible for what it deploys, for the Azure charges it incurs, and for reviewing the code before you run it.
+> - Built on my own time for research and learning. Not affiliated with, endorsed by or supported by my employer or Microsoft.
+> - Don't run any of it in production or against tenants that matter. Test in a dedicated lab subscription and tenant first.
+> - Provided "as is", without warranty of any kind, under the [MIT License](LICENSE). You use it at your own risk and own the Azure charges it incurs.
 > - **Contributions and forks are welcome and encouraged.** See [Contributing](#contributing).
 
-> [!NOTE]
-> **Maintenance mode under [ADR 0053](https://github.com/avd-ops/avd-ops/blob/main/docs/knowledge/decisions/0053-recenter-on-measurement-benchmarking-and-governed-automation.md).** [Azure/FederalAVD](https://github.com/Azure/FederalAVD) is now the default upstream greenfield Bicep deployer for `avd-ops`. This repository remains in maintenance mode for lab testing, its deployment portal, and optional non-Azure `planes/` overlays (`entra`, `intune`, `m365`, `power-platform`, and `security`). Active development focuses on the deployer-agnostic core (`avd-current-state`, `avd-assess`, `avd-benchmark`, `avd-remediate`, `avd-second-brain`, and `avd-swarm`).
-
-It is deliberately *not* a general-purpose accelerator. Microsoft's [AVD Landing Zone Accelerator](https://github.com/Azure/avdaccelerator) (LZA) covers every identity model and brownfield scenario through a wide option surface. This repo makes the opposite trade: **one opinionated path — no domain controllers, no line of sight to on-premises, no post-deployment scripts** — and hardens that path fully. See [`docs/design-decisions.md`](docs/design-decisions.md) for the side-by-side.
+> [!IMPORTANT]
+> **Active orchestration front door under [ADR 0078](https://github.com/avd-ops/avd-ops/blob/main/docs/knowledge/decisions/0078-reframe-avd-landing-zone-as-ai-assisted-avd-win365-front-door.md).** Legacy root `bicep/main.bicep`, `bicep/modules/`, root `parameters/*.bicepparam`, and the legacy `site/portal/` wizard have been retired from `master` (preserved in the annotated archive tag `v1.2.1-legacy-bicep`). Sandbox runner and measurement fleet orchestration (`scripts/runner/` and `infra/guard/`) remain superseded by [`avd-benchmark`](https://github.com/avd-ops/avd-benchmark) per [ADR 0066](https://github.com/avd-ops/avd-ops/blob/main/docs/knowledge/decisions/0066-avd-benchmark-sandbox-runner-and-fleet-kit.md).
 
 ## How it connects
 
 | Direction | Repo | Relationship |
 |---|---|---|
-| Front door | [avd-ops](https://github.com/avd-ops/avd-ops#readme) | Overview, [repo page](https://avd-ops.dev/docs/repos/avd-landing-zone.html), and [deploy portal](https://avd-ops.app/deploy/) |
-| Control plane | [avd-entra](https://github.com/avd-ops/avd-entra#readme) | Entra ID security groups, Conditional Access, and Entra Kerberos |
-| Control plane | [avd-intune](https://github.com/avd-ops/avd-intune#readme) | Intune policy-as-code, enrollment, filters, and Windows 365 |
-| Control plane | [avd-m365](https://github.com/avd-ops/avd-m365#readme) | OneDrive KFM, Teams VDI, and Microsoft 365 Apps baselines |
-| Control plane | [avd-azure](https://github.com/avd-ops/avd-azure#readme) | Azure ARM/Bicep workspaces, host pools, Private Link, and FSLogix |
-| Control plane | [avd-networking](https://github.com/avd-ops/avd-networking#readme) | Optional Hub VNet, Azure Firewall, Private DNS, and gateways |
-| Control plane | [avd-power-platform](https://github.com/avd-ops/avd-power-platform#readme) | Day-2 Power Platform environments and approval workflows |
-| Upstream | [avd-migrate](https://github.com/avd-ops/avd-migrate#readme) | Supplies `C14` target-state manifests (`ConvertFrom-AvdTargetState.ps1`) |
-| Assess & drift | [avd-current-state](https://github.com/avd-ops/avd-current-state#readme) / [avd-assess](https://github.com/avd-ops/avd-assess#readme) | Validates live deployments and checks for configuration drift |
-| Enterprise IaC | [avd-hcl](https://github.com/avd-ops/avd-hcl#readme) | Separate Terraform + Packer path (neither depends on the other) |
+| Front door & KB | [avd-ops](https://github.com/avd-ops/avd-ops#readme) | Website, centralized KB (`docs/knowledge/`), reusable CI, retail pricing snapshots, and hosted [deploy stepper](https://avd-ops.app/workbench/deploy/) |
+| Platform / Hub (upstream) | [Azure/missionlz](https://github.com/Azure/missionlz) | Pinned SCCA-aligned Hub VNet, Azure Firewall, DNS Proxy, and central Private DNS (`C37`) |
+| AVD Spoke (upstream) | [Azure/FederalAVD](https://github.com/Azure/FederalAVD) | Pinned subscription-scoped AVD spoke deployer (`deploy-config/v2` + `federalavd-handoff/v1`) |
+| Standards & schemas | [avd-assess](https://github.com/avd-ops/avd-assess#readme) | Zero-Azure standards library and canonical schemas (`C19`, `C37`, `deploy-config/v2`, `win365-handoff/v1`, `avd-pricing-catalog/v1`) |
+| Read-only discovery | [avd-current-state](https://github.com/avd-ops/avd-current-state#readme) | Read-only estate collector, validator, drift engine, and `C11`/`C21` producer |
+| Benchmark & runner | [avd-benchmark](https://github.com/avd-ops/avd-benchmark#readme) | Benchmark harness, two-tier sandbox runner (`scripts/runner/`), and fleet kit (`infra/guard/`, ADR 0066) |
+| Workbench & automation | [avd-swarm](https://github.com/avd-ops/avd-swarm#readme) | Hosted/local AVD Workbench, triage, and L0–L3 governed automation |
+| Partner tier (dormant) | [avd-liquidware](https://github.com/avd-ops/avd-liquidware#readme) | Dormant optional Liquidware partner tier |
+| Archived references | [avd-hcl](https://github.com/avd-ops/avd-hcl#readme), [avd-second-brain](https://github.com/avd-ops/avd-second-brain#readme) | Archived read-only historical references |
 
-## What you get
+## Architecture at a glance
 
-| Area | What's deployed | Why it matters |
-|------|-----------------|----------------|
-| **Identity** | Session hosts Entra ID-joined and Intune-enrolled; Entra SSO; VM User/Admin Login RBAC; break-glass local admin stored in Key Vault | No AD DS or Entra Domain Services to run; devices managed like every other endpoint |
-| **Profiles** | Premium Azure Files (ZRS) with **Entra Kerberos**, shared-key access disabled, SMB 3.1.1 + AES-256, private endpoint, share RBAC, soft delete, **Azure Backup** | FSLogix without storage keys, domain joins or a management VM |
-| **Session hosts** | Memory-optimized E-series on Premium SSD (sized per workload in the portal), Trusted Launch (Secure Boot + vTPM), encryption at host, zone-spread, Windows 11 24H2 multi-session + M365, AMA + AVD Insights, Guest Configuration | Secure by default; registered and FSLogix-configured **declaratively** by managed Run Commands |
-| **Control plane** | Multiple **workspaces**, **Desktop** and **RemoteApp** application groups, and **Pooled** or **Personal** host pools with per-pool settings, setting templates, **AVD Private Link** (`connection`, `feed`, and `global`), Start VM on Connect, hardened RDP properties, weekday/weekend autoscale | Scale from a single pool to a multi-pool, multi-workspace estate from one template |
-| **Network** | Spoke with **no default outbound access**: NAT Gateway (standalone) or hub firewall (hub-peered, peering created both ways); NSG on the private endpoint subnet; **new or existing Private DNS zones** per zone | Egress is always explicit, and Private Endpoints work in both standalone and hub-and-spoke DNS topologies |
-| **Operations** | Log Analytics, AVD Insights DCR, diagnostics on every resource, alerts (unhealthy hosts, FSLogix errors, connection errors, low disk, low memory, high CPU, Service Health), activity log export | Day-2 visibility from day 1 |
-| **Governance** | Azure Policy guardrails (allowed locations, tag inheritance), Defender for Cloud (Servers P2, Storage, Key Vault), subscription budget | The subscription arrives governed |
-| **Auto shutdown** | An Automation runbook stops the session hosts on a schedule and locks them off when the budget is exceeded (Resume undoes it) | Spend stops when the budget runs out, not at the end of the month |
-| **Delivery** | Strict Bicep linting, PSScriptAnalyzer, shellcheck, PSRule for Azure, subscription what-if on PRs, environment-gated deploy workflow (OIDC) | Changes are reviewed as code and promoted with approvals |
-| **Well-Architected** | PSRule's Well-Architected rules gate every template change; `-WellArchitected` reviews the **deployed** landing zone by pillar (design checks, Advisor, Defender for Cloud, Policy, PSRule on live resources) | Know where a deployment stands against a review, and what the dev settings trade away |
+This repository does **not** ship a competing enterprise AVD hub or session-host Bicep template. It composes pinned upstream deployers and shared control planes through digest-pinned JSON contracts:
 
-Everything is built from pinned [Azure Verified Modules](https://aka.ms/avm).
+| Layer | Responsibility | Owner / Source |
+|---|---|---|
+| **Layer 0** | Deterministic intake, rightsizing, pricing snapshots, and target placement | `avd-assess` schemas + `avd-ops` snapshot bytes |
+| **Layer 1** | Platform / Hub VNet, Firewall, DNS Proxy, Private DNS zones, Ops LAW (`C37`) | Pinned `Azure/missionlz` (MIT) or brownfield Hub |
+| **Layer 2** | Subscription-scoped AVD spoke (`deploy-config/v2` -> `federalavd-handoff/v1`) | Pinned `Azure/FederalAVD` (MIT) |
+| **Layer 3** | Shared control planes and Windows 365 (`planes/entra`, `planes/intune`, `planes/m365`, `planes/security`, `planes/platform`, `planes/power-platform`, optional `planes/networking` for `anc-mini`) | `avd-landing-zone/planes/` |
+| **Layer 4** | Human- and AI-agent front door (`README.md`, `AGENTS.md`, read-only `.claude/skills/`, `.github/prompts/`) | `avd-landing-zone` |
+| **Browser UI** | Sole hosted zero-network paste-back stepper and offline `.zip` bundle | [avd-ops.app/workbench/deploy/](https://avd-ops.app/workbench/deploy/) |
+
+Every deployment declares a single mutually exclusive `networkOwner` (`missionlz | brownfield | anc-mini | microsoft-hosted`) and one mutually exclusive cloud profile (`commercial`, dual-pin `w365-gcc`, or strict `usgov-gcch`). Secret and Top Secret rows fail closed with `"not publicly documented — verify with Microsoft account team"`.
+
+## Read-only AI skills and trust model
+
+Repo-native skills and prompts under `.claude/skills/` and `.github/prompts/` are **strictly read-only** and emit inert JSON or operator checklists only. A CI check (`scripts/ci/check_skill_safety.py`) blocks `Invoke-*`, `az deployment`, `Connect-MgGraph`, and `planes/` mutator references inside skill and prompt files.
+
+- **No autonomous mutations or spend:** Humans execute deployment commands directly in a local `pwsh 7` terminal or Azure Cloud Shell after deterministic validation, `-WhatIf`, `written-cost-estimate/v2`, and interactive `go batch <id> $<total> <estimate-sha256>`.
+- **Security plane isolation:** `planes/security/` (deterministic L1 containment, ADR 0047) is excluded from agent skills and MCP tooling; it is operated strictly through its own human runbook.
+- **Single hosted browser UI:** Use [`https://avd-ops.app/workbench/deploy/`](https://avd-ops.app/workbench/deploy/). The legacy `site/portal/` page now serves a static `no-referrer` link-only retirement notice with zero auto-redirect or query/hash forwarding.
 
 ## Quick start
 
-**Easiest path: the [deployment portal](https://deploy.avd-ops.dev/portal/).** It picks the closest region by measuring latency from your browser, configures multiple workspaces, application groups, and host pools with per-pool settings and setting templates (plus AVD Private Link and new or existing Private DNS zones), sizes and prices the pools at Azure list prices for the region, gives you each command to paste into Cloud Shell, and reads the output you paste back to tell you what to run next, all the way to signing in. Pasted output never leaves your browser. If you get stuck, **Report a problem** turns the output into a GitHub issue, with private details removed in your browser first.
+1. **Hosted browser stepper (zero network):** Open [`https://avd-ops.app/workbench/deploy/`](https://avd-ops.app/workbench/deploy/) to configure your Hub/Spoke contract, review pricing, and copy commands to run in your own shell.
+2. **Read-only AI planning skills:** Use `.claude/skills/avd-deploy-plan/`, `.claude/skills/win365-readiness/`, or `.claude/skills/landing-zone-teardown-review/` (or the matching `.github/prompts/*.prompt.md` files) to draft inert contracts and preflight checklists.
+3. **Control-plane overlays (`planes/`):** Each folder under `planes/` (`entra/`, `intune/`, `m365/`, `networking/`, `platform/`, `power-platform/`, `security/`) is self-contained with its own README, contracts, and tests.
 
-Prerequisites (details in [`docs/deploy.md`](docs/deploy.md)):
-- A **dedicated subscription** where you are Owner, plus Azure CLI â‰¥ 2.65.
-- Two Entra ID security groups: AVD users and AVD admins.
-- Intune licensing in the tenant (or set `enrollInIntune = false`).
-- vCPU quota for the session host size in your region.
+## Legacy root Bicep archive, teardown, and budget shutdown
 
-```bash
-az login && az account set --subscription "<subscription-id>"
+Wave 1 removed competing root `bicep/main.bicep`, `bicep/modules/`, `bicep/demo/main.bicep`, root `parameters/{dev,lab,prod,test}.bicepparam`, and duplicate PSRule/AVM workflow steps from `master`. Full history stays immutable in the annotated archive tag **`v1.2.1-legacy-bicep`**.
 
-# Preflight first (Cloud Shell, PowerShell): repeat until clean; -Fix registers providers,
-# creates the groups and the AVD service principal
-# (-Location <region> checks another region than the file's default, northcentralus)
-pwsh ./scripts/ops/Test-AvdLandingZoneReadiness.ps1 -PreDeployment -ParameterFile parameters/dev.bicepparam \
-  -UsersGroup "AVD Users" -AdminsGroup "AVD Admins"
+If you still operate a legacy root-Bicep deployment and need teardown or budget-shutdown guidance:
 
-# What-if (-l is the region the landing zone is deployed to)
-./scripts/deploy/deploy.sh -p parameters/dev.bicepparam -l northcentralus \
-  --users-group "AVD Users" --admins-group "AVD Admins" --what-if
-
-# Deploy (â‰ˆ30-45 min the first time)
-./scripts/deploy/deploy.sh -p parameters/dev.bicepparam -l northcentralus \
-  --users-group "AVD Users" --admins-group "AVD Admins"
-```
-
-Then finish the three one-time tenant steps (admin consent for the storage account's Entra app, a Conditional Access exclusion, and NTFS hardening) from Azure Cloud Shell. The preflight checks them and `-Fix` applies them:
-
-```powershell
-./scripts/ops/Test-AvdLandingZoneReadiness.ps1 -NamePrefix avdlz -Environment dev -Fix
-./scripts/ops/Deploy-AvdDemo.ps1 -NamePrefix avdlz -Environment dev -TestUserUpn you@contoso.com   # optional demo + sign-in validation
-```
-
-See [`docs/operations.md`](docs/operations.md). Users in the AVD Users group can then sign in through the Windows App.
+- **Teardown steps:** [`docs/deploy.md#8-teardown`](docs/deploy.md#8-teardown)
+- **Cleanup & sole-copy guard (`Remove-AvdDemo.ps1 -IncludeLandingZone -DiscardLastCopy`):** [`docs/operations.md#cleanup`](docs/operations.md#cleanup)
+- **Auto-shutdown & budget lock/resume (`scripts/automation/Invoke-AvdPowerAction.ps1`):** [`docs/operations.md#auto-shutdown`](docs/operations.md#auto-shutdown)
+- **Teardown gotchas (soft-delete, budget start dates, residual cleanup):** [`docs/gotchas.md#teardown`](docs/gotchas.md#teardown)
 
 ## Repo layout
 
-The repo is split by who it is for. **If you only want to deploy and run the landing zone, you need the top-level folders `bicep/`, `parameters/`, `scripts/`, `contracts/` and `docs/`**, which is exactly what the zip on each [release](releases/README.md) holds. `site/` is the website and `build/` is how the project itself is built and tested.
-
 ```
 avd-landing-zone/
-â”œâ”€â”€ bicep/                         # what you deploy
-â”‚   â”œâ”€â”€ main.bicep                 # subscription-scope orchestration
-â”‚   â”œâ”€â”€ demo/main.bicep            # demo host pool inside a deployed landing zone
-â”‚   â”œâ”€â”€ portal/                    # optional: your own copy of the deployment portal (Static Web Apps or storage)
-â”‚   â”œâ”€â”€ images/                    # golden image gallery and monthly build
-â”‚   â””â”€â”€ modules/                   # governance, monitoring, network, privateDns, keyVault,
-â”‚                                  # storage, backup, controlPlane, sessionHosts, autoShutdown
-â”œâ”€â”€ bicepconfig.json               # linter: security rules are errors
-â”œâ”€â”€ parameters/                    # dev, test, prod, images: tenant values come from environment variables
-â”œâ”€â”€ scripts/
-â”‚   â”œâ”€â”€ deploy/deploy.sh           # providers, features, lookups, deploy
-â”‚   â”œâ”€â”€ ops/                       # Cloud Shell: preflight (-Fix), demo deploy + validation, cleanup, image build
-â”‚   â”œâ”€â”€ automation/                # auto shutdown runbook
-â”‚   â”œâ”€â”€ image/                     # golden image customization steps
-â”‚   â””â”€â”€ sessionhost/               # embedded into Run Commands at compile time
-â”œâ”€â”€ contracts/                     # vendored avd-second-brain contracts the scripts read
-â”œâ”€â”€ docs/                          # how to deploy, operate and understand it
-â”œâ”€â”€ releases/                      # how to get a released version, and each release's notes
-â”‚
-â”œâ”€â”€ site/                          # the website (GitHub Pages, .github/workflows/pages.yml)
-â”‚   â”œâ”€â”€ index.html, family/        # redirects to the avd-ops site (avd-ops.dev)
-â”‚   â”œâ”€â”€ portal/                    # the deployment portal
-â”‚   â””â”€â”€ region-latency/
-â”‚
-â”œâ”€â”€ build/                         # how the project is built: not needed to use it
-â”‚   â”œâ”€â”€ tests/                     # Pester unit tests, offline scenarios, template guards; portal tests
-â”‚   â”œâ”€â”€ lessons/                   # what real runs taught, each with its guard
-â”‚   â”œâ”€â”€ decisions/                 # why things are the way they are
-â”‚   â””â”€â”€ specs/                     # design specs and their red-team reviews
-â”œâ”€â”€ scripts/kb/                    # knowledge capture and handoff hooks (left out of releases)
-â”œâ”€â”€ ps-rule.yaml, .ps-rule/        # PSRule for Azure (CI, and the -WellArchitected review)
-â””â”€â”€ .github/workflows/             # validate, deploy, image-build, pages, secret-scan, lanes
+├── planes/                        # self-contained control-plane & Windows 365 overlays
+│   ├── entra/                     # security groups, Report-Only CA baselines, Entra Kerberos
+│   ├── intune/                    # assignment filters, Settings Catalog, Windows 365 Graph
+│   ├── m365/                      # OneDrive KFM, Teams VDI, M365 Apps baselines
+│   ├── networking/                # optional minimal ANC spoke (only when networkOwner=anc-mini)
+│   ├── platform/                  # optional serverless alert paging (ADR 0040)
+│   ├── power-platform/            # optional day-2 environments & DLP baselines
+│   └── security/                  # opt-in L1 containment (ADR 0047, separate human runbook)
+├── .claude/skills/                # read-only agent skills (CI-checked by check_skill_safety.py)
+├── .github/prompts/               # read-only Copilot prompt files (CI-checked)
+├── contracts/                     # pinned contract manifests and schemas
+├── bicep/                         # remaining non-competing templates (images/, bootstrap/, portal/)
+│                                  # Note: bicep/recorder/ is frozen under ADR 0066 superseded_paths
+├── parameters/                    # images.bicepparam, images-build.bicepparam
+├── scripts/
+│   ├── ci/check_skill_safety.py   # stdlib CI guard banning mutators in skills/prompts
+│   ├── deploy/                    # deploy helpers and control-plane orchestrator
+│   ├── ops/                       # ops utilities + shared redaction (redact.mjs, redact-core.cjs)
+│   ├── automation/                # legacy auto-shutdown runbook (Invoke-AvdPowerAction.ps1)
+│   ├── image/                     # golden image customization steps
+│   └── sessionhost/               # host configuration helpers
+├── docs/                          # architecture, legacy teardown/budget docs, and reference pages
+├── site/                          # static retirement notices & avd-ops.dev family redirects
+│   └── portal/index.html          # static no-referrer link-only notice -> avd-ops.app/workbench/deploy/
+├── build/                         # Pester, Node, and Python CI tests; decisions, lessons, specs
+└── .github/workflows/             # hygiene, validate, planes, pages, docs, secret-scan, security
 ```
 
 ## Documentation
 
-**Using it**
-
-- [`docs/design-decisions.md`](docs/design-decisions.md): the opinions this repo takes and how it compares with the LZA
-- [`docs/architecture.md`](docs/architecture.md): resource layout, traffic flows, identity and RBAC model
-- [`docs/deploy.md`](docs/deploy.md): prerequisites, deployment, post-deployment steps, scaling out, teardown
-- [`docs/operations.md`](docs/operations.md): preflight with fix mode, Well-Architected review, demo host pool with sign-in validation, cleanup
-- [`docs/images.md`](docs/images.md): golden images, step 1: setting up and running the monthly image build
-- [Deployment portal](https://deploy.avd-ops.dev/portal/) ([how it works](site/portal/README.md)): region by latency, then the next command from each pasted Cloud Shell output; or [publish your own copy](docs/operations.md#your-own-copy-of-the-portal-optional) into your subscription
-- [`docs/demo.md`](docs/demo.md): a live demo in a 30-minute slot (dev built the night before, test deployed live beside it)
-- [avd-ops site](https://avd-ops.dev/) ([source](https://github.com/avd-ops/avd-ops)): one page for this repo and its four siblings (avd-current-state, avd-swarm, avd-second-brain, avd-liquidware) and how they fit together
-- [`docs/ci.md`](docs/ci.md): validation and deployment pipelines, OIDC setup
-- [`docs/gotchas.md`](docs/gotchas.md): the things that bite
-- [`docs/out-of-scope.md`](docs/out-of-scope.md): what this repo does not do
-- [`docs/setup-azure-account.md`](docs/setup-azure-account.md): starting from zero on a personal card (lab use)
-- [`CHANGELOG.md`](CHANGELOG.md): what changed, from each merged PR's `Changelog:` line
-- [`releases/`](releases/README.md): released versions and how to pin one
-- [avd-second-brain](https://github.com/avd-ops/avd-second-brain): the second brain for the whole AVD lifecycle, shared with avd-current-state and the assessment project. Its [operations spec](https://github.com/avd-ops/avd-second-brain/blob/main/docs/operations-spec.md) is this landing zone's self-healing, self-learning brain (moved there; the runtime still deploys from here). What this repo exchanges with it: [`docs/second-brain.md`](docs/second-brain.md)
-
-**Building it**
-
-- [`build/lessons`](build/lessons/README.md): what real deployments taught, each with the guard that now catches it
-- [`build/decisions`](build/decisions/README.md): the choices that shape the repo, and why
-- [`build/specs/image-pipeline-spec.md`](build/specs/image-pipeline-spec.md): proposed spec for a golden image pipeline (Azure Image Builder â†’ Compute Gallery) and blue/green host rotation
-- [`build/specs/verify-access-spec.md`](build/specs/verify-access-spec.md): verifying access from the operator's device
-- [`build/specs/rebuild-spec.md`](build/specs/rebuild-spec.md): one prompt to rebuild this from an empty repo, with the protocol to count the prompts it takes
+- [`avd-ops` ADR 0078](https://github.com/avd-ops/avd-ops/blob/main/docs/knowledge/decisions/0078-reframe-avd-landing-zone-as-ai-assisted-avd-win365-front-door.md) and [Reframe Specification](https://github.com/avd-ops/avd-ops/blob/main/docs/avd-landing-zone-reframe-spec.md)
+- [`avd-ops` Knowledge Base](https://github.com/avd-ops/avd-ops/tree/main/docs/knowledge) (shared operational KB; `avd-second-brain` is archived)
+- [`docs/deploy.md`](docs/deploy.md), [`docs/operations.md`](docs/operations.md), [`docs/gotchas.md`](docs/gotchas.md): legacy deployment, teardown, and budget-shutdown guidance
+- [`docs/architecture.md`](docs/architecture.md), [`docs/design-decisions.md`](docs/design-decisions.md), [`docs/threat-model.md`](docs/threat-model.md), [`docs/out-of-scope.md`](docs/out-of-scope.md)
+- [`docs/images.md`](docs/images.md), [`docs/ci.md`](docs/ci.md), [`CHANGELOG.md`](CHANGELOG.md), [`releases/`](releases/README.md)
+- [`build/lessons`](build/lessons/README.md), [`build/decisions`](build/decisions/README.md)
 
 ## Entry points
 
-Each links its reference page, generated from the script's help or the template's `@description`s by the second brain's [Update-BrainDocs.ps1](https://github.com/avd-ops/avd-second-brain/blob/main/scripts/Update-BrainDocs.ps1). Edit the help, not the page.
+Script reference pages live under `docs/reference/` (generated from each script's comment-based help). Edit the script help, not the generated Markdown.
 
 <!-- generated:entry-points begin -->
 <!-- Generated by scripts/Update-BrainDocs.ps1. Do not edit between the markers; edit the source and regenerate. -->
@@ -218,4 +174,4 @@ Before you open one, read [CONTRIBUTING.md](CONTRIBUTING.md) and run the checks 
 
 [MIT](LICENSE). The software is provided "as is", without warranty of any kind, and the authors are not liable for any claim, damages or other liability arising from its use, including Azure charges and changes it makes to your subscription or tenant.
 
-This is a personal research and learning project. It is not affiliated with, endorsed by or supported by my employer, and it is not an official Microsoft product. Azure, Microsoft Entra, Intune and FSLogix are trademarks of Microsoft. It is not intended for production use.
+This is a community research project. Use at your own risk. No warranty. It is not affiliated with, endorsed by or supported by my employer, and it is not an official Microsoft product. Azure, Microsoft Entra, Intune, Windows 365, and FSLogix are trademarks of Microsoft.

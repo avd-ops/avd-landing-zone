@@ -1,46 +1,45 @@
-# avd-landing-zone: Maintenance-mode AVD landing zone and control-plane overlays
+# avd-landing-zone: AI-assisted AVD and Windows 365 landing-zone front door
 
-> Maintenance-mode cloud-native Azure Virtual Desktop Bicep landing zone, Cloud Shell lab harness, legacy deployment portal, and optional non-Azure control-plane overlays (`planes/`).
+> Active orchestration front door composing pinned `Azure/missionlz` (`C37`), `Azure/FederalAVD` (`deploy-config/v2`), and non-Azure control-plane overlays (`planes/`) via contracts.
 
-Part of [avd-ops](https://avd-ops.dev/), the open toolkit for Azure Virtual Desktop. Personal community research project, provided "as is" under the MIT License without warranty of any kind, not for production use, and not affiliated with, endorsed by, or supported by the author's employer or Microsoft.
+Part of [avd-ops](https://avd-ops.dev/), the open toolkit for Azure Virtual Desktop. Community research project. Use at your own risk. No warranty. Provided "as is" under the MIT License; not affiliated with, endorsed by, or supported by the author's employer or Microsoft.
 
-**Status (ADR 0053):** This repository is in **maintenance mode**. [`Azure/FederalAVD`](https://github.com/Azure/FederalAVD) is now the default upstream greenfield Bicep deployer for `avd-ops` (served via the `https://avd-ops.app/deploy/` stepper). `avd-landing-zone` remains maintained for lab validation, its legacy deployment portal, and optional non-Azure `planes/` overlays (`entra`, `intune`, `m365`, `power-platform`, and `security`).
+**Status (ADR 0078):** `avd-landing-zone` is **active** in `avd-ops/lifecycle.json`. Competing root Bicep (`bicep/main.bicep`, `bicep/modules/`, `bicep/demo/main.bicep`, root `parameters/{dev,lab,prod,test}.bicepparam`) and the legacy `site/portal/` wizard have been retired (archived at annotated tag `v1.2.1-legacy-bicep`). The sole hosted browser deployment UI is `https://avd-ops.app/workbench/deploy/`. Sandbox runner and fleet orchestration (`scripts/runner/` and `infra/guard/`) stay in `avd-benchmark` per ADR 0066.
 
-## Documentation
+## Read-only agent skills and prompts
 
-- [README](README.md): Overview, maintenance-mode notice, quick start, repo layout, and entry points
-- [Architecture](docs/architecture.md): Subscription layout, traffic flows, identity, and RBAC model
-- [Deploy guide](docs/deploy.md): Prerequisites, Bicep deployment, post-deployment steps, scaling, and teardown
-- [Design decisions](docs/design-decisions.md): Opinionated design choices and comparison with Microsoft LZA and `Azure/FederalAVD`
-- [Operations guide](docs/operations.md): Cloud Shell preflight (`-Fix`), demo host pool, Well-Architected review, and cleanup
-- [Sandbox runs](docs/sandbox-runs.md): Spend-gated Cloud Shell sandbox batches, cost caps, and teardown evidence
-- [Threat model](docs/threat-model.md): Assets, trust boundaries, identities, and tested mitigations
-- [Images guide](docs/images.md): Golden image Compute Gallery and monthly image build workflow
-- [CI guide](docs/ci.md): Validation, PSRule, Pester, and OIDC deployment pipelines
-- [Gotchas](docs/gotchas.md): Real-run findings and platform caveats
-- [Out of scope](docs/out-of-scope.md): Explicit boundaries of this landing zone
-
-## Bicep and deployment scripts
-
-- [Main Bicep template](bicep/main.bicep): Subscription-scope greenfield cloud-native AVD landing zone template
-- [Demo Bicep template](bicep/demo/main.bicep): Demo host pool and session host template inside a deployed landing zone
-- [Images Bicep template](bicep/images/main.bicep): Golden image gallery and Azure Image Builder template
-- [Dev parameter file](parameters/dev.bicepparam): Development environment parameter file (reads placeholder/env values)
-- [Lab parameter file](parameters/lab.bicepparam): Lab environment parameter file
-- [Deploy script](scripts/deploy/deploy.sh): Provider registration, feature checks, lookups, what-if, and deployment wrapper
-- [Readiness preflight](scripts/ops/Test-AvdLandingZoneReadiness.ps1): Pre-deployment and post-deployment Cloud Shell readiness checker (`-Fix`)
+- [AVD deploy plan skill](.claude/skills/avd-deploy-plan/SKILL.md): Read-only MissionLZ + FederalAVD contract planner
+- [Windows 365 readiness skill](.claude/skills/win365-readiness/SKILL.md): Read-only Windows 365 and `win365-handoff/v1` planner
+- [Teardown review skill](.claude/skills/landing-zone-teardown-review/SKILL.md): Read-only teardown and spend-safety reviewer
+- [Plan AVD landing zone prompt](.github/prompts/plan-avd-landing-zone.prompt.md): Copilot ask-mode planning prompt
+- [Plan Windows 365 handoff prompt](.github/prompts/plan-win365-handoff.prompt.md): Copilot ask-mode Windows 365 prompt
+- [Review teardown readiness prompt](.github/prompts/review-teardown-readiness.prompt.md): Copilot ask-mode teardown prompt
 
 ## Control-plane overlays (`planes/`)
 
-- [Entra plane](planes/entra/README.md): Security groups, Conditional Access baselines, and Entra Kerberos overlay
+- [Entra plane](planes/entra/README.md): Security groups, Report-Only Conditional Access baselines, and Entra Kerberos overlay
 - [Intune plane](planes/intune/README.md): Intune policy-as-code, enrollment, assignment filters, and Windows 365 overlay
 - [M365 plane](planes/m365/README.md): OneDrive KFM, Teams VDI, and Microsoft 365 Apps baselines
-- [Networking plane](planes/networking/README.md): Optional Hub VNet, Azure Firewall, Private DNS, and hybrid egress overlays
+- [Networking plane](planes/networking/README.md): Optional minimal ANC spoke (`networkOwner: anc-mini` only)
 - [Platform plane](planes/platform/README.md): Serverless alert paging and platform lock recovery helpers
 - [Power Platform plane](planes/power-platform/README.md): Power Platform DLP baseline and governance overlay
-- [Security plane](planes/security/README.md): AVD security posture, near-zero SIEM, and pre-authorized L1 containment overlay
+- [Security plane](planes/security/README.md): Opt-in L1 containment (ADR 0047, operated via separate human runbook; excluded from skills/MCP)
 
-## Contracts and portal
+## Documentation and legacy archive guidance
+
+- [README](README.md): Overview, ADR 0078 architecture, legacy teardown links, and entry points
+- [Deploy guide](docs/deploy.md): Legacy deployment and teardown steps (`#8-teardown`)
+- [Operations guide](docs/operations.md): Legacy cleanup (`#cleanup`) and budget/auto-shutdown runbook (`#auto-shutdown`)
+- [Gotchas](docs/gotchas.md): Real-run findings and teardown caveats (`#teardown`)
+- [Architecture](docs/architecture.md): Resource layout, traffic flows, identity, and RBAC model
+- [Design decisions](docs/design-decisions.md): Design choices and comparison with Microsoft LZA and `Azure/FederalAVD`
+- [Threat model](docs/threat-model.md): Assets, trust boundaries, identities, and tested mitigations
+- [Images guide](docs/images.md): Golden image Compute Gallery and monthly image build workflow
+- [CI guide](docs/ci.md): Validation, Pester, skill safety, and hygiene pipelines
+- [Out of scope](docs/out-of-scope.md): Explicit boundaries of this repository
+- [avd-ops KB](https://github.com/avd-ops/avd-ops/tree/main/docs/knowledge): Shared operational knowledge base (`avd-second-brain` is archived)
+
+## Contracts, remaining templates, and notices
 
 - [Contract pins](contracts/PINS.json): Pinned contract manifest metadata
 - [Control planes map](contracts/control-planes.json): Multi-plane control-plane registry
@@ -48,9 +47,7 @@ Part of [avd-ops](https://avd-ops.dev/), the open toolkit for Azure Virtual Desk
 - [Fact register](contracts/fact-register.json): Pinned `C15` fact register
 - [Target state schema](contracts/schemas/target-state.schema.json): Target-state manifest schema (`C14`)
 - [Wave plan schema](contracts/schemas/wave-plan.schema.json): Migration wave plan schema
-- [Legacy deployment portal](site/portal/index.html): Static Cloud Shell deployment portal (`avd-ops.github.io/avd-landing-zone/portal/`)
-- [Portal docs](site/portal/README.md): Architecture and offline testing notes for the deployment portal
-- [Contributing](CONTRIBUTING.md): Contribution rules, pre-commit secret scan, and local test suite
-- [Changelog](CHANGELOG.md): Release history and merged change log
-- [Security](SECURITY.md): Security policy and vulnerability reporting
-- [License](LICENSE): MIT License
+- [Images Bicep template](bicep/images/main.bicep): Golden image gallery and Azure Image Builder template
+- [Images parameter file](parameters/images.bicepparam): Images environment parameter file
+- [Legacy portal retirement notice](site/portal/index.html): Static `no-referrer` link-only notice pointing to `https://avd-ops.app/workbench/deploy/`
+- [Contributing](CONTRIBUTING.md), [Changelog](CHANGELOG.md), [Security](SECURITY.md), [License](LICENSE)

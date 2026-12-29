@@ -1,15 +1,15 @@
-// Tests for the portal's issue reports (site/portal/report.js): redaction and the GitHub link.
+// Tests for the shared redaction core (scripts/ops/redact-core.cjs): redaction and GitHub issue links.
 // Run: node --test "build/tests/portal/*.test.mjs"
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const R = require('../../../site/portal/report.js');
-const P = require('../../../site/portal/portal-core.js');
-const root = new URL('../../../', import.meta.url).pathname;
+const R = require('../../../scripts/ops/redact-core.cjs');
+const root = fileURLToPath(new URL('../../../', import.meta.url));
 const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
 const fixtures = readdirSync(new URL('./fixtures/', import.meta.url)).filter((f) => f.endsWith('.txt'));
 
@@ -28,7 +28,6 @@ test('redact: removes every private value in the sample', () => {
 
 test('redact: keeps what diagnosis needs', () => {
   const t = R.redact(fixture('pii-sample.txt')).text;
-  // The portal URL the scripts print is public and stays readable.
   for (const v of ['9cdead84-a844-4324-93f2-b2e6bb768d07', '10.100.2.9', 'privatelink.file.core.windows.net', 'parameters/dev.bicepparam', 'eastus2', 'https://microsoft.com/devicelogin', 'Test-AvdLandingZoneReadiness.ps1', 'https://deploy.avd-ops.dev/portal/'])
     assert.ok(t.includes(v), `lost ${v}`);
 });
@@ -60,36 +59,16 @@ test('redact: running it again finds nothing new and keeps numbering', () => {
   const twice = R.redact(once);
   assert.equal(twice.text, once);
   assert.equal(twice.total, 0);
-  // New values in an edited report are numbered after the old ones.
   assert.match(R.redact(once + '\nalso bob@fabrikam.org').text, /also <email-4>$/);
-});
-
-test('redact: every fixture keeps the analysis the portal made of it', () => {
-  for (const f of fixtures) {
-    const text = fixture(f);
-    const a = P.analyze(text, {}), b = P.analyze(R.redact(text).text, {});
-    assert.equal(b.recognized, a.recognized, f);
-    assert.equal(b.source, a.source, f);
-    assert.equal(b.stage, a.stage, f);
-    assert.equal(b.status, a.status, f);
-    assert.equal(b.step, a.step, f);
-    assert.deepEqual(b.failures.map((x) => x.id || x.check.replace(/<[a-z]+-\d+>/g, '')).length, a.failures.length, f);
-    assert.deepEqual(b.problems.map((x) => x.id), a.problems.map((x) => x.id), f);
-    assert.equal(P.extractStates(R.redact(text).text).filter((s) => s.parseError).length, 0, `${f}: state line no longer parses`);
-  }
 });
 
 test('redact: the committed fixtures have nothing left to find except the placeholder tenant', () => {
   for (const f of fixtures.filter((x) => x !== 'pii-sample.txt')) {
     const r = R.redact(fixture(f));
-    // The real runs were redacted by hand to contoso.com UPNs, placeholder IDs and the default
-    // subscription name; anything else found here is a value that slipped through.
     for (const k of Object.keys(r.counts)) assert.ok(['email', 'id', 'user', 'storage', 'vault', 'subscription'].includes(k), `${f}: found ${k}`);
   }
 });
 
-// A GUID in the templates, parameter files or scripts must be the same in every tenant (a tenant's
-// own IDs come from environment variables), and it must stay readable in a report.
 function walk(dir) {
   return readdirSync(dir).flatMap((n) => { const p = join(dir, n); return statSync(p).isDirectory() ? walk(p) : [p]; });
 }
@@ -98,11 +77,11 @@ test('PUBLIC_IDS lists every GUID in bicep/, parameters/ and scripts/', () => {
   for (const f of ['bicep', 'parameters', 'scripts'].flatMap((d) => walk(join(root, d))))
     for (const m of readFileSync(f, 'utf8').matchAll(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi)) found.add(m[0].toLowerCase());
   const missing = [...found].filter((g) => !R.PUBLIC_IDS.includes(g));
-  assert.deepEqual(missing, [], 'add these to PUBLIC_IDS in site/portal/report.js (only if they are the same in every tenant)');
+  assert.deepEqual(missing, [], 'add these to PUBLIC_IDS in scripts/ops/redact-core.cjs (only if they are the same in every tenant)');
 });
 
 test('buildReport: redacts the description and settings too, and fences the output safely', () => {
-  const analysis = P.analyze(fixture('pii-sample.txt'), {});
+  const analysis = { stage: 'predeploy', status: 'notready', failures: [{ id: 'lz-missing' }], problems: [] };
   const rep = R.buildReport({
     output: fixture('pii-sample.txt') + '\n```\n## not a heading',
     description: 'Jane (jane.doe@fabrikam.com) ran it at Fabrikam HQ',
@@ -115,7 +94,6 @@ test('buildReport: redacts the description and settings too, and fences the outp
   assert.match(rep.body, /- Findings: lz-missing/);
   assert.match(rep.body, /\n````text\n/);
   assert.match(rep.body, /<!-- avdlz-portal-report v1 -->/);
-  assert.match(rep.title, /^Portal: Pre-deployment preflight: Not ready/);
 });
 
 test('buildReport: works without pasted output', () => {
@@ -143,14 +121,12 @@ test('issueUrl: short reports go whole; long ones keep the start and the state l
 });
 
 test('redact: the launch link IDs and names in a post-deployment state line (decision 0014)', () => {
-  // An adopter's own prefix (the repo default, avdlz, is public and kept).
   const t = R.redact(fixture('state-postdeploy-ready-launch.txt').replace(/avdlz/g, 'fabx')).text;
   for (const v of ['a0a0a0a0-0000-4000-8000-000000000001', 'b0b0b0b0-0000-4000-8000-000000000001', '55555555-5555-5555-5555-555555555555', 'fabx'])
     assert.ok(!t.includes(v), `still contains ${v}`);
   assert.match(t, /"launch":\{"workspaceObjectId":"<id-\d+>"/);
 });
 
-// Run recorder redaction levels (build/specs/run-recorder-spec.md section 5).
 const SECRETS = ['QWERTY123', 'Hunter2', 'Zm9vYmFy', 'AbCdEf123', 'eyJhbGci', 'abcDEF123'];
 
 test('redact: the private level removes secrets and keeps tenant details for the operator', () => {
@@ -167,7 +143,7 @@ test('redact: public after private still removes every private value', () => {
   for (const v of PRIVATE) assert.ok(!r.text.includes(v), `still contains ${v}`);
 });
 
-test('redact.mjs: same result as report.js, and fails closed on bad arguments', async () => {
+test('redact.mjs: same result as redact-core.cjs, and fails closed on bad arguments', async () => {
   const { execFileSync, spawnSync } = await import('node:child_process');
   const cli = join(root, 'scripts/ops/redact.mjs'), sample = join(root, 'build/tests/portal/fixtures/pii-sample.txt');
   for (const level of ['private', 'public']) {
@@ -178,17 +154,15 @@ test('redact.mjs: same result as report.js, and fails closed on bad arguments', 
   assert.equal(spawnSync('node', [cli, '--level', 'public', '--in', join(root, 'no-such-file')]).status, 1);
 });
 
-test('maskSecrets: hides only the secrets, keeps what the analysis reads, and is idempotent', () => {
+test('maskSecrets: hides only the secrets, keeps what diagnosis reads, and is idempotent', () => {
   const sample = fixture('pii-sample.txt');
   const m = R.maskSecrets(sample);
   for (const v of ['QWERTY123', 'Hunter2', 'eyJhbGci', 'swadeploy0a1b2c3d4e5f60718293a4b5c6d7e8f9', '9f8e7d6c5b4a39281706f5e4d3c2b1a0swa']) assert.ok(!m.text.includes(v), `still shows ${v}`);
-  // IDs, names and the state line stay: the portal needs them to work out the next step.
   for (const v of ['3f2a1b4c-1111-2222-3333-444455556666', 'Fabrikam AVD Users', '"namePrefix":"fab"', '<<<AVDLZ-STATE']) assert.ok(m.text.includes(v), `lost ${v}`);
   assert.ok(m.count >= 5);
   const again = R.maskSecrets(m.text);
   assert.equal(again.text, m.text);
   assert.equal(again.count, 0);
-  // redact() still counts the secrets it found.
   assert.equal(R.redact(sample).counts.secret, m.count);
 });
 

@@ -1,6 +1,6 @@
 name: validate
 
-# Static checks on every PR and on master; subscription what-if when enabled.
+# Static checks on every PR and on master.
 # Nothing here deploys.
 on:
   pull_request:
@@ -10,13 +10,12 @@ on:
       - 'scripts/**'
       - 'build/tests/**'
       - '.claude/hooks/**'
+      - '.claude/skills/**'
+      - '.github/prompts/**'
       - '.githooks/**'
       - 'site/**'
       - 'PSScriptAnalyzerSettings.psd1'
       - 'bicepconfig.json'
-      - 'ps-rule.yaml'
-      - '.ps-rule/**'
-      - 'build/snapshot-diff.sh'
       - '.github/workflows/validate.yml'
       - '.github/workflows/image-build.yml'
   push:
@@ -28,13 +27,12 @@ on:
       - 'scripts/**'
       - 'build/tests/**'
       - '.claude/hooks/**'
+      - '.claude/skills/**'
+      - '.github/prompts/**'
       - '.githooks/**'
       - 'site/**'
       - 'PSScriptAnalyzerSettings.psd1'
       - 'bicepconfig.json'
-      - 'ps-rule.yaml'
-      - '.ps-rule/**'
-      - 'build/snapshot-diff.sh'
       - '.github/workflows/validate.yml'
       - '.github/workflows/image-build.yml'
   workflow_dispatch:
@@ -42,24 +40,20 @@ on:
 permissions:
   contents: read
 
-# Placeholder identity values so the .bicepparam files compile offline.
+# Placeholder identity values so remaining .bicepparam files compile offline.
 env:
   AVD_USERS_GROUP_ID: 00000000-0000-0000-0000-000000000001
   AVD_ADMINS_GROUP_ID: 00000000-0000-0000-0000-000000000002
   AVD_SERVICE_PRINCIPAL_ID: 00000000-0000-0000-0000-000000000003
   AVD_LOCAL_ADMIN_PASSWORD: Placeholder-only-for-build-1!
-  # Tool versions, pinned so a new release can't change a result without a PR. A bump is a
-  # PR that runs every job on the new version. Template.Tests.ps1 checks the session hook and
-  # the live PSRule review (AvdLandingZone.psm1) use the same versions.
+  # Tool versions, pinned so a new release can't change a result without a PR.
   BICEP_VERSION: v0.48.1
-  PSRULE_VERSION: 2.9.0
-  PSRULE_AZURE_VERSION: 1.47.0
   PSSCRIPTANALYZER_VERSION: 1.25.0
   PESTER_VERSION: 6.2.0
 
 jobs:
   bicep:
-    name: Bicep lint + build
+    name: Bicep lint + build (remaining templates)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,32 +63,42 @@ jobs:
       - name: Install Bicep
         run: az bicep install --version "$BICEP_VERSION" && az bicep version
 
-      # bicepconfig.json promotes the security-relevant linter rules to errors. Bicep exits 0
-      # on warnings, and some compiler warnings (BCP245: a resource type that can't be
-      # deployed, BCP037: a property ARM will reject) only show up at deploy time, so any
-      # diagnostic at all fails the step. SARIF keeps az CLI's own notices out of the count.
+      # bicepconfig.json promotes security-relevant linter rules to errors. Any diagnostic fails the step.
       - name: Lint (warnings fail)
-        shell: bash # -eo pipefail: a lint that fails with no output must fail the step, not read as clean
+        shell: bash
         run: |
           failed=0
-          for f in bicep/main.bicep bicep/demo/main.bicep bicep/images/main.bicep bicep/images/build.bicep bicep/recorder/main.bicep bicep/portal/main.bicep parameters/*.bicepparam; do
+          for f in bicep/images/main.bicep bicep/images/build.bicep bicep/recorder/main.bicep bicep/portal/main.bicep parameters/images.bicepparam parameters/images-build.bicepparam; do
             results=$(az bicep lint --file "$f" --diagnostics-format sarif | jq -r '.runs[].results[] | "\(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine) \(.level // "warning") \(.ruleId): \(.message.text)"')
             if [ -n "$results" ]; then echo "$f"; echo "$results"; failed=1; else echo "$f: clean"; fi
           done
           exit "$failed"
 
-      - name: Build template and parameter files
+      - name: Build remaining templates and parameter files
         run: |
-          az bicep build --file bicep/main.bicep --stdout > /dev/null
-          az bicep build --file bicep/demo/main.bicep --stdout > /dev/null
           az bicep build --file bicep/images/main.bicep --stdout > /dev/null
           az bicep build --file bicep/images/build.bicep --stdout > /dev/null
           az bicep build --file bicep/recorder/main.bicep --stdout > /dev/null
           az bicep build --file bicep/portal/main.bicep --stdout > /dev/null
-          for f in parameters/*.bicepparam; do
+          for f in parameters/images.bicepparam parameters/images-build.bicepparam; do
             echo "build-params $f"
             az bicep build-params --file "$f" --stdout > /dev/null
           done
+
+  skill-safety:
+    name: Read-only skill and prompt safety
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Check skills and prompts
+        run: |
+          python3 scripts/ci/check_skill_safety.py
+          python3 -m unittest discover -s build/tests/ci -v
 
   scripts:
     name: Script analysis + tests
@@ -111,15 +115,12 @@ jobs:
           Install-Module PSScriptAnalyzer -RequiredVersion $env:PSSCRIPTANALYZER_VERSION -Scope CurrentUser -Force
           Import-Module PSScriptAnalyzer -RequiredVersion $env:PSSCRIPTANALYZER_VERSION
           Invoke-ScriptAnalyzer -Path scripts -Recurse -Settings ./PSScriptAnalyzerSettings.psd1 -EnableExit
-          # Runs anywhere (avd-ops docs/run-anywhere.md): operator scripts on PowerShell 7 everywhere,
-          # the scripts that run inside Azure on Windows PowerShell 5.1.
           $inAzure = 'scripts/image', 'scripts/sessionhost', 'scripts/ops/host', 'scripts/automation', 'scripts/jumpbox'
           foreach ($f in Get-ChildItem scripts/ops -Recurse -File -Include *.ps1, *.psm1 | Where-Object { $_.FullName -notmatch '[\\/]host[\\/]' }) {
             Invoke-ScriptAnalyzer -Path $f.FullName -Settings ./build/analyzer/Portable.psd1 -EnableExit
           }
           foreach ($p in $inAzure) { Invoke-ScriptAnalyzer -Path $p -Recurse -Settings ./build/analyzer/WindowsPowerShell.psd1 -EnableExit }
 
-      # The offline scenarios and template guards compile the parameter files.
       - name: Install Bicep
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
@@ -128,8 +129,6 @@ jobs:
           "$RUNNER_TEMP/bin/bicep" --version
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
-      # Unit tests, offline end-to-end scenarios (build/tests/offline) and template guards.
-      # Each one encodes a lesson from a real run: see build/lessons.
       - name: Pester
         shell: pwsh
         run: |
@@ -138,11 +137,8 @@ jobs:
           Invoke-Pester -Path ./build/tests -CI -Output Detailed
 
       - name: shellcheck (deploy script, session hook, pre-commit hook)
-        run: shellcheck scripts/deploy/deploy.sh .claude/hooks/session-start.sh .githooks/pre-commit build/snapshot-diff.sh
+        run: shellcheck scripts/deploy/deploy.sh .claude/hooks/session-start.sh .githooks/pre-commit
 
-  # Runs anywhere (avd-ops docs/run-anywhere.md, decision 0006): the whole Pester suite (unit tests,
-  # offline scenarios, template guards) in Git Bash on Windows. The macOS run moves to release.yml
-  # (runs on v* release tags and workflow_dispatch instead of every PR).
   tests-other-os:
     name: Tests on ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -163,7 +159,6 @@ jobs:
         run: |
           $bin = Join-Path $env:RUNNER_TEMP 'bin'
           New-Item -ItemType Directory -Path $bin -Force | Out-Null
-          # Git Bash first on PATH, so scripts that call bash (host rotation) get it rather than WSL.
           $bash = "$env:ProgramFiles\Git\bin\bash.exe"
           "$env:ProgramFiles\Git\bin" >> $env:GITHUB_PATH
           $bicep = Join-Path $bin 'bicep.exe'
@@ -181,7 +176,7 @@ jobs:
           Invoke-Pester -Path ./build/tests -CI -Output Detailed
 
   portal:
-    name: Deployment portal tests
+    name: Static site, redaction, and workflow tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -190,128 +185,5 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      # The portal engine against real Cloud Shell output and the scripts' state lines,
-      # plus a guard that its commands only use parameters the scripts define, and the
-      # image build's issue step (build/tests/workflows).
       - name: node --test
         run: node --test "build/tests/portal/*.test.mjs" "build/tests/workflows/*.test.mjs"
-
-  portal-browser:
-    name: Deployment portal in a browser
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-      # Resume and Record this run on a desktop (light) and a phone (dark), in Chromium.
-      - name: Install Playwright and Chromium
-        run: |
-          npm install --no-save --no-package-lock playwright@1.56.1
-          npx playwright install --with-deps chromium
-      - name: node --test (browser)
-        run: node --test "build/tests/portal/browser/*.test.mjs"
-
-  psrule:
-    name: PSRule for Azure (Well-Architected)
-    runs-on: ubuntu-latest
-    needs: bicep
-    # A gate: every finding is either fixed or suppressed with a written
-    # justification in .ps-rule/Suppressions.Rule.yaml.
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # Install the standalone Bicep CLI at a fixed path and point PSRule at it.
-      # Relying on az/PATH discovery was intermittent and silently skipped a
-      # whole parameter file.
-      - name: Install Bicep
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/bicep" "https://github.com/Azure/bicep/releases/download/$BICEP_VERSION/bicep-linux-x64"
-          chmod +x "$RUNNER_TEMP/bicep"
-          "$RUNNER_TEMP/bicep" --version
-          echo "PSRULE_AZURE_BICEP_PATH=$RUNNER_TEMP/bicep" >> "$GITHUB_ENV"
-
-      # Pinned modules installed here, not by the ps-rule action (which takes the latest rules
-      # module), so CI and the live -WellArchitected review run the same rules. ps-rule.yaml
-      # limits input to the parameter files and .ps-rule/ holds the suppressions.
-      - name: Analyze
-        shell: pwsh
-        run: |
-          Set-PSRepository PSGallery -InstallationPolicy Trusted
-          Install-Module PSRule -RequiredVersion $env:PSRULE_VERSION -Scope CurrentUser -Force
-          Install-Module PSRule.Rules.Azure -RequiredVersion $env:PSRULE_AZURE_VERSION -Scope CurrentUser -Force -SkipPublisherCheck
-          Import-Module PSRule -RequiredVersion $env:PSRULE_VERSION
-          Import-Module PSRule.Rules.Azure -RequiredVersion $env:PSRULE_AZURE_VERSION
-          New-Item -ItemType Directory -Force -Path reports | Out-Null
-          try {
-            Assert-PSRule -Format File -InputPath . -Module PSRule.Rules.Azure -OutputFormat Markdown -OutputPath reports/ps-rule.md -ErrorAction Stop
-          }
-          finally {
-            if (Test-Path reports/ps-rule.md) { Get-Content reports/ps-rule.md | Add-Content $env:GITHUB_STEP_SUMMARY }
-          }
-
-  snapshot:
-    name: Offline what-if (bicep snapshot)
-    runs-on: ubuntu-latest
-    needs: bicep
-    # The resources each parameter file would deploy, compared with the base branch, in the
-    # job summary. No Azure sign-in. Advisory: a difference is information, not a failure.
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Install Bicep
-        run: |
-          mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL -o "$RUNNER_TEMP/bin/bicep" "https://github.com/Azure/bicep/releases/download/$BICEP_VERSION/bicep-linux-x64"
-          chmod +x "$RUNNER_TEMP/bin/bicep"
-          "$RUNNER_TEMP/bin/bicep" --version
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-
-      - name: Compare with base
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          base="$BASE_SHA"
-          if [ -z "$base" ] || [ "$base" = 0000000000000000000000000000000000000000 ]; then base=HEAD~1; fi
-          build/snapshot-diff.sh "$base" "$GITHUB_STEP_SUMMARY"
-
-  what-if:
-    name: Subscription what-if (dev)
-    runs-on: ubuntu-latest
-    needs: bicep
-    # Opt-in: set repo variable AZURE_WHATIF_ENABLED=true. See docs/ci.md.
-    if: ${{ vars.AZURE_WHATIF_ENABLED == 'true' }}
-    permissions:
-      contents: read
-      id-token: write
-    env:
-      AVD_USERS_GROUP_ID: ${{ secrets.AVD_USERS_GROUP_ID }}
-      AVD_ADMINS_GROUP_ID: ${{ secrets.AVD_ADMINS_GROUP_ID }}
-      AVD_SERVICE_PRINCIPAL_ID: ${{ secrets.AVD_SERVICE_PRINCIPAL_ID }}
-      AVD_LOCAL_ADMIN_PASSWORD: ${{ secrets.AVD_LOCAL_ADMIN_PASSWORD || 'WhatIf-placeholder-only-1!' }}
-      AVD_LOCATION: ${{ vars.AZURE_LOCATION }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Azure login (OIDC)
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      - name: What-if
-        run: |
-          az deployment sub what-if \
-            -n "avdlz-whatif-${GITHUB_RUN_ID}" \
-            -l "${{ vars.AZURE_LOCATION }}" \
-            -p parameters/dev.bicepparam

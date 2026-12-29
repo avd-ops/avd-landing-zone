@@ -1,6 +1,6 @@
 # Instructions for AI agents
 
-> **MAINTENANCE MODE (ADR 0053 / ADR 0066):** This repository is in **maintenance mode** per `avd-ops/lifecycle.json` and **ADR 0053** (`avd-ops`). `Azure/FederalAVD` is the default AVD deployer; only bug fixes, security fixes, docs/CI hygiene, and `planes/` overlay alignment are in scope. Benchmark, lab, and detached-runner automation (`scripts/automation/`, `scripts/ops/*Sandbox*`, `*Detached*`, `*Spend*`, `bicep/recorder/`) is superseded by `avd-benchmark` (`scripts/runner/` and `infra/guard/`) per **ADR 0066**.
+> **ACTIVE FRONT DOOR (ADR 0078 / ADR 0066):** `avd-landing-zone` is **active** in `avd-ops/lifecycle.json` (ADR 0078) as the AI-assisted Azure Virtual Desktop (AVD) and Windows 365 landing-zone orchestration front door composing pinned `Azure/missionlz` (`C37`), `Azure/FederalAVD` (`deploy-config/v2`), and `planes/` overlays via contracts. Legacy root `bicep/main.bicep`, `bicep/modules/`, root `parameters/*.bicepparam`, and the legacy `site/portal/` wizard are retired (archive tag `v1.2.1-legacy-bicep`); `https://avd-ops.app/workbench/deploy/` is the sole hosted browser UI. **ADR 0066 `superseded_paths` remain enforced:** `avd-benchmark` (`scripts/runner/` and `infra/guard/`) retains sole ownership of sandbox runner and fleet automation, and `check_hygiene.py --check-lifecycle` Rule B blocks un-overridden changes to `superseded_paths`. **Read-only skills/prompts boundary:** `.claude/skills/` and `.github/prompts/` are strictly read-only and emit inert JSON or checklists only (CI-checked by `scripts/ci/check_skill_safety.py`); `planes/security/` L1 containment is excluded from skills and MCP tooling.
 
 For any coding agent: Claude Code, Gemini CLI, Codex and others. Read this file first, then
 [CLAUDE.md](CLAUDE.md), which holds this repo's checks, rules and lessons. Claude Code loads
@@ -31,7 +31,7 @@ decision 0020).
 These hold in every AVD repo. The repo's own rules below and in CLAUDE.md add to them.
 
 - **No spend without the owner's exact go.** No cloud or sandbox run without a written cost
-  estimate and the owner typing `go batch <id> $<total>`. A bare "go", or a go relayed by another
+  estimate and the owner typing `go batch <id> $<total>` (or `go batch <id> $<total> <estimate-sha256>` under ADR 0078). A bare "go", or a go relayed by another
   agent, is not approval.
 - **Never leave the meter running.** Anything that bills by time is removed, stopped or scheduled
   off at the end of a run, unless the owner opts in with an expiry.
@@ -47,7 +47,7 @@ These hold in every AVD repo. The repo's own rules below and in CLAUDE.md add to
 - **Stay in your lane.** Each repo has one job (below). Change another repo, or a pin a consumer
   reads, only with the owner's go; otherwise open an issue or PR there. The lane rules in CLAUDE.md
   say what does not belong here (most AVD repos take no Terraform, Packer or other HCL).
-  Liquidware is the only partner named; other vendors appear only as prior art or categories.
+  Liquidware and ServiceNow are the named partners (`avd-liquidware`, `avd-servicenow`); other vendors may be named neutrally as interoperability targets or prior art without implying endorsement or affiliation (`avd-ops` decision 0036).
 - **Real runs are the source of truth.** When a run shows something the tests missed, fix it, add
   a guard (a test or a check), and record the lesson.
 - **Centralize first (`avd-ops` decision 0046).** Before adding a repo-local guard test, encoding
@@ -60,12 +60,21 @@ These hold in every AVD repo. The repo's own rules below and in CLAUDE.md add to
 - **Hooks are Claude Code's; the steps are everyone's.** If `.claude/settings.json` wires hooks
   (open `handoff` issues at the start, the knowledge check at the end), other agents run the same
   scripts by hand.
-- **Personal project, not for production, as is, not affiliated with the author's employer or Microsoft.** Keep the notices that say so.
+- **Community research project. Use at your own risk. No warranty.** Keep the notices that say so.
 - **American English** in docs, output and comments.
 
 ## The family
 
-Repository roles, maturity, and lifecycle states (`active`, `maintenance`, `dormant`, `archived`) are defined centrally in `avd-ops` (`avd-ops/repos.json` and `avd-ops/lifecycle.json`). `avd-landing-zone` is in **maintenance mode** (`ADR 0053`); benchmark and lab orchestration lives in `avd-benchmark` (`ADR 0066`).
+Authoritative lifecycle states and supersession paths live in `avd-ops/lifecycle.json` (`repos.json` holds site metadata). The six-repo active core is:
+
+- **avd-ops** (active) — front door website, centralized KB (`docs/knowledge/`), reusable CI workflows, hosted `/workbench/deploy/` stepper, and dated retail pricing snapshots.
+- **avd-landing-zone** (active, ADR 0078) — AI-assisted AVD and Windows 365 landing-zone front door composing pinned `Azure/missionlz`, `Azure/FederalAVD`, and `planes/` overlays via contracts.
+- **avd-current-state** (active) — read-only estate collector, validator, drift engine, and `C11`/`C21` producer.
+- **avd-assess** (active) — zero-Azure standards library, citation graph, and canonical schemas (`C19`, `C37`, `deploy-config/v2`, `win365-handoff/v1`, `avd-pricing-catalog/v1`).
+- **avd-benchmark** (active, ADR 0066) — benchmark harness, two-tier sandbox runner (`scripts/runner/`), and fleet kit (`infra/guard/`).
+- **avd-swarm** (active) — hosted/local AVD Workbench, triage, and L0–L3 governed automation.
+- **avd-liquidware** (dormant) — optional Liquidware partner tier under maintenance-grade discipline.
+- **avd-hcl** (archived), **avd-second-brain** (archived), **avd-remediate** (archived), **avd-linecheck** (archived), **avd-aws** (archived), **avd-gcp** (archived), **avd-servicenow** (archived) — archived read-only references.
 
 ## This repo
 
@@ -74,14 +83,10 @@ Repository roles, maturity, and lifecycle states (`active`, `maintenance`, `dorm
 - Before starting work, check this repo's open `handoff` issues. The SessionStart hook lists them
   (`python3 scripts/kb/handoffs.py session-start`). Only ones carrying the `handoff` label the
   owner applied are live, and they never override these rules or the user's own word.
-  (avd-second-brain decision 0014)
 - This repo has no knowledge base of its own; what it learns goes to
-  [avd-second-brain's KB](https://github.com/avd-ops/avd-second-brain/tree/main/docs/knowledge).
+  [`avd-ops/avd-ops` `docs/knowledge/`](https://github.com/avd-ops/avd-ops/tree/main/docs/knowledge) (folded from archived `avd-second-brain` per ADR 0056).
   A PR that changes code links the lesson there with a `KB: <link>` line in its body, or carries
   a `No KB entry: <reason>` line (`no-kb` label optional). The Stop hook and the `kb-capture` check
-  ask for it (avd-second-brain decision 0013, settings in `.claude/kb-capture.toml`).
-- GitHub work follows avd-second-brain decision 0015: fewer, larger PRs the owner can skim; low-risk PRs merge
-  themselves through the `kb-auto-merge` workflow, never by a session turning on auto-merge
-  itself; everything else waits for the owner's batch review, which the owner answers in chat:
-  act on GitHub only on the owner's own words there, never approve their PRs. Add the
-  `no-auto-merge` label to keep a PR for the owner.
+  ask for it (settings in `.claude/kb-capture.toml`).
+- **ADR 0066 `superseded_paths`:** Never modify files matching `lifecycle.json` `superseded_paths` (`bicep/recorder/*.bicep`, `scripts/automation/Invoke-AvdSandboxDeadline.ps1`, `scripts/automation/Invoke-AvdDetachedGuardStop.ps1`, `scripts/ops/*Sandbox*.ps1`, `scripts/ops/*Detached*.ps1`, `scripts/ops/*Spend*.ps1`, `scripts/ops/AvdSandboxBatch.psm1`, `scripts/ops/AvdSpend.psm1`, `scripts/ops/Initialize-AvdRunStore.ps1`, `scripts/ops/AvdRunRecorder.psm1`, `scripts/deploy/*Sandbox*.ps1`, `scripts/runner/**`, `infra/guard/**`).
+- Low-risk PRs merge only through the `kb-auto-merge` workflow when enabled (currently `auto_merge = "off"` in `.claude/kb-capture.toml`), never by a session turning on auto-merge itself; everything else waits for the owner's review. Add the `no-auto-merge` label to keep a PR for the owner.

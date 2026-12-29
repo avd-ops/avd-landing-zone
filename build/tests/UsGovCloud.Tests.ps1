@@ -131,17 +131,7 @@ Describe 'Offline US Gov Retail Pricing Fallback' {
   }
 }
 
-Describe 'Bicep and Script US Gov Parameters' {
-  It 'exposes cloud and complianceProfile in bicep/main.bicep and modules' {
-    $mainBicep = Get-Content -LiteralPath (Join-Path $script:root 'bicep/main.bicep') -Raw
-    $mainBicep | Should -Match "param cloud string = 'commercial'"
-    $mainBicep | Should -Match "param complianceProfile string ="
-
-    $dnsBicep = Get-Content -LiteralPath (Join-Path $script:root 'bicep/modules/privateDns.bicep') -Raw
-    $dnsBicep | Should -Match 'privatelink\.wvd\.azure\.us'
-    $dnsBicep | Should -Match 'privatelink-global\.wvd\.azure\.us'
-  }
-
+Describe 'Script US Gov Parameters' {
   It 'exposes -Cloud on Connect-AvdLandingZone, Test-AvdLandingZoneReadiness, and Invoke-AvdControlPlanes' {
     (Get-Command (Join-Path $script:root 'scripts/ops/Connect-AvdLandingZone.ps1')).Parameters.ContainsKey('Cloud') | Should -BeTrue
     (Get-Command (Join-Path $script:root 'scripts/ops/Test-AvdLandingZoneReadiness.ps1')).Parameters.ContainsKey('Cloud') | Should -BeTrue
