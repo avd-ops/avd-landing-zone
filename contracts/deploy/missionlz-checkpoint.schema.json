@@ -565,6 +565,21 @@
           "additionalProperties": {
             "$ref": "#/$defs/tagValueSafe"
           }
+        },
+        "usageAssumptions": {
+          "$ref": "#/$defs/usageAssumptionsMap"
+        },
+        "logAnalyticsWorkspaceRetentionInDays": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 730,
+          "default": 30
+        },
+        "networkWatcherFlowLogsRetentionDays": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 365,
+          "default": 30
         }
       }
     },
@@ -768,7 +783,7 @@
     "pausedState": {
       "type": "object",
       "additionalProperties": false,
-      "maxProperties": 20,
+      "maxProperties": 22,
       "required": [
         "pausePhase",
         "isPaused"
@@ -843,6 +858,39 @@
         },
         "forceRationale": {
           "$ref": "#/$defs/safeText"
+        },
+        "continuingUsageMeters": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "meterKey",
+              "name",
+              "unit"
+            ],
+            "properties": {
+              "meterKey": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-zA-Z0-9._:-]{1,64}$"
+              },
+              "name": {
+                "$ref": "#/$defs/safeText"
+              },
+              "unit": {
+                "type": "string",
+                "maxLength": 32,
+                "pattern": "^[a-zA-Z0-9/ -]{1,32}$"
+              },
+              "unitPriceUsd": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100000
+              }
+            }
+          }
         }
       }
     },
@@ -893,8 +941,8 @@
         },
         "goBatchRef": {
           "type": "string",
-          "maxLength": 80,
-          "pattern": "^go batch [A-Za-z0-9._-]+ \\$[0-9]+(?:\\.[0-9]{1,2})?$"
+          "maxLength": 150,
+          "pattern": "^go batch [A-Za-z0-9._-]+ \\$[0-9]+(?:\\.[0-9]{1,2})?(?: [0-9a-f]{64})?$"
         },
         "standingMonthlyUsd": {
           "type": "number",
@@ -962,6 +1010,76 @@
           "type": "number",
           "minimum": 0,
           "maximum": 100000
+        }
+      }
+    },
+    "usageAssumptionsMap": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 16,
+      "properties": {
+        "privateEndpointDataProcessedGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "privateDnsQueryCount": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "diagStorageGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "firewallDataGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "nvaDataProcessedGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "sentinelDataGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "dcrDropProcessingGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "logAnalyticsExtendedRetentionGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "logAnalyticsBasicAuxQueryGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "flowLogsGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "networkInterAzEgressGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "natGatewayDataProcessedGb": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "trafficAnalytics10Min": {
+          "type": "boolean"
         }
       }
     }

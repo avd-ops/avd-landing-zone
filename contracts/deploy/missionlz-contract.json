@@ -1154,6 +1154,214 @@
       },
       "minFloorUsd": 10.0,
       "note": "128 GiB Premium SSD P10 managed disk (ADDS data disks and CMK OS disk burst)"
+    },
+    {
+      "meterKey": "nva:DataProcessedPremium",
+      "category": "usage",
+      "billingAggregation": "usageDaily",
+      "unit": "1 GB",
+      "allowedUnits": [
+        "1 GB"
+      ],
+      "billingUnitQuantity": 1,
+      "quantitySource": "firewallDataProcessedGb",
+      "quantityPeriod": "month",
+      "tierMode": "flat",
+      "armFilterSpec": {
+        "serviceName": "Azure Firewall",
+        "skuName": "Premium",
+        "meterName": "Premium Data Processed",
+        "armRegionSource": "Global",
+        "priceType": "Consumption"
+      },
+      "minFloorUsd": 0.01,
+      "note": "Azure Firewall Premium data processed per GB"
+    },
+    {
+      "meterKey": "vpnGateway:VpnGw4",
+      "category": "standing",
+      "billingAggregation": "standingHourly",
+      "unit": "1 Hour",
+      "allowedUnits": [
+        "1 Hour"
+      ],
+      "billingUnitQuantity": 1,
+      "quantitySource": "vpnGatewayCount",
+      "quantityPeriod": "hour",
+      "tierMode": "flat",
+      "armFilterSpec": {
+        "serviceName": "VPN Gateway",
+        "skuName": "VpnGw4",
+        "meterName": "VpnGw4",
+        "armRegionSource": "Global",
+        "priceType": "Consumption"
+      },
+      "minFloorUsd": 1.5,
+      "note": "VPN Gateway VpnGw4 hourly meter"
+    },
+    {
+      "meterKey": "vpnGateway:VpnGw5",
+      "category": "standing",
+      "billingAggregation": "standingHourly",
+      "unit": "1 Hour",
+      "allowedUnits": [
+        "1 Hour"
+      ],
+      "billingUnitQuantity": 1,
+      "quantitySource": "vpnGatewayCount",
+      "quantityPeriod": "hour",
+      "tierMode": "flat",
+      "armFilterSpec": {
+        "serviceName": "VPN Gateway",
+        "skuName": "VpnGw5",
+        "meterName": "VpnGw5",
+        "armRegionSource": "Global",
+        "priceType": "Consumption"
+      },
+      "minFloorUsd": 2.5,
+      "note": "VPN Gateway VpnGw5 hourly meter"
+    },
+    {
+      "meterKey": "storage:ZRS",
+      "category": "usage",
+      "billingAggregation": "usageMonthly",
+      "unit": "1 GB/Month",
+      "allowedUnits": [
+        "1 GB/Month"
+      ],
+      "billingUnitQuantity": 1,
+      "quantitySource": "diagStorageGb",
+      "quantityPeriod": "month",
+      "tierMode": "graduated",
+      "armFilterSpec": {
+        "serviceName": "Storage",
+        "productName": "General Block Blob v2",
+        "skuName": "Hot ZRS",
+        "meterName": "Hot ZRS Data Stored",
+        "armRegionSource": "configRegion",
+        "priceType": "Consumption"
+      },
+      "minFloorUsd": 0.01,
+      "note": "Diagnostic storage account Hot ZRS capacity"
+    },
+    {
+      "meterKey": "storage:RAGRS",
+      "category": "usage",
+      "billingAggregation": "usageMonthly",
+      "unit": "1 GB/Month",
+      "allowedUnits": [
+        "1 GB/Month"
+      ],
+      "billingUnitQuantity": 1,
+      "quantitySource": "diagStorageGb",
+      "quantityPeriod": "month",
+      "tierMode": "graduated",
+      "armFilterSpec": {
+        "serviceName": "Storage",
+        "productName": "General Block Blob v2",
+        "skuName": "Hot RA-GRS",
+        "meterName": "Hot RA-GRS Data Stored",
+        "armRegionSource": "configRegion",
+        "priceType": "Consumption"
+      },
+      "minFloorUsd": 0.02,
+      "note": "Diagnostic storage account Hot RA-GRS capacity"
+    },
+    {
+      "meterKey": "defender:ServersP2",
+      "category": "standing",
+      "billingAggregation": "standingHourly",
+      "unit": "1/Hour",
+      "allowedUnits": [
+        "1/Hour",
+        "1 Hour"
+      ],
+      "billingUnitQuantity": 1,
+      "quantitySource": "defenderServerCount",
+      "quantityPeriod": "hour",
+      "tierMode": "flat",
+      "armFilterSpec": {
+        "serviceName": "Microsoft Defender for Cloud",
+        "productName": "Microsoft Defender for Servers",
+        "skuName": "Standard P2",
+        "meterName": "Standard P2 Node",
+        "armRegionSource": "configRegion",
+        "priceType": "Consumption"
+      },
+      "minFloorUsd": 0.01,
+      "note": "Microsoft Defender for Servers Standard P2 node hourly meter"
+    },
+    {
+      "meterKey": "defender:Storage",
+      "category": "standing",
+      "billingAggregation": "standingHourly",
+      "unit": "1/Hour",
+      "allowedUnits": [
+        "1/Hour",
+        "1 Hour"
+      ],
+      "billingUnitQuantity": 1,
+      "quantitySource": "defenderStorageAccountCount",
+      "quantityPeriod": "hour",
+      "tierMode": "flat",
+      "armFilterSpec": {
+        "serviceName": "Microsoft Defender for Cloud",
+        "productName": "Microsoft Defender for Storage",
+        "skuName": "Standard",
+        "meterName": "Standard Node",
+        "armRegionSource": "configRegion",
+        "priceType": "Consumption"
+      },
+      "minFloorUsd": 0.005,
+      "note": "Microsoft Defender for Storage Standard node hourly meter"
+    },
+    {
+      "meterKey": "defender:KeyVault",
+      "category": "standing",
+      "billingAggregation": "standingHourly",
+      "unit": "1/Hour",
+      "allowedUnits": [
+        "1/Hour",
+        "1 Hour"
+      ],
+      "billingUnitQuantity": 1,
+      "quantitySource": "defenderKeyVaultCount",
+      "quantityPeriod": "hour",
+      "tierMode": "flat",
+      "armFilterSpec": {
+        "serviceName": "Microsoft Defender for Cloud",
+        "productName": "Microsoft Defender for Key Vault",
+        "skuName": "Per node Std",
+        "meterName": "Per node Std Node",
+        "armRegionSource": "configRegion",
+        "priceType": "Consumption"
+      },
+      "minFloorUsd": 0.0001,
+      "note": "Microsoft Defender for Key Vault Standard node hourly meter"
+    },
+    {
+      "meterKey": "defender:Arm",
+      "category": "standing",
+      "billingAggregation": "standingHourly",
+      "unit": "1/Hour",
+      "allowedUnits": [
+        "1/Hour",
+        "1 Hour"
+      ],
+      "billingUnitQuantity": 1,
+      "quantitySource": "defenderSubscriptionCount",
+      "quantityPeriod": "hour",
+      "tierMode": "flat",
+      "armFilterSpec": {
+        "serviceName": "Microsoft Defender for Cloud",
+        "productName": "Microsoft Defender for Resource Manager",
+        "skuName": "Per node Std",
+        "meterName": "Per node Std Node",
+        "armRegionSource": "configRegion",
+        "priceType": "Consumption"
+      },
+      "minFloorUsd": 0.001,
+      "note": "Microsoft Defender for Resource Manager Standard subscription hourly meter"
     }
   ]
 }

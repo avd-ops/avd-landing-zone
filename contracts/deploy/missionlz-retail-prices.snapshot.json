@@ -882,6 +882,258 @@
       "meterKey": "network:InterAzEgress",
       "unit": "1 GB",
       "retailPrice": 0
+    },
+    {
+      "cloud": "commercial",
+      "region": "eastus2",
+      "meterKey": "nva:DataProcessedPremium",
+      "unit": "1 GB",
+      "retailPrice": 0.016
+    },
+    {
+      "cloud": "commercial",
+      "region": "eastus2",
+      "meterKey": "vpnGateway:VpnGw4",
+      "unit": "1 Hour",
+      "retailPrice": 2.1
+    },
+    {
+      "cloud": "commercial",
+      "region": "eastus2",
+      "meterKey": "vpnGateway:VpnGw5",
+      "unit": "1 Hour",
+      "retailPrice": 3.65
+    },
+    {
+      "cloud": "commercial",
+      "region": "eastus2",
+      "meterKey": "storage:ZRS",
+      "unit": "1 GB/Month",
+      "retailPrice": 0.023
+    },
+    {
+      "cloud": "commercial",
+      "region": "eastus2",
+      "meterKey": "storage:RAGRS",
+      "unit": "1 GB/Month",
+      "retailPrice": 0.046
+    },
+    {
+      "cloud": "commercial",
+      "region": "eastus2",
+      "meterKey": "defender:ServersP2",
+      "unit": "1/Hour",
+      "retailPrice": 0.02
+    },
+    {
+      "cloud": "commercial",
+      "region": "eastus2",
+      "meterKey": "defender:Storage",
+      "unit": "1/Hour",
+      "retailPrice": 0.0134
+    },
+    {
+      "cloud": "commercial",
+      "region": "eastus2",
+      "meterKey": "defender:KeyVault",
+      "unit": "1/Hour",
+      "retailPrice": 0.00034
+    },
+    {
+      "cloud": "commercial",
+      "region": "eastus2",
+      "meterKey": "defender:Arm",
+      "unit": "1/Hour",
+      "retailPrice": 0.0069
+    },
+    {
+      "cloud": "commercial",
+      "region": "centralus",
+      "meterKey": "nva:DataProcessedPremium",
+      "unit": "1 GB",
+      "retailPrice": 0.016
+    },
+    {
+      "cloud": "commercial",
+      "region": "centralus",
+      "meterKey": "vpnGateway:VpnGw4",
+      "unit": "1 Hour",
+      "retailPrice": 2.1
+    },
+    {
+      "cloud": "commercial",
+      "region": "centralus",
+      "meterKey": "vpnGateway:VpnGw5",
+      "unit": "1 Hour",
+      "retailPrice": 3.65
+    },
+    {
+      "cloud": "commercial",
+      "region": "centralus",
+      "meterKey": "storage:ZRS",
+      "unit": "1 GB/Month",
+      "retailPrice": 0.023
+    },
+    {
+      "cloud": "commercial",
+      "region": "centralus",
+      "meterKey": "storage:RAGRS",
+      "unit": "1 GB/Month",
+      "retailPrice": 0.046
+    },
+    {
+      "cloud": "commercial",
+      "region": "centralus",
+      "meterKey": "defender:ServersP2",
+      "unit": "1/Hour",
+      "retailPrice": 0.02
+    },
+    {
+      "cloud": "commercial",
+      "region": "centralus",
+      "meterKey": "defender:Storage",
+      "unit": "1/Hour",
+      "retailPrice": 0.0134
+    },
+    {
+      "cloud": "commercial",
+      "region": "centralus",
+      "meterKey": "defender:KeyVault",
+      "unit": "1/Hour",
+      "retailPrice": 0.00034
+    },
+    {
+      "cloud": "commercial",
+      "region": "centralus",
+      "meterKey": "defender:Arm",
+      "unit": "1/Hour",
+      "retailPrice": 0.0069
+    },
+    {
+      "cloud": "usgov",
+      "region": "usgovvirginia",
+      "meterKey": "nva:DataProcessedPremium",
+      "unit": "1 GB",
+      "retailPrice": 0.02
+    },
+    {
+      "cloud": "usgov",
+      "region": "usgovvirginia",
+      "meterKey": "vpnGateway:VpnGw4",
+      "unit": "1 Hour",
+      "retailPrice": 2.625
+    },
+    {
+      "cloud": "usgov",
+      "region": "usgovvirginia",
+      "meterKey": "vpnGateway:VpnGw5",
+      "unit": "1 Hour",
+      "retailPrice": 4.563
+    },
+    {
+      "cloud": "usgov",
+      "region": "usgovvirginia",
+      "meterKey": "storage:ZRS",
+      "unit": "1 GB/Month",
+      "retailPrice": 0.037
+    },
+    {
+      "cloud": "usgov",
+      "region": "usgovvirginia",
+      "meterKey": "storage:RAGRS",
+      "unit": "1 GB/Month",
+      "retailPrice": 0.075225
+    },
+    {
+      "cloud": "usgov",
+      "region": "usgovvirginia",
+      "meterKey": "defender:ServersP2",
+      "unit": "1/Hour",
+      "retailPrice": 0.025
+    },
+    {
+      "cloud": "usgov",
+      "region": "usgovvirginia",
+      "meterKey": "defender:Storage",
+      "unit": "1/Hour",
+      "retailPrice": 0.0168
+    },
+    {
+      "cloud": "usgov",
+      "region": "usgovvirginia",
+      "meterKey": "defender:KeyVault",
+      "unit": "1/Hour",
+      "retailPrice": 0.00043
+    },
+    {
+      "cloud": "usgov",
+      "region": "usgovvirginia",
+      "meterKey": "defender:Arm",
+      "unit": "1/Hour",
+      "retailPrice": 0.0086
+    },
+    {
+      "cloud": "usgov",
+      "region": "usgovarizona",
+      "meterKey": "nva:DataProcessedPremium",
+      "unit": "1 GB",
+      "retailPrice": 0.02
+    },
+    {
+      "cloud": "usgov",
+      "region": "usgovarizona",
+      "meterKey": "vpnGateway:VpnGw4",
+      "unit": "1 Hour",
+      "retailPrice": 2.625
+    },
+    {
+      "cloud": "usgov",
+      "region": "usgovarizona",
+      "meterKey": "vpnGateway:VpnGw5",
+      "unit": "1 Hour",
+      "retailPrice": 4.563
+    },
+    {
+      "cloud": "usgov",
+      "region": "usgovarizona",
+      "meterKey": "storage:ZRS",
+      "unit": "1 GB/Month",
+      "retailPrice": 0.037
+    },
+    {
+      "cloud": "usgov",
+      "region": "usgovarizona",
+      "meterKey": "storage:RAGRS",
+      "unit": "1 GB/Month",
+      "retailPrice": 0.075225
+    },
+    {
+      "cloud": "usgov",
+      "region": "usgovarizona",
+      "meterKey": "defender:ServersP2",
+      "unit": "1/Hour",
+      "retailPrice": 0.025
+    },
+    {
+      "cloud": "usgov",
+      "region": "usgovarizona",
+      "meterKey": "defender:Storage",
+      "unit": "1/Hour",
+      "retailPrice": 0.0168
+    },
+    {
+      "cloud": "usgov",
+      "region": "usgovarizona",
+      "meterKey": "defender:KeyVault",
+      "unit": "1/Hour",
+      "retailPrice": 0.00043
+    },
+    {
+      "cloud": "usgov",
+      "region": "usgovarizona",
+      "meterKey": "defender:Arm",
+      "unit": "1/Hour",
+      "retailPrice": 0.0086
     }
   ]
 }
