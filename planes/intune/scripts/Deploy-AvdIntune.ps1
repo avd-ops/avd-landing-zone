@@ -1160,6 +1160,73 @@ if ($IncludeWin365.IsPresent) {
             assignedTo   = $win365UsersGroupId
         }
     }
+
+    $win365CompFile = Join-Path $win365Dir 'compliance-policy.json'
+    if (Test-Path -LiteralPath $win365CompFile) {
+        $cloudPcDeviceGroupId = if ($null -ne $entraManifest.groups.PSObject.Properties['cloudPcDynamicGroupId'] -and -not [string]::IsNullOrWhiteSpace([string]$entraManifest.groups.cloudPcDynamicGroupId)) {
+            [string]$entraManifest.groups.cloudPcDynamicGroupId
+        } else {
+            $targetDeviceGroupId
+        }
+
+        $win365CompObj = Get-Content -LiteralPath $win365CompFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $stampedWin365CompName = Get-StampedName -RawName ([string]$win365CompObj.displayName) -StampPrefix $stampPrefix
+        $win365CompPayload = [ordered]@{}
+        foreach ($prop in $win365CompObj.PSObject.Properties) {
+            $win365CompPayload[$prop.Name] = $prop.Value
+        }
+        $win365CompPayload['displayName'] = $stampedWin365CompName
+
+        $escapedWin365CompName = $stampedWin365CompName.Replace("'", "''")
+        $encodedWin365CompFilter = [System.Uri]::EscapeDataString("displayName eq '$escapedWin365CompName'")
+        $existingWin365CompResp = Invoke-GraphRequest -Method 'GET' -Uri "$graphBaseUri/beta/deviceManagement/deviceCompliancePolicies?`$filter=$encodedWin365CompFilter" -IsDryRun $isDryRun -CustomInvoker $GraphInvoker -GraphResource $graphBaseUri
+        $matchedWin365Comp = $null
+        if ($null -ne $existingWin365CompResp -and $null -ne $existingWin365CompResp.PSObject.Properties['value']) {
+            $matchedWin365Comp = @($existingWin365CompResp.value | Where-Object { $_.displayName -eq $stampedWin365CompName } | Select-Object -First 1)
+        }
+        $win365CompCreated = $false
+        $win365CompId = ''
+        if ($null -ne $matchedWin365Comp -and $matchedWin365Comp.Count -gt 0 -and $null -ne $matchedWin365Comp[0]) {
+            $win365CompId = [string]$matchedWin365Comp[0].id
+            $win365CompPatchPayload = [ordered]@{}
+            foreach ($key in $win365CompPayload.Keys) {
+                if ($key -ne 'scheduledActionsForRule') {
+                    $win365CompPatchPayload[$key] = $win365CompPayload[$key]
+                }
+            }
+            $null = Invoke-GraphRequest -Method 'PATCH' -Uri "$graphBaseUri/beta/deviceManagement/deviceCompliancePolicies/$win365CompId" -Body $win365CompPatchPayload -IsDryRun $isDryRun -CustomInvoker $GraphInvoker -GraphResource $graphBaseUri
+            $win365CompCreated = $false
+        } else {
+            $createdWin365Comp = Invoke-GraphRequest -Method 'POST' -Uri "$graphBaseUri/beta/deviceManagement/deviceCompliancePolicies" -Body $win365CompPayload -IsDryRun $isDryRun -CustomInvoker $GraphInvoker -GraphResource $graphBaseUri
+            $win365CompId = [string]$createdWin365Comp.id
+            $win365CompCreated = $true
+        }
+
+        $win365CompTarget = [ordered]@{
+            '@odata.type' = '#microsoft.graph.groupAssignmentTarget'
+            groupId       = $cloudPcDeviceGroupId
+        }
+        if ($useAssignmentFilters -and $assignmentFilterMap.Contains('win365-cloudpc')) {
+            $win365CompTarget['deviceAndAppManagementAssignmentFilterId'] = [string]$assignmentFilterMap['win365-cloudpc']
+            $win365CompTarget['deviceAndAppManagementAssignmentFilterType'] = 'include'
+        }
+        $win365CompAssignPayload = [ordered]@{
+            assignments = @(
+                [ordered]@{
+                    target = $win365CompTarget
+                }
+            )
+        }
+        $null = Invoke-GraphRequest -Method 'POST' -Uri "$graphBaseUri/beta/deviceManagement/deviceCompliancePolicies/$win365CompId/assign" -Body $win365CompAssignPayload -IsDryRun $isDryRun -CustomInvoker $GraphInvoker -GraphResource $graphBaseUri
+        $runManifestResources += [ordered]@{
+            resourceType = 'deviceCompliancePolicy'
+            id           = $win365CompId
+            displayName  = $stampedWin365CompName
+            sourceFile   = 'compliance-policy.json'
+            created      = $win365CompCreated
+            assignedTo   = $cloudPcDeviceGroupId
+        }
+    }
 }
 } finally {
     if ($runManifestResources.Count -gt 0) {

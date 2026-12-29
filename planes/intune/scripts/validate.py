@@ -269,6 +269,14 @@ def validate_win365_profile(data: Any, rel_path: Path) -> list[str]:
             f"{rel_path}: deprecated 'restorePointSetting.frequencyInHours' is not allowed; "
             "use 'frequencyType' and 'userRestoreEnabled'"
         )
+    if data.get("@odata.type") == "#microsoft.graph.windows10CompliancePolicy":
+        errs.extend(validate_compliance_profile(data, rel_path))
+        for unsupported_key in ("bitLockerEnabled", "storageRequireEncryption", "secureBootEnabled"):
+            if data.get(unsupported_key) is not False:
+                errs.append(
+                    f"{rel_path}: Windows 365 compliance policy must set '{unsupported_key}' to False "
+                    "(guest BitLocker/storage encryption/Secure Boot report Not Compliant or Not Applicable on Cloud PCs)"
+                )
     return errs
 
 

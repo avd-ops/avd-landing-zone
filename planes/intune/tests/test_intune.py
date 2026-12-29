@@ -524,11 +524,47 @@ $summary = & '{SCRIPTS_DIR / "Remove-AvdIntune.ps1"}' `
             self.assertEqual(len(intune_manifest["win365"]["userSettingsIds"]), 1)
 
             run_manifest = json.loads(run_path.read_text(encoding="utf-8"))
-            self.assertEqual(len(run_manifest["resources"]), 14)
+            self.assertEqual(len(run_manifest["resources"]), 15)
             resource_types = [r["resourceType"] for r in run_manifest["resources"]]
             self.assertEqual(resource_types.count("assignmentFilter"), 5)
+            self.assertEqual(resource_types.count("deviceCompliancePolicy"), 2)
             self.assertEqual(resource_types.count("cloudPcProvisioningPolicy"), 1)
             self.assertEqual(resource_types.count("cloudPcUserSetting"), 1)
+            self.assertTrue(any(r["sourceFile"] == "compliance-policy.json" for r in run_manifest["resources"]))
+
+            # Also verify Cloud PC compliance policy targets cloudPcDynamicGroupId when present
+            entra_w365_path = tmp_path / "entra-w365-group.json"
+            entra_w365 = json.loads(json.dumps(SAMPLE_ENTRA_MANIFEST))
+            entra_w365["groups"]["cloudPcDynamicGroupId"] = "00000000-0000-0000-0000-000000000099"
+            entra_w365_path.write_text(json.dumps(entra_w365), encoding="utf-8")
+            run_w365_path = tmp_path / "intune-run-w365-group.json"
+            proc_grp = subprocess.run(
+                [
+                    "pwsh",
+                    "-NoProfile",
+                    "-File",
+                    str(SCRIPTS_DIR / "Deploy-AvdIntune.ps1"),
+                    "-EntraManifestPath",
+                    str(entra_w365_path),
+                    "-OutputPath",
+                    str(tmp_path / "intune-w365-group.json"),
+                    "-RunManifestPath",
+                    str(run_w365_path),
+                    "-DeployAssignmentFilters",
+                    "-IncludeWin365",
+                    "-DryRun",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_grp.returncode, 0, f"{proc_grp.stderr}\n{proc_grp.stdout}")
+            w365_comp_res = [
+                r for r in json.loads(run_w365_path.read_text(encoding="utf-8"))["resources"]
+                if r["sourceFile"] == "compliance-policy.json"
+            ]
+            self.assertEqual(len(w365_comp_res), 1)
+            self.assertEqual(w365_comp_res[0]["assignedTo"], "00000000-0000-0000-0000-000000000099")
 
     def test_c26_cloud_environments_contract_matches_avd_assess(self) -> None:
         c26_path = ROOT / "contracts" / "cloud-environments.json"
@@ -1097,6 +1133,22 @@ $resolver = {{
         self.assertEqual(validate.validate_win365_profile(us, Path("user-setting.json")), [])
         self.assertEqual(us["restorePointSetting"]["frequencyType"], "fourHours")
         self.assertNotIn("frequencyInHours", us["restorePointSetting"])
+
+    def test_win365_compliance_policy_rejects_cloudpc_incompatible_settings(self) -> None:
+        comp_path = PROFILES_DIR / "win365" / "compliance-policy.json"
+        comp = json.loads(comp_path.read_text(encoding="utf-8"))
+        self.assertEqual(validate.validate_win365_profile(comp, Path("compliance-policy.json")), [])
+        self.assertIs(comp["defenderEnabled"], True)
+        self.assertIs(comp["antivirusRequired"], True)
+        self.assertIs(comp["bitLockerEnabled"], False)
+        self.assertIs(comp["storageRequireEncryption"], False)
+        self.assertIs(comp["secureBootEnabled"], False)
+
+        for key in ("bitLockerEnabled", "storageRequireEncryption", "secureBootEnabled"):
+            bad_comp = dict(comp)
+            bad_comp[key] = True
+            errs = validate.validate_win365_profile(bad_comp, Path("bad-win365-comp.json"))
+            self.assertTrue(any(key in e for e in errs), f"Expected error for {key}, got {errs}")
 
 
 if __name__ == "__main__":
