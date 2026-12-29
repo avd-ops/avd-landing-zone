@@ -491,6 +491,53 @@ Describe 'MissionLzDeploy Static Hygiene & Checkout Pinning' {
         & git -C $fakeRepo config --unset core.sshCommand
         { Test-MissionLzCheckout -MissionLzPath $fakeRepo -RepoRoot $script:TestRepoRoot -OfflineOnly } | Should -Throw '*does not match pinned SHA*'
     }
+
+    It 'accepts >524288-byte MissionLZ ARM templates up to 4 MiB and rejects >4 MiB in Test-MissionLzCheckout' {
+        $largeRepo = Join-Path $script:SuiteTemp 'large-mlz-repo'
+        $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+        [void][System.IO.Directory]::CreateDirectory((Join-Path $largeRepo 'src/add-ons/nat-gateway'))
+        [void][System.IO.Directory]::CreateDirectory((Join-Path $largeRepo 'src/add-ons/virtual-network-gateway'))
+        & git -C $largeRepo init -q
+        & git -C $largeRepo config user.email 'test@contoso.com'
+        & git -C $largeRepo config user.name 'Test'
+        & git -C $largeRepo remote add origin 'https://github.com/Azure/missionlz'
+
+        $mlzPath = Join-Path $largeRepo 'src/mlz.json'
+        $natPath = Join-Path $largeRepo 'src/add-ons/nat-gateway/solution.json'
+        $vpnPath = Join-Path $largeRepo 'src/add-ons/virtual-network-gateway/solution.json'
+        $mlzOkJson = '{"$schema":"https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#","parameters":{"identifier":{"type":"string"}},"metadata":{"padding":"' + ('a' * 750000) + '"}}'
+        [System.IO.File]::WriteAllText($mlzPath, $mlzOkJson, $utf8NoBom)
+        [System.IO.File]::WriteAllText($natPath, '{"$schema":"x","parameters":{"hubVirtualNetworkResourceId":{"type":"string"}}}', $utf8NoBom)
+        [System.IO.File]::WriteAllText($vpnPath, '{"$schema":"x","parameters":{"sharedKey":{"type":"securestring"}}}', $utf8NoBom)
+        & git -C $largeRepo add src/mlz.json src/add-ons/nat-gateway/solution.json src/add-ons/virtual-network-gateway/solution.json
+        & git -C $largeRepo commit -q -m 'init large mlz'
+        $script:LargeTestSha = ([string](& git -C $largeRepo rev-parse HEAD)).Trim().ToLowerInvariant()
+
+        Mock -ModuleName MissionLzDeploy Get-MissionLzContract {
+            [pscustomobject]@{
+                Contract = [ordered]@{
+                    pinnedSha40    = $script:LargeTestSha
+                    stageTemplates = [ordered]@{
+                        mlzCore    = [ordered]@{ path = 'src/mlz.json' }
+                        natGateway = [ordered]@{ path = 'src/add-ons/nat-gateway/solution.json' }
+                        vpnGateway = [ordered]@{ path = 'src/add-ons/virtual-network-gateway/solution.json' }
+                    }
+                }
+            }
+        }
+
+        $ok = Test-MissionLzCheckout -MissionLzPath $largeRepo -RepoRoot $script:TestRepoRoot -OfflineOnly
+        $ok.Verified | Should -BeTrue
+        $ok.VerifiedTemplates['mlzCore'].TemplateJson['parameters'].Contains('identifier') | Should -BeTrue
+
+        $mlzTooBigJson = '{"$schema":"https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#","parameters":{"identifier":{"type":"string"}},"metadata":{"padding":"' + ('a' * 4200000) + '"}}'
+        [System.IO.File]::WriteAllText($mlzPath, $mlzTooBigJson, $utf8NoBom)
+        & git -C $largeRepo add src/mlz.json
+        & git -C $largeRepo commit -q -m 'oversize mlz'
+        $script:LargeTestSha = ([string](& git -C $largeRepo rev-parse HEAD)).Trim().ToLowerInvariant()
+
+        { Test-MissionLzCheckout -MissionLzPath $largeRepo -RepoRoot $script:TestRepoRoot -OfflineOnly } | Should -Throw '*exceeds maximum allowed size (4194304 bytes)*'
+    }
 }
 
 Describe 'Test-MissionLzConfig Validation Invariants' {

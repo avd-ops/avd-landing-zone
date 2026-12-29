@@ -788,7 +788,7 @@ function Test-MissionLzCheckout {
         if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
             throw "Missing pinned MissionLZ template '$rel' in '$repoDir'."
         }
-        $tplJson = Read-DeployJsonSafe -Path $full -MaxDepth 32
+        $tplJson = Read-DeployJsonSafe -Path $full -MaxBytes 4194304 -MaxDepth 64
         if ($tplJson -isnot [System.Collections.IDictionary] -or -not $tplJson.Contains('parameters') -or $tplJson['parameters'] -isnot [System.Collections.IDictionary]) {
             throw "MissionLZ template '$rel' missing top-level parameters dictionary."
         }
