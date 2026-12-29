@@ -2439,6 +2439,7 @@ function Invoke-TenantHardeningApply {
   $ops = [System.Collections.Generic.List[object]]::new()
   $snapshotResources = [System.Collections.Generic.List[object]]::new()
   $updatedControls = @{}
+  $failedMessages = @{}
 
   # 1. Single merged authorizationPolicy PATCH (ENTRA-01..04, ENTRA-07, ENTRA-08, ENTRA-09).
   $authzGroupIds = @(@('ENTRA-01', 'ENTRA-02', 'ENTRA-03', 'ENTRA-04', 'ENTRA-07', 'ENTRA-08', 'ENTRA-09') | Where-Object { (& $wantControl $_) -and $auditMap.ContainsKey($_) -and $auditMap[$_].status -eq 'Drift' })
@@ -2554,15 +2555,15 @@ function Invoke-TenantHardeningApply {
   # 2. ENTRA-10 (Tier A: GET -> merge -> PUT /v1.0/policies/adminConsentRequestPolicy).
   if ((& $wantControl 'ENTRA-10') -and $auditMap.ContainsKey('ENTRA-10') -and $auditMap['ENTRA-10'].status -eq 'Drift' -and $AdminConsentReviewerGroupIds.Count -gt 0 -and $null -ne $cache.adminConsentPolicy) {
     $curAc = $cache.adminConsentPolicy
-    $putObj = [ordered]@{}
-    foreach ($p in $curAc.PSObject.Properties) { $putObj[$p.Name] = $p.Value }
-    $putObj['isEnabled'] = $true
-    $putObj['notifyReviewers'] = $true
-    $putObj['remindersEnabled'] = $true
-    $putObj['requestDurationInDays'] = 30
-    $putObj['reviewers'] = @($AdminConsentReviewerGroupIds | ForEach-Object {
-        [ordered]@{ query = "/groups/$($_)"; queryType = 'MicrosoftGraph'; queryRoot = 'MicrosoftGraph' }
-      })
+    $putObj = [ordered]@{
+      isEnabled             = $true
+      notifyReviewers       = $true
+      remindersEnabled      = $true
+      requestDurationInDays = 30
+      reviewers             = @($AdminConsentReviewerGroupIds | ForEach-Object {
+          [ordered]@{ query = "/groups/$($_)/transitiveMembers"; queryType = 'MicrosoftGraph' }
+        })
+    }
     $snapshotResources.Add([ordered]@{
         controlId = 'ENTRA-10'; plane = 'entra'; resourceType = 'adminConsentRequestPolicy'; resourceId = 'adminConsentRequestPolicy'
         endpoint = '/v1.0/policies/adminConsentRequestPolicy'; apiVersion = 'v1.0'; state = $curAc
@@ -3284,6 +3285,8 @@ function Invoke-TenantHardeningApply {
       $succeeded++
     }
     catch {
+      $errDetail = if ($_.ErrorDetails -and $_.ErrorDetails.Message) { "$($_.Exception.Message) ($($_.ErrorDetails.Message))" } else { $_.Exception.Message }
+      Write-Warning "Operation '$($op.OperationId)' ($($op.ControlId)) failed: $errDetail"
       Add-JournalLine -JournalPath $journalPath -Entry ([ordered]@{
           schema = 'avd-ops-tenant-hardening-journal-entry/v1'; executionId = $ExecutionId; controlId = $op.ControlId
           operationId = $op.OperationId; plane = $op.Plane; resourceId = $op.ResourceId; action = $op.Action
@@ -3291,13 +3294,21 @@ function Invoke-TenantHardeningApply {
           status = 'failed'; timestampUtc = [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ'); reversibility = $op.Reversibility
         })
       $failed++
-      foreach ($cid in $op.ControlIds) { $updatedControls[$cid] = 'Failed' }
+      foreach ($cid in $op.ControlIds) {
+        $updatedControls[$cid] = 'Failed'
+        $failedMessages[$cid] = $errDetail
+      }
     }
   }
 
   foreach ($cr in $AuditResult.Controls) {
     if ($updatedControls.ContainsKey($cr.controlId)) {
       $cr.status = $updatedControls[$cr.controlId]
+      if ($failedMessages.ContainsKey($cr.controlId)) {
+        $failNote = "Apply failed: $($failedMessages[$cr.controlId])"
+        $cr.details = "$($cr.details) $failNote"
+        $cr.findings = @($cr.findings) + @($failNote)
+      }
     }
     elseif ($remediatedIds.Contains($cr.controlId)) {
       if ($partialTierControls.ContainsKey($cr.controlId)) {
@@ -3381,6 +3392,10 @@ function Get-WritableRollbackBody {
     }
     elseif ($ResourceType -eq 'conditionalAccessPolicy') {
       $allowed = @('displayName', 'state', 'conditions', 'grantControls', 'sessionControls')
+      if ($name -notin $allowed) { continue }
+    }
+    elseif ($ResourceType -eq 'adminConsentRequestPolicy') {
+      $allowed = @('isEnabled', 'notifyReviewers', 'remindersEnabled', 'requestDurationInDays', 'reviewers')
       if ($name -notin $allowed) { continue }
     }
     $body[$name] = $p.Value

@@ -130,7 +130,7 @@ BeforeAll {
         remindersEnabled      = [bool]$Compliant
         requestDurationInDays = 30
         version               = 2
-        reviewers             = $(if ($Compliant) { @([pscustomobject]@{ query = "/groups/$($script:reviewerGroupId)"; queryType = 'MicrosoftGraph'; queryRoot = 'MicrosoftGraph' }) } else { @() })
+        reviewers             = $(if ($Compliant) { @([pscustomobject]@{ query = "/groups/$($script:reviewerGroupId)/transitiveMembers"; queryType = 'MicrosoftGraph' }) } else { @() })
       }
       authMethodsPolicy     = [pscustomobject]@{
         policyMigrationState             = $(if ($Compliant) { 'migrationComplete' } else { 'premigration' })
@@ -909,12 +909,15 @@ Describe 'Control-Specific Behavior Across Entra, Intune, M365, and Azure' {
     $b.State.authorizationPolicy.defaultUserRolePermissions.customPreservedFlag | Should -Be 'keep-me'
     $b.State.authorizationPolicy.guestUserRoleId | Should -Be '2af84b1e-32c8-42b7-82bc-daa82404023b'
 
-    # ENTRA-10: full-object PUT merge preserves existing version/@odata.context.
+    # ENTRA-10: PUT sends only documented writable v1.0 properties and transitiveMembers group query.
     $put10 = $b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'PUT' -and $_.Uri -eq '/v1.0/policies/adminConsentRequestPolicy' } | Select-Object -First 1
     $put10 | Should -Not -BeNullOrEmpty
-    $put10.Body['version'] | Should -Be 2
+    $put10.Body.Contains('@odata.context') | Should -BeFalse
+    $put10.Body.Contains('version') | Should -BeFalse
     $put10.Body['isEnabled'] | Should -BeTrue
-    $put10.Body['reviewers'][0].query | Should -Be "/groups/$($script:reviewerGroupId)"
+    $put10.Body['reviewers'][0].query | Should -Be "/groups/$($script:reviewerGroupId)/transitiveMembers"
+    $put10.Body['reviewers'][0].queryType | Should -Be 'MicrosoftGraph'
+    $put10.Body['reviewers'][0].Contains('queryRoot') | Should -BeFalse
 
     # ENTRA-11: enables MicrosoftAuthenticator (non-all_users target), skips Fido2 (all_users) & TAP (empty), leaves Sms & premigration untouched.
     ($b.State.authMethodsPolicy.authenticationMethodConfigurations | Where-Object id -eq 'MicrosoftAuthenticator').state | Should -Be 'enabled'
@@ -1366,6 +1369,7 @@ Describe 'Gate 2 Regression Guards' {
     $rbPut.Body.Contains('modifiedDateTime') | Should -BeFalse
     $rbPut.Body.Contains('@odata.context') | Should -BeFalse
     $rbPut.Body.Contains('templateId') | Should -BeFalse
+    $rbPut.Body.Contains('version') | Should -BeFalse
   }
 
   It 'INTUNE-01 standalone fetches Conditional Access policies and blocks when an enabled compliantDevice CA exists' {
@@ -1654,5 +1658,31 @@ Describe 'Real-Run Audit Bug Regressions' {
     }.GetNewClosure()
     $auditDrift = Invoke-TenantHardeningAudit -Domains @('m365') -ControlIds @('M365-03') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $driftInv
     ($auditDrift.Controls | Where-Object controlId -eq 'M365-03').status | Should -Be 'Drift'
+  }
+
+  It 'surfaces apply failure warnings and details when a write operation throws (ENTRA-10)' {
+    $b = New-StatefulMockBackend
+    $inner = $b.GraphInvoker
+    $failInv = {
+      param($M, $U, $B)
+      if ($M -eq 'PUT' -and $U -eq '/v1.0/policies/adminConsentRequestPolicy') {
+        throw 'BadRequest: Invalid property in adminConsentRequestPolicy payload'
+      }
+      return (& $inner $M $U $B)
+    }.GetNewClosure()
+
+    $preflight = Test-TenantHardeningPreflight -Domains @('entra') -Mode 'apply' -ExpectedTenantId $script:testTenantId -MgContext (New-MockMgContext) -GraphInvoker $failInv -OutputDir (Join-Path $TestDrive 'e10fail-out') -SnapshotPath (Join-Path $TestDrive 'e10fail-snap')
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $failInv
+    $base = Get-TenantHardeningBaseline
+    $audit = Invoke-TenantHardeningAudit -Domains @('entra') -ControlIds @('ENTRA-10') -Preflight $preflight -Capabilities $caps -Baselines $base -AdminConsentReviewerGroupIds @($script:reviewerGroupId) -GraphInvoker $failInv
+
+    $applyWarns = @()
+    $appRes = Invoke-TenantHardeningApply -Domains @('entra') -ControlIds @('ENTRA-10') -ExecutionId 'exec-e10-fail' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit -AdminConsentReviewerGroupIds @($script:reviewerGroupId) -GraphInvoker $failInv -WarningVariable applyWarns -WarningAction SilentlyContinue -Confirm:$false
+    $appRes.Failed | Should -Be 1
+    ($applyWarns -join ' ') | Should -Match 'Invalid property in adminConsentRequestPolicy payload'
+    $ctrl = $audit.Controls | Where-Object controlId -eq 'ENTRA-10'
+    $ctrl.status | Should -Be 'Failed'
+    $ctrl.details | Should -Match 'Invalid property in adminConsentRequestPolicy payload'
+    ($ctrl.findings -join ' ') | Should -Match 'Invalid property in adminConsentRequestPolicy payload'
   }
 }
