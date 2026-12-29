@@ -805,4 +805,88 @@ Describe 'Deploy-AvdIntune and Remove-AvdIntune MgGraph Auth & Win365 Preflight 
             Remove-Item -Path 'Function:\az', 'Function:\Invoke-MgGraphRequest', 'Function:\Get-MgContext', 'Function:\Connect-MgGraph' -Force -ErrorAction SilentlyContinue
         }
     }
+
+    It 'strips scheduledActionsForRule on compliance policy PATCH and emits Graph v1.0 Win365 payloads' {
+        $entraFile = Join-Path $TestDrive 'entra-graph-v1.json'
+        ($script:SampleEntra | ConvertTo-Json -Depth 10) | Set-Content -LiteralPath $entraFile -Encoding UTF8
+
+        $captured = [System.Collections.Generic.List[object]]::new()
+        $state = @{ IdCounter = 500 }
+        $invoker = {
+            param($Method, $Uri, $Body)
+            $captured.Add([pscustomobject]@{
+                Method = [string]$Method
+                Uri    = [string]$Uri
+                Body   = $Body
+            })
+            if ($Method -eq 'GET' -and $Uri -like '*/subscribedSkus*') {
+                return [pscustomobject]@{
+                    value = @([pscustomobject]@{
+                        skuPartNumber    = 'SPB'
+                        capabilityStatus = 'Enabled'
+                        servicePlans     = @([pscustomobject]@{ servicePlanName = 'INTUNE_A'; provisioningStatus = 'Success' })
+                    })
+                }
+            }
+            if ($Method -eq 'GET' -and $Uri -like '*/deviceCompliancePolicies*') {
+                return [pscustomobject]@{
+                    value = @([pscustomobject]@{
+                        id          = '00000000-0000-0000-0000-000000000777'
+                        displayName = '[avd-ops-contoso-dev] AVD Session Host Compliance Policy'
+                    })
+                }
+            }
+            if ($Method -eq 'GET' -and $Uri -like '*/assignmentFilters*') {
+                return [pscustomobject]@{ value = @() }
+            }
+            if ($Method -eq 'GET') {
+                return [pscustomobject]@{ value = @() }
+            }
+            if ($Method -eq 'POST' -and $Uri -notlike '*/assign') {
+                $state.IdCounter++
+                return [pscustomobject]@{ id = "00000000-0000-0000-0000-000000000$($state.IdCounter)" }
+            }
+            return [pscustomobject]@{ status = 'ok' }
+        }.GetNewClosure()
+
+        & $script:DeployScript `
+            -EntraManifestPath $entraFile `
+            -OutputPath (Join-Path $TestDrive 'intune-v1-mhn.json') `
+            -RunManifestPath (Join-Path $TestDrive 'intune-v1-mhn-run.json') `
+            -DeployAssignmentFilters `
+            -IncludeWin365 `
+            -GraphInvoker $invoker `
+            -Confirm:$false
+
+        $compPatch = @($captured | Where-Object { $_.Method -eq 'PATCH' -and $_.Uri -like '*/deviceCompliancePolicies/00000000-0000-0000-0000-000000000777' })
+        $compPatch.Count | Should -Be 1
+        ($compPatch[0].Body.Contains('scheduledActionsForRule')) | Should -BeFalse
+
+        $provPost = @($captured | Where-Object { $_.Method -eq 'POST' -and $_.Uri -like '*/virtualEndpoint/provisioningPolicies' })
+        $provPost.Count | Should -Be 1
+        $provPost[0].Body.domainJoinConfigurations[0].domainJoinType | Should -BeExactly 'azureADJoin'
+        $provPost[0].Body.imageId | Should -BeExactly 'microsoftwindowsdesktop_windows-ent-cpc_win11-25h2-ent-cpc-m365'
+        ($provPost[0].Body.Contains('microsoftManagedDesktop')) | Should -BeFalse
+
+        $usPost = @($captured | Where-Object { $_.Method -eq 'POST' -and $_.Uri -like '*/virtualEndpoint/userSettings' })
+        $usPost.Count | Should -Be 1
+        $usPost[0].Body.restorePointSetting.frequencyType | Should -BeExactly 'fourHours'
+        ($null -eq $usPost[0].Body.restorePointSetting.PSObject.Properties['frequencyInHours']) | Should -BeTrue
+
+        # Also verify ANC override uses 'azureADJoin'
+        $captured.Clear()
+        & $script:DeployScript `
+            -EntraManifestPath $entraFile `
+            -OutputPath (Join-Path $TestDrive 'intune-v1-anc.json') `
+            -RunManifestPath (Join-Path $TestDrive 'intune-v1-anc-run.json') `
+            -DeployAssignmentFilters `
+            -IncludeWin365 `
+            -Win365AncId '00000000-0000-0000-0000-000000000123' `
+            -GraphInvoker $invoker `
+            -Confirm:$false
+
+        $provAncPost = @($captured | Where-Object { $_.Method -eq 'POST' -and $_.Uri -like '*/virtualEndpoint/provisioningPolicies' })
+        $provAncPost.Count | Should -Be 1
+        $provAncPost[0].Body.domainJoinConfigurations[0].domainJoinType | Should -BeExactly 'azureADJoin'
+    }
 }
