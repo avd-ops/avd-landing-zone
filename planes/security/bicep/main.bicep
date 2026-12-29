@@ -196,6 +196,9 @@ param containmentAllowedResourceGroups array = []
 @description('Canonical ARM resource ID of the target AVD host pool for L1 containment.')
 param containmentHostPoolResourceId string = ''
 
+@description('Deny intra-subnet session-host east-west lateral traffic by default (AVD-T12).')
+param denySessionHostEastWest bool = true
+
 // In lab, Auto never writes to Microsoft.Security/pricings (avoids downgrading existing paid plans).
 // Standard is never allowed in lab; only enterprise (or explicit Free) writes Defender plans.
 var deployDefenderPlans = costProfile == 'enterprise'
@@ -377,6 +380,7 @@ output canaryVaultId string = deployCanaryDeception ? canaryDeception!.outputs.c
 output honeyHostPoolId string = deployCanaryDeception ? canaryDeception!.outputs.honeyHostPoolId : ''
 output inSessionCanaryDcrId string = deployCanaryDeception ? canaryDeception!.outputs.inSessionCanaryDcrId : ''
 output preauthorizedContainmentEnabled bool = deployPreauthorizedContainment
+output eastWestIsolationEnabled bool = denySessionHostEastWest
 output quarantineNsgId string = deployPreauthorizedContainment ? preauthorizedContainment!.outputs.quarantineNsgId : ''
 output canaryGhostTrapEnabled bool = deployCanaryGhostTrap
 output ghostTrapHostPoolId string = deployCanaryGhostTrap ? canaryGhostTrap!.outputs.ghostTrapHostPoolId : ''

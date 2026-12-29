@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://assess.avd-ops.dev/schemas/avd-wave-plan/v1.json",
   "title": "avd-wave-plan/v1: pseudonymous migration waves with user-selectable constraint factors",
-  "description": "Foundation contract for migration wave scheduling and profile transition path selection.",
+  "description": "Foundation contract for migration wave scheduling and profile transition path selection. Authoritative producer: avd-ops/migration-factory (avdmf/core/waves.py).",
   "type": "object",
   "required": [
     "schema",
@@ -53,6 +53,34 @@
         "stampReady": { "$ref": "#/$defs/factorMode" }
       }
     },
+    "waivers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["gateId", "ownerRole", "reasonCode", "expiresOn", "evidenceHash"],
+        "additionalProperties": false,
+        "properties": {
+          "gateId": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "ownerRole": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "reasonCode": {
+            "enum": [
+              "executive-deadline",
+              "compensating-control",
+              "pre-validated-offline",
+              "emergency-change"
+            ]
+          },
+          "expiresOn": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          "evidenceHash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
     "waves": {
       "type": "array",
       "minItems": 1,
@@ -90,7 +118,9 @@
               "path-2-azcopy-sid-guard",
               "path-2-azcopy-delta",
               "path-3-profile-transform",
-              "path-3-transform"
+              "path-3-transform",
+              "path-4-cross-cloud-smb-sync",
+              "path-5-cloudpc-intune-reset"
             ]
           },
           "estimatedDeltaSyncHours": { "type": "number", "minimum": 0 },

@@ -9,6 +9,42 @@ $script:DeployLogWriter = $null
 $script:DeployLogPath = $null
 $script:CachedContractBundle = $null
 $script:CachedProbeContract = $null
+$script:CachedThreatRegister = $null
+$script:ValidVerificationStates = [string[]]@(
+    'configuration_validated',
+    'deployment_in_progress',
+    'deployed_pending_verification',
+    'verified',
+    'verification_failed',
+    'verification_unavailable'
+)
+$script:EmbeddedC38ControlMap = @{
+    'AVD-T01|t01-ca-avd-report-only'               = $true
+    'AVD-T01|t01-ca-break-glass-exclusion'         = $false
+    'AVD-T02|t02-ca-block-device-code-and-legacy-auth' = $true
+    'AVD-T03|t03-delegated-least-privilege-sp'     = $true
+    'AVD-T04|t04-short-lived-reg-token-rotate'     = $true
+    'AVD-T05|t05-avd-private-link-hub-peered'      = $true
+    'AVD-T05|t05-rdp-patch-ring-cadence'           = $true
+    'AVD-T06|t06-pooled-restrict-rdp-redirection'  = $true
+    'AVD-T07|t07-remoteapp-shell-applocker'        = $true
+    'AVD-T08|t08-screen-capture-protection-on'     = $true
+    'AVD-T09|t09-pooled-no-local-admin'            = $true
+    'AVD-T09|t09-trusted-launch-secure-boot-vtpm'  = $true
+    'AVD-T10|t10-wdac-asr-policy-ring'             = $true
+    'AVD-T11|t11-zero-rbac-session-host-mi-imds'   = $false
+    'AVD-T12|t12-deny-session-host-east-west-egress' = $true
+    'AVD-T13|t13-intune-avd-baseline-exclusion'    = $true
+    'AVD-T14|t14-fslogix-creator-owner-ntfs-acl'   = $true
+    'AVD-T15|t15-storage-disable-public-network'   = $true
+    'AVD-T15|t15-storage-disable-shared-key'       = $true
+    'AVD-T16|t16-narrow-vhd-exclusions-telemetry'  = $true
+    'AVD-T17|t17-tier0-rg-isolation'               = $false
+    'AVD-T17|t17-immutable-rsv-backups'            = $false
+    'AVD-T18|t18-upstream-digest-pin-lock'         = $false
+    'AVD-T18|t18-planes-overlay-invariant-gate'    = $false
+    'AVD-T18|t18-local-stdlib-hygiene-check'       = $false
+}
 $script:SignalState = [hashtable]::Synchronized(@{
     CancelRequested = $false
     Flushed = $false
@@ -2519,6 +2555,18 @@ function Build-KnownRedactionList {
                 }
             }
         }
+        if ($Config.Contains('securityWaivers') -and $Config['securityWaivers'] -is [System.Collections.IList]) {
+            foreach ($waiver in $Config['securityWaivers']) {
+                if ($waiver -is [System.Collections.IDictionary]) {
+                    if ($waiver.Contains('approvedBy') -and $null -ne $waiver['approvedBy']) {
+                        & $add ([string]$waiver['approvedBy'])
+                    }
+                    if ($waiver.Contains('reason') -and $null -ne $waiver['reason']) {
+                        & $add ([string]$waiver['reason'])
+                    }
+                }
+            }
+        }
     }
     & $add $env:USERNAME
     & $add ([Environment]::UserName)
@@ -3211,6 +3259,547 @@ function Get-VcpuCountForVmSku {
     return 4
 }
 
+function Get-DeployThreatRegister {
+    [CmdletBinding()]
+    param(
+        [string]$ThreatRegisterPath,
+        [System.Collections.IDictionary]$ThreatRegister,
+        [string]$RepoRoot,
+        [string]$ContractRoot
+    )
+
+    if ($null -ne $ThreatRegister) {
+        return $ThreatRegister
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($ThreatRegisterPath)) {
+        $safePath = Assert-SafeLocalPath -Path $ThreatRegisterPath -Purpose 'ThreatRegister'
+        if (-not (Test-Path -LiteralPath $safePath -PathType Leaf)) {
+            throw "ThreatRegisterPath does not exist: '$safePath'."
+        }
+        return (Read-DeployJsonSafe -Path $safePath)
+    }
+
+    $layout = Resolve-DeployContractLayout -RepoRoot $RepoRoot -ContractRoot $ContractRoot
+    $candidates = @(
+        (Join-Path $layout.DeployDir 'threat-register.json'),
+        (Join-Path $layout.RootPath 'contracts/threat-register.json'),
+        (Join-Path $PSScriptRoot '../../contracts/threat-register.json')
+    )
+
+    $cmpMode = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+    foreach ($cand in $candidates) {
+        if ([string]::IsNullOrWhiteSpace($cand)) { continue }
+        $fullCand = [System.IO.Path]::GetFullPath($cand)
+        if (Test-Path -LiteralPath $fullCand -PathType Leaf) {
+            if ($null -ne $script:CachedThreatRegister -and $script:CachedThreatRegister.PSObject.Properties['SourcePath'] -and [string]::Equals([string]$script:CachedThreatRegister.SourcePath, $fullCand, $cmpMode)) {
+                return $script:CachedThreatRegister.Register
+            }
+            $regDoc = Read-DeployJsonSafe -Path $fullCand
+            $script:CachedThreatRegister = [pscustomobject]@{
+                SourcePath = $fullCand
+                Register   = $regDoc
+            }
+            return $regDoc
+        }
+    }
+
+    return $null
+}
+
+function Test-IsMeteredSecurityControl {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$ControlId
+    )
+
+    if ($ControlId -in @(
+        't05-avd-private-link-hub-peered',
+        't12-deny-session-host-east-west-egress',
+        't15-storage-disable-public-network',
+        't16-narrow-vhd-exclusions-telemetry',
+        't17-immutable-rsv-backups',
+        'caf-audit-retention-gate'
+    )) {
+        return $true
+    }
+    return ($ControlId -match '(?i)(monitor|private-link|hsm|backup|audit-retention|public-network)')
+}
+
+function Resolve-DeployCloudParity {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Cloud,
+
+        [string]$AzureCloud = '',
+
+        [string]$GraphCloud = ''
+    )
+
+    $normCloud = ([string]$Cloud).Trim().ToLowerInvariant()
+    $normAz = ([string]$AzureCloud).Trim().ToLowerInvariant()
+    $normGr = ([string]$GraphCloud).Trim().ToLowerInvariant()
+
+    $secretAliases = @('secret', 'topsecret', 'top-secret', 'not_supported', 'ussec', 'usnat')
+    if (($secretAliases -contains $normCloud) -or ($secretAliases -contains $normAz) -or ($secretAliases -contains $normGr)) {
+        return [pscustomobject]@{
+            Cloud            = $Cloud
+            AzureCloud       = 'not_supported'
+            GraphCloud       = 'not_supported'
+            AzureCheckStatus = 'blocked'
+            GraphCheckStatus = 'blocked'
+            FailClosed       = $true
+            Note             = 'not publicly documented -- verify with Microsoft account team'
+        }
+    }
+
+    if ($normAz -eq 'azure-dod' -or $normGr -eq 'm365-dod') {
+        $effAzDod = if (-not [string]::IsNullOrWhiteSpace($normAz)) { $normAz } else { 'azure-dod' }
+        $effGrDod = if ([string]::IsNullOrWhiteSpace($normGr)) { 'unknown' } else { $normGr }
+        $grStatusDod = if ($effGrDod -eq 'm365-dod') { 'evaluate' } elseif ($effGrDod -eq 'none') { 'skipped' } else { 'unknown' }
+        $failClosedDod = ($grStatusDod -eq 'unknown')
+        $noteDod = if ($failClosedDod) { 'graphCloud omitted or unsupported for azure-dod deployment; failing closed to "unknown" for all Graph/Entra/Intune checks.' } else { 'Evaluate Azure checks against azure-dod and Graph checks against m365-dod.' }
+        return [pscustomobject]@{
+            Cloud            = $Cloud
+            AzureCloud       = $effAzDod
+            GraphCloud       = $effGrDod
+            AzureCheckStatus = 'evaluate'
+            GraphCheckStatus = $grStatusDod
+            FailClosed       = $failClosedDod
+            Note             = $noteDod
+        }
+    }
+
+    if ($normCloud -eq 'commercial') {
+        $effAzCom = if ([string]::IsNullOrWhiteSpace($normAz)) { 'commercial' } else { $normAz }
+        $effGrCom = if ([string]::IsNullOrWhiteSpace($normGr)) { 'commercial' } else { $normGr }
+        if ($effAzCom -ne 'commercial' -or ($effGrCom -notin @('commercial', 'none'))) {
+            return [pscustomobject]@{
+                Cloud            = $Cloud
+                AzureCloud       = $effAzCom
+                GraphCloud       = 'unknown'
+                AzureCheckStatus = if ($effAzCom -eq 'commercial') { 'evaluate' } else { 'unknown' }
+                GraphCheckStatus = 'unknown'
+                FailClosed       = $true
+                Note             = 'Mismatched azureCloud/graphCloud override for commercial cloud; failing closed to "unknown".'
+            }
+        }
+        $grStatusCom = if ($effGrCom -eq 'none') { 'skipped' } else { 'evaluate' }
+        return [pscustomobject]@{
+            Cloud            = $Cloud
+            AzureCloud       = 'commercial'
+            GraphCloud       = $effGrCom
+            AzureCheckStatus = 'evaluate'
+            GraphCheckStatus = $grStatusCom
+            FailClosed       = $false
+            Note             = 'Evaluate Azure + Graph checks against commercial profiles.'
+        }
+    }
+
+    if ($normCloud -eq 'usgov') {
+        $effAzGov = if ([string]::IsNullOrWhiteSpace($normAz)) { 'azure-usgov' } else { $normAz }
+        if ($effAzGov -ne 'azure-usgov') {
+            return [pscustomobject]@{
+                Cloud            = $Cloud
+                AzureCloud       = 'unknown'
+                GraphCloud       = 'unknown'
+                AzureCheckStatus = 'unknown'
+                GraphCheckStatus = 'unknown'
+                FailClosed       = $true
+                Note             = "Unsupported azureCloud '$effAzGov' for usgov deployment; failing closed."
+            }
+        }
+        if ([string]::IsNullOrWhiteSpace($normGr)) {
+            return [pscustomobject]@{
+                Cloud            = $Cloud
+                AzureCloud       = 'azure-usgov'
+                GraphCloud       = 'unknown'
+                AzureCheckStatus = 'evaluate'
+                GraphCheckStatus = 'unknown'
+                FailClosed       = $true
+                Note             = 'graphCloud omitted for usgov deployment; failing closed to "unknown" for all Graph/Entra/Intune checks.'
+            }
+        }
+        if ($normGr -eq 'm365-gcch') {
+            return [pscustomobject]@{
+                Cloud            = $Cloud
+                AzureCloud       = 'azure-usgov'
+                GraphCloud       = 'm365-gcch'
+                AzureCheckStatus = 'evaluate'
+                GraphCheckStatus = 'evaluate'
+                FailClosed       = $false
+                Note             = 'Evaluate Azure checks against azure-usgov and Graph checks against m365-gcch.'
+            }
+        }
+        if ($normGr -eq 'none') {
+            return [pscustomobject]@{
+                Cloud            = $Cloud
+                AzureCloud       = 'azure-usgov'
+                GraphCloud       = 'none'
+                AzureCheckStatus = 'evaluate'
+                GraphCheckStatus = 'skipped'
+                FailClosed       = $false
+                Note             = 'Evaluate Azure checks against azure-usgov; Graph checks skipped (graphCloud=none).'
+            }
+        }
+        return [pscustomobject]@{
+            Cloud            = $Cloud
+            AzureCloud       = 'azure-usgov'
+            GraphCloud       = 'unknown'
+            AzureCheckStatus = 'evaluate'
+            GraphCheckStatus = 'unknown'
+            FailClosed       = $true
+            Note             = "Unsupported graphCloud '$normGr' for usgov deployment; failing closed to 'unknown'."
+        }
+    }
+
+    return [pscustomobject]@{
+        Cloud            = $Cloud
+        AzureCloud       = 'unknown'
+        GraphCloud       = 'unknown'
+        AzureCheckStatus = 'unknown'
+        GraphCheckStatus = 'unknown'
+        FailClosed       = $true
+        Note             = "Unrecognized cloud '$Cloud'; failing closed."
+    }
+}
+
+function Test-DeploySecurityWaivers {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Validates the securityWaivers[] array in deploy-config/v2')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [System.Collections.IDictionary]$Config,
+
+        [DateTimeOffset]$NowUtc = [DateTimeOffset]::UtcNow,
+
+        [string]$ExpectedSubscriptionId,
+
+        [string]$ExpectedCloud,
+
+        [string]$ThreatRegisterPath,
+
+        [System.Collections.IDictionary]$ThreatRegister,
+
+        [string]$RepoRoot,
+
+        [string]$ContractRoot,
+
+        [switch]$ThrowOnError
+    )
+
+    $nowUtcNorm = $NowUtc.ToUniversalTime()
+    $boundSub = if ($Config.Contains('targetSubscriptionId') -and $null -ne $Config['targetSubscriptionId']) {
+        ([string]$Config['targetSubscriptionId']).Trim().ToLowerInvariant()
+    } else { '' }
+    $boundCloud = if ($Config.Contains('cloud') -and $null -ne $Config['cloud']) {
+        ([string]$Config['cloud']).Trim()
+    } else { '' }
+
+    $errors = [System.Collections.Generic.List[string]]::new()
+    $errorTags = [System.Collections.Generic.List[string]]::new()
+    $addErr = {
+        param([string]$Tag, [string]$Message)
+        $errors.Add($Message)
+        if (-not $errorTags.Contains($Tag)) {
+            $errorTags.Add($Tag)
+        }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedSubscriptionId) -and $boundSub -ine $ExpectedSubscriptionId.Trim()) {
+        & $addErr 'scope_mismatch' "Waiver scope binding mismatch: config targetSubscriptionId '$boundSub' does not match expected '$ExpectedSubscriptionId'."
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedCloud) -and $boundCloud -cne $ExpectedCloud.Trim()) {
+        & $addErr 'scope_mismatch' "Waiver scope binding mismatch: config cloud '$boundCloud' does not match expected '$ExpectedCloud'."
+    }
+
+    $activeWaivers = [System.Collections.Generic.List[object]]::new()
+    $waivedControlIds = [System.Collections.Generic.List[string]]::new()
+    $meteredControlIds = [System.Collections.Generic.List[string]]::new()
+
+    $hasWaivers = $Config.Contains('securityWaivers') -and $null -ne $Config['securityWaivers']
+    if (-not $hasWaivers) {
+        $emptyRes = [pscustomobject]@{
+            Valid                   = ($errors.Count -eq 0)
+            Errors                  = @($errors.ToArray())
+            ErrorTags               = @($errorTags.ToArray())
+            ActiveWaivers           = @()
+            WaivedControlIds        = @()
+            MeteredWaiverControlIds = @()
+            BoundSubscriptionId     = $boundSub
+            BoundCloud              = $boundCloud
+            EvaluatedAtUtc          = $nowUtcNorm.ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
+        }
+        if (-not $emptyRes.Valid -and $ThrowOnError) {
+            $maskedEmpty = Protect-DeploySecrets -InputText ($emptyRes.Errors -join '; ')
+            throw "Security waiver validation failed [$($emptyRes.ErrorTags -join ',')]: $maskedEmpty"
+        }
+        return $emptyRes
+    }
+
+    $rawWaivers = $Config['securityWaivers']
+    if ($rawWaivers -isnot [System.Collections.IList]) {
+        & $addErr 'schema' 'securityWaivers must be an array.'
+        $badTypeRes = [pscustomobject]@{
+            Valid                   = $false
+            Errors                  = @($errors.ToArray())
+            ErrorTags               = @($errorTags.ToArray())
+            ActiveWaivers           = @()
+            WaivedControlIds        = @()
+            MeteredWaiverControlIds = @()
+            BoundSubscriptionId     = $boundSub
+            BoundCloud              = $boundCloud
+            EvaluatedAtUtc          = $nowUtcNorm.ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
+        }
+        if ($ThrowOnError) {
+            throw "Security waiver validation failed [$($badTypeRes.ErrorTags -join ',')]: $($badTypeRes.Errors -join '; ')"
+        }
+        return $badTypeRes
+    }
+
+    if ($rawWaivers.Count -gt 25) {
+        & $addErr 'schema' "securityWaivers count ($($rawWaivers.Count)) exceeds maximum 25."
+    }
+
+    if ($rawWaivers.Count -eq 0) {
+        $zeroRes = [pscustomobject]@{
+            Valid                   = ($errors.Count -eq 0)
+            Errors                  = @($errors.ToArray())
+            ErrorTags               = @($errorTags.ToArray())
+            ActiveWaivers           = @()
+            WaivedControlIds        = @()
+            MeteredWaiverControlIds = @()
+            BoundSubscriptionId     = $boundSub
+            BoundCloud              = $boundCloud
+            EvaluatedAtUtc          = $nowUtcNorm.ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
+        }
+        if (-not $zeroRes.Valid -and $ThrowOnError) {
+            $maskedZero = Protect-DeploySecrets -InputText ($zeroRes.Errors -join '; ')
+            throw "Security waiver validation failed [$($zeroRes.ErrorTags -join ',')]: $maskedZero"
+        }
+        return $zeroRes
+    }
+
+    if ([string]::IsNullOrWhiteSpace($boundSub) -or [string]::IsNullOrWhiteSpace($boundCloud)) {
+        & $addErr 'scope_mismatch' 'Active securityWaivers require enclosing deploy-config targetSubscriptionId and cloud.'
+    }
+
+    $c38Map = [System.Collections.Generic.Dictionary[string, bool]]::new([System.StringComparer]::Ordinal)
+    $regDoc = Get-DeployThreatRegister -ThreatRegisterPath $ThreatRegisterPath -ThreatRegister $ThreatRegister -RepoRoot $RepoRoot -ContractRoot $ContractRoot
+    if ($null -ne $regDoc -and $regDoc.Contains('threats') -and $regDoc['threats'] -is [System.Collections.IList]) {
+        foreach ($threat in $regDoc['threats']) {
+            if ($threat -isnot [System.Collections.IDictionary] -or -not $threat.Contains('id') -or -not $threat.Contains('controls')) { continue }
+            $tIdKey = ([string]$threat['id']).Trim()
+            foreach ($ctrl in @($threat['controls'])) {
+                if ($ctrl -isnot [System.Collections.IDictionary] -or -not $ctrl.Contains('controlId')) { continue }
+                $cIdKey = ([string]$ctrl['controlId']).Trim()
+                $isWaivable = ($ctrl.Contains('waivable') -and $ctrl['waivable'] -eq $true)
+                $c38Map["${tIdKey}|${cIdKey}"] = $isWaivable
+            }
+        }
+    }
+    else {
+        foreach ($kv in $script:EmbeddedC38ControlMap.GetEnumerator()) {
+            $c38Map[[string]$kv.Key] = [bool]$kv.Value
+        }
+    }
+
+    $rxTimeout = [timespan]::FromMilliseconds(100)
+    $rxOpts = [System.Text.RegularExpressions.RegexOptions]::CultureInvariant
+    $controlIdRx = [regex]::new('\A[A-Za-z0-9._-]{1,64}\z', $rxOpts, $rxTimeout)
+    $threatIdRx = [regex]::new('\AAVD-T\d{2}\z', $rxOpts, $rxTimeout)
+    $approvedByRx = [regex]::new('\A[a-z0-9][a-z0-9._-]{1,63}\z', $rxOpts, $rxTimeout)
+    $allowedKeys = [string[]]@('controlId', 'threatId', 'reason', 'issuedUtc', 'expiresUtc', 'approvedBy')
+    $seenPairs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+
+    for ($idx = 0; $idx -lt $rawWaivers.Count; $idx++) {
+        $item = $rawWaivers[$idx]
+        if ($item -isnot [System.Collections.IDictionary]) {
+            & $addErr 'schema' "securityWaivers[$idx] must be an object."
+            continue
+        }
+
+        $missingReq = $false
+        foreach ($rk in $allowedKeys) {
+            if (-not $item.Contains($rk) -or $null -eq $item[$rk]) {
+                & $addErr 'schema' "securityWaivers[$idx] missing required property '$rk'."
+                $missingReq = $true
+            }
+        }
+        foreach ($ik in $item.Keys) {
+            if ($allowedKeys -notcontains [string]$ik) {
+                & $addErr 'schema' "securityWaivers[$idx] contains disallowed property '$ik'."
+            }
+        }
+        if ($missingReq) { continue }
+
+        $cId = [string]$item['controlId']
+        $tId = [string]$item['threatId']
+        $reasonVal = $item['reason']
+        $issuedStr = [string]$item['issuedUtc']
+        $expiresStr = [string]$item['expiresUtc']
+        $approvedVal = $item['approvedBy']
+
+        $itemValid = $true
+
+        if (-not ($item['controlId'] -is [string]) -or -not $controlIdRx.IsMatch($cId)) {
+            & $addErr 'schema' "securityWaivers[$idx].controlId '$cId' violates schema pattern."
+            $itemValid = $false
+        }
+        if (-not ($item['threatId'] -is [string]) -or -not $threatIdRx.IsMatch($tId)) {
+            & $addErr 'schema' "securityWaivers[$idx].threatId '$tId' violates schema pattern."
+            $itemValid = $false
+        }
+
+        if (-not ($approvedVal -is [string])) {
+            & $addErr 'approved_by' "securityWaivers[$idx].approvedBy must be a string handle."
+            $itemValid = $false
+        }
+        else {
+            $appStr = [string]$approvedVal
+            if ($appStr.Contains('@') -or -not $approvedByRx.IsMatch($appStr)) {
+                & $addErr 'approved_by' "securityWaivers[$idx].approvedBy must be a role handle without '@' matching ^[a-z0-9][a-z0-9._-]{1,63}$."
+                $itemValid = $false
+            }
+        }
+
+        if (-not ($reasonVal -is [string])) {
+            & $addErr 'schema' "securityWaivers[$idx].reason must be a string."
+            $itemValid = $false
+        }
+        else {
+            $reasonStr = [string]$reasonVal
+            $hasSmuggling = $false
+            $hasNonWs = $false
+            $runeCount = 0
+            foreach ($rune in $reasonStr.EnumerateRunes()) {
+                $runeCount++
+                $cp = $rune.Value
+                if (
+                    ($cp -ge 0x0000 -and $cp -le 0x001F) -or
+                    ($cp -ge 0x007F -and $cp -le 0x009F) -or
+                    ($cp -eq 0x00AD) -or
+                    ($cp -eq 0x034F) -or
+                    ($cp -eq 0x061C) -or
+                    ($cp -ge 0x200B -and $cp -le 0x200F) -or
+                    ($cp -ge 0x2028 -and $cp -le 0x202E) -or
+                    ($cp -ge 0x2060 -and $cp -le 0x2064) -or
+                    ($cp -ge 0x2066 -and $cp -le 0x2069) -or
+                    ($cp -ge 0xFE00 -and $cp -le 0xFE0F) -or
+                    ($cp -eq 0xFEFF) -or
+                    ($cp -ge 0xFFF9 -and $cp -le 0xFFFB) -or
+                    ($cp -eq 0xFFFD) -or
+                    ($cp -ge 0xE0000 -and $cp -le 0xE007F) -or
+                    ($cp -ge 0xE0100 -and $cp -le 0xE01EF)
+                ) {
+                    $hasSmuggling = $true
+                    break
+                }
+                if (-not [System.Text.Rune]::IsWhiteSpace($rune)) {
+                    $hasNonWs = $true
+                }
+            }
+            if ($hasSmuggling) {
+                & $addErr 'reason_smuggling' "securityWaivers[$idx].reason contains disallowed control, bidi, invisible, or Unicode tag characters."
+                $itemValid = $false
+            }
+            elseif (-not $hasNonWs) {
+                & $addErr 'reason_whitespace' "securityWaivers[$idx].reason must contain non-whitespace characters."
+                $itemValid = $false
+            }
+            elseif ($runeCount -lt 12 -or $runeCount -gt 240) {
+                & $addErr 'schema' "securityWaivers[$idx].reason length ($runeCount runes) must be between 12 and 240."
+                $itemValid = $false
+            }
+        }
+
+        $issuedCheck = Test-IsoUtcTimestamp -Value $issuedStr -ReferenceUtc $nowUtcNorm
+        $expiresCheck = Test-IsoUtcTimestamp -Value $expiresStr -ReferenceUtc $nowUtcNorm
+        if (-not $issuedCheck.Valid) {
+            & $addErr 'calendar_date' "securityWaivers[$idx].issuedUtc invalid: $($issuedCheck.Reason)"
+            $itemValid = $false
+        }
+        if (-not $expiresCheck.Valid) {
+            & $addErr 'calendar_date' "securityWaivers[$idx].expiresUtc invalid: $($expiresCheck.Reason)"
+            $itemValid = $false
+        }
+        if ($issuedCheck.Valid -and $expiresCheck.Valid) {
+            $issuedDto = $issuedCheck.ParsedUtc
+            $expiresDto = $expiresCheck.ParsedUtc
+            if ($expiresDto -lt $issuedDto) {
+                & $addErr 'inverted_window' "securityWaivers[$idx] expiresUtc '$expiresStr' precedes issuedUtc '$issuedStr'."
+                $itemValid = $false
+            }
+            elseif (($expiresDto - $issuedDto).TotalDays -gt 180) {
+                & $addErr 'window_exceeds_180_days' "securityWaivers[$idx] validity window exceeds 180 days."
+                $itemValid = $false
+            }
+            if ($issuedDto -gt $nowUtcNorm) {
+                & $addErr 'future_issued' "securityWaivers[$idx].issuedUtc '$issuedStr' is in the future relative to evaluation time."
+                $itemValid = $false
+            }
+            if ($expiresDto -lt $nowUtcNorm) {
+                & $addErr 'expired' "securityWaivers[$idx].expiresUtc '$expiresStr' is expired relative to evaluation time."
+                $itemValid = $false
+            }
+        }
+
+        $pairKey = "${tId}|${cId}"
+        if (-not $seenPairs.Add($pairKey)) {
+            & $addErr 'duplicate_waiver' "securityWaivers[$idx] duplicates (controlId='$cId', threatId='$tId')."
+            $itemValid = $false
+        }
+
+        if (-not $c38Map.ContainsKey($pairKey)) {
+            & $addErr 'unknown_control' "securityWaivers[$idx] targets unknown C38 control ($tId / $cId)."
+            $itemValid = $false
+        }
+        elseif (-not $c38Map[$pairKey]) {
+            & $addErr 'non_waivable' "securityWaivers[$idx] targets non-waivable C38 hard-floor control ($tId / $cId)."
+            $itemValid = $false
+        }
+
+        if ($itemValid) {
+            $activeWaivers.Add([pscustomobject]@{
+                controlId           = $cId
+                threatId            = $tId
+                issuedUtc           = $issuedStr
+                expiresUtc          = $expiresStr
+                approvedBy          = [string]$approvedVal
+                boundSubscriptionId = $boundSub
+                boundCloud          = $boundCloud
+            })
+            if (-not $waivedControlIds.Contains($cId)) {
+                $waivedControlIds.Add($cId)
+            }
+            if ((Test-IsMeteredSecurityControl -ControlId $cId) -and -not $meteredControlIds.Contains($cId)) {
+                $meteredControlIds.Add($cId)
+            }
+        }
+    }
+
+    $result = [pscustomobject]@{
+        Valid                   = ($errors.Count -eq 0)
+        Errors                  = @($errors.ToArray())
+        ErrorTags               = @($errorTags.ToArray())
+        ActiveWaivers           = @($activeWaivers.ToArray())
+        WaivedControlIds        = @($waivedControlIds.ToArray())
+        MeteredWaiverControlIds = @($meteredControlIds.ToArray())
+        BoundSubscriptionId     = $boundSub
+        BoundCloud              = $boundCloud
+        EvaluatedAtUtc          = $nowUtcNorm.ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
+    }
+
+    if (-not $result.Valid -and $ThrowOnError) {
+        $maskedErrs = Protect-DeploySecrets -InputText ($result.Errors -join '; ')
+        throw "Security waiver validation failed [$($result.ErrorTags -join ',')]: $maskedErrs"
+    }
+
+    return $result
+}
+
 function Test-DeployPreflight {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingEmptyCatchBlock', '', Justification = 'Best-effort preflight baseline discovery fallback preserved verbatim from avd-ops@be7e2d6c.')]
     [CmdletBinding()]
@@ -3222,6 +3811,13 @@ function Test-DeployPreflight {
         [hashtable]$ReadOnlyContexts = @{},
         [string]$LabSubscriptionsPath,
         [switch]$Unattended,
+        [DateTimeOffset]$NowUtc = [DateTimeOffset]::UtcNow,
+        [string]$ThreatRegisterPath,
+        [System.Collections.IDictionary]$ThreatRegister,
+        [System.Collections.IDictionary]$WrittenCostEstimate,
+        [switch]$RequireCostEstimateForMeteredWaivers,
+        [string]$AzureCloud = '',
+        [string]$GraphCloud = '',
         [string]$RepoRoot,
         [string]$ContractRoot
     )
@@ -3240,6 +3836,45 @@ function Test-DeployPreflight {
     $errors = [System.Collections.Generic.List[string]]::new()
 
     [void](Assert-WriteVsReadOnlyDisjoint -ApprovedSubscriptions $approved -ReadOnlyPlatformSubscriptions $readOnlySubs)
+
+    $cloudParity = Resolve-DeployCloudParity -Cloud $cloud -AzureCloud $AzureCloud -GraphCloud $GraphCloud
+    if ($cloudParity.FailClosed) {
+        $warnings.Add("Cloud parity fail-closed: $($cloudParity.Note)")
+    }
+
+    $waiverRes = Test-DeploySecurityWaivers -Config $Config -NowUtc $NowUtc `
+        -ExpectedSubscriptionId $targetSub -ExpectedCloud $cloud `
+        -ThreatRegisterPath $ThreatRegisterPath -ThreatRegister $ThreatRegister `
+        -RepoRoot $RepoRoot -ContractRoot $ContractRoot
+    if (-not $waiverRes.Valid) {
+        foreach ($wErr in $waiverRes.Errors) {
+            $errors.Add($wErr)
+        }
+    }
+
+    if ($Config.Contains('storagePublicNetworkAccess') -and -not [string]::IsNullOrWhiteSpace([string]$Config['storagePublicNetworkAccess'])) {
+        $pnaVal = [string]$Config['storagePublicNetworkAccess']
+        if ($pnaVal -cne 'Disabled' -and -not ($waiverRes.WaivedControlIds -contains 't15-storage-disable-public-network')) {
+            $errors.Add("Unwaived relaxed control: storagePublicNetworkAccess='$pnaVal' requires an active securityWaivers[] entry for controlId 't15-storage-disable-public-network' (AVD-T15).")
+        }
+    }
+
+    $requiresCostReeval = ($waiverRes.MeteredWaiverControlIds.Count -gt 0)
+    if ($requiresCostReeval) {
+        if ($null -ne $WrittenCostEstimate) {
+            $estSchema = if ($WrittenCostEstimate.Contains('schema')) { [string]$WrittenCostEstimate['schema'] } else { '' }
+            $estDigestVal = if ($WrittenCostEstimate.Contains('estimateDigest')) { [string]$WrittenCostEstimate['estimateDigest'] } else { '' }
+            if ($estSchema -cne 'written-cost-estimate/v2' -or [string]::IsNullOrWhiteSpace($estDigestVal)) {
+                $errors.Add("Active metered security waiver(s) ($($waiverRes.MeteredWaiverControlIds -join ', ')) require valid written-cost-estimate/v2 re-evaluation with estimateDigest.")
+            }
+        }
+        else {
+            $warnings.Add("Active metered security waiver(s) ($($waiverRes.MeteredWaiverControlIds -join ', ')) require written-cost-estimate/v2 re-evaluation.")
+            if ($RequireCostEstimateForMeteredWaivers) {
+                $errors.Add("Active metered security waiver(s) ($($waiverRes.MeteredWaiverControlIds -join ', ')) require written-cost-estimate/v2 re-evaluation.")
+            }
+        }
+    }
 
     if ($pathKey -eq 'poc' -and $Config.Contains('keyManagementDisks') -and [string]$Config['keyManagementDisks'] -eq 'CustomerManaged') {
         throw "Unsupported keyManagementDisks 'CustomerManaged' for path 'poc' (hostpoolPoc.json has no keyManagementDisks parameter)."
@@ -3315,6 +3950,9 @@ function Test-DeployPreflight {
     }
 
     $isLabCfg = [bool]$Config['isLab']
+    if ($Config['keyVaultEnablePurgeProtection'] -eq $false -and -not ($isLabCfg -and $Config['reuseExistingKeyVault'] -ne $true)) {
+        $errors.Add('keyVaultEnablePurgeProtection=false is strictly restricted to disposable isLab=true deployments without Key Vault reuse.')
+    }
     if ($isLabCfg -and $Config.Contains('auditRetentionDays') -and $null -ne $Config['auditRetentionDays'] -and [int]$Config['auditRetentionDays'] -gt 31) {
         $errors.Add("caf-audit-retention-gate: auditRetentionDays ($($Config['auditRetentionDays'])) cannot exceed 31 days when isLab is true.")
     }
@@ -4123,10 +4761,14 @@ function Test-DeployPreflight {
     }
 
     return [pscustomobject]@{
-        Passed            = ($errors.Count -eq 0)
-        Errors            = @($errors.ToArray())
-        Warnings          = @($warnings.ToArray())
-        OwnershipBaseline = [ordered]@{
+        Passed                           = ($errors.Count -eq 0)
+        Errors                           = @($errors.ToArray())
+        Warnings                         = @($warnings.ToArray())
+        CloudParity                      = $cloudParity
+        SecurityWaivers                  = $waiverRes
+        RequiresCostEstimateReevaluation = $requiresCostReeval
+        MeteredWaiverControlIds          = @($waiverRes.MeteredWaiverControlIds)
+        OwnershipBaseline                = [ordered]@{
             labRunId               = [string]$Config['labRunId']
             approvedSubscriptions  = [string[]]@($approved | ForEach-Object { ([string]$_).ToLowerInvariant() })
             preExistingResourceIds = [string[]]@($preExistingResSet | ForEach-Object { [string]$_ })
@@ -6587,6 +7229,32 @@ function Unwrap-PsObjectForJsonInternal {
     return $Value
 }
 
+function Set-DeployVerificationState {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Mutates in-memory checkpoint hashtable and persists atomic checkpoint when path provided')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [System.Collections.IDictionary]$CheckpointData,
+
+        [Parameter(Mandatory)]
+        [ValidateSet('configuration_validated', 'deployment_in_progress', 'deployed_pending_verification', 'verified', 'verification_failed', 'verification_unavailable')]
+        [string]$VerificationState,
+
+        [string]$CheckpointPath,
+
+        [string]$OutputPath,
+
+        [string]$HmacKeyDirectory
+    )
+
+    $CheckpointData['verificationState'] = $VerificationState
+    if (-not [string]::IsNullOrWhiteSpace($CheckpointPath)) {
+        $effOut = if (-not [string]::IsNullOrWhiteSpace($OutputPath)) { $OutputPath } else { Split-Path -Parent $CheckpointPath }
+        Save-DeployCheckpoint -CheckpointPath $CheckpointPath -CheckpointData $CheckpointData -OutputPath $effOut -HmacKeyDirectory $HmacKeyDirectory
+    }
+    return $VerificationState
+}
+
 function Save-DeployCheckpoint {
     param(
         [Parameter(Mandatory)]
@@ -6600,6 +7268,13 @@ function Save-DeployCheckpoint {
 
     if (Test-IsInsideGitRepo -Path $CheckpointPath) {
         throw "Refusing to write deploy-checkpoint.json inside a git working tree: '$CheckpointPath'."
+    }
+
+    if ($CheckpointData.Contains('verificationState') -and $null -ne $CheckpointData['verificationState']) {
+        $verState = [string]$CheckpointData['verificationState']
+        if ($script:ValidVerificationStates -notcontains $verState) {
+            throw "Invalid verificationState '$verState'."
+        }
     }
 
     $canonCfg = ConvertTo-CanonicalJson -InputObject $CheckpointData['resolvedConfig']
@@ -7131,6 +7806,7 @@ function Invoke-FederalAvdStage {
         foreach ($existing in @($CheckpointData['stages'])) { $stagesList.Add($existing) }
         $stagesList.Add($stageEntry)
         $CheckpointData['stages'] = @($stagesList.ToArray())
+        $CheckpointData['verificationState'] = 'deployment_in_progress'
         Save-DeployCheckpoint -CheckpointPath $CheckpointPath -CheckpointData $CheckpointData -OutputPath $OutputPath -HmacKeyDirectory $HmacKeyDirectory
 
         Write-DeployLog -Stage $Stage -Message "Starting New-AzSubscriptionDeployment name=$deployName location=$location"
@@ -7301,6 +7977,7 @@ function Invoke-FederalAvdStage {
             }
             else {
                 $stageEntry['status'] = 'succeeded'
+                $CheckpointData['verificationState'] = 'deployed_pending_verification'
             }
             $stageEntry['completedAtUtc'] = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
             Save-DeployCheckpoint -CheckpointPath $CheckpointPath -CheckpointData $CheckpointData -OutputPath $OutputPath -HmacKeyDirectory $HmacKeyDirectory
@@ -7356,6 +8033,8 @@ function Resume-FederalAvdDeploy {
         [int]$PollIntervalSeconds = 5,
         [string]$HmacKeyDirectory,
         [DateTimeOffset]$NowUtc = [DateTimeOffset]::UtcNow,
+        [string]$ThreatRegisterPath,
+        [System.Collections.IDictionary]$ThreatRegister,
         [scriptblock]$PinContextFn,
         [scriptblock]$HttpRequester,
         [scriptblock]$SleepFn,
@@ -7373,15 +8052,32 @@ function Resume-FederalAvdDeploy {
         throw "Checkpoint federalAvdRef '$($cpData['federalAvdRef'])' differs from pinned contract SHA '$($bundle.Contract['pinnedSha40'])'; upgrades across -Resume are refused."
     }
 
-    # Verify digests & optional HMAC (using constant-time FixedTimeEquals)
+    # Verify digests & fail-closed HMAC (using constant-time FixedTimeEquals)
     $resolvedCfg = $cpData['resolvedConfig']
     $expectedCfgDigest = Get-Sha256Hex -Text (ConvertTo-CanonicalJson -InputObject $resolvedCfg)
     if ($cpData['resolvedConfigDigest'] -cne $expectedCfgDigest) {
         throw "Checkpoint resolvedConfigDigest mismatch (expected $expectedCfgDigest, got $($cpData['resolvedConfigDigest']))."
     }
 
-    if ($cpData.Contains('checkpointHmac')) {
-        [void](Test-DeployCheckpointHmac -CheckpointData $cpData -HmacKeyDirectory $HmacKeyDirectory -ThrowOnFailure)
+    # Fail-closed HMAC verification (constant-time FixedTimeEquals); stripping checkpointHmac must throw.
+    [void](Test-DeployCheckpointHmac -CheckpointData $cpData -HmacKeyDirectory $HmacKeyDirectory -ThrowOnFailure)
+
+    # Re-validate securityWaivers[], relaxed controls, and (targetSubscriptionId, cloud) scope binding on every resume
+    $cpCloudNorm = [string]$cpData['cloud']
+    $cfgTargetSubNorm = ([string]$resolvedCfg['targetSubscriptionId']).Trim().ToLowerInvariant()
+    $cpApprovedNorm = @($cpData['approvedSubscriptions'] | ForEach-Object { ([string]$_).Trim().ToLowerInvariant() })
+    if (-not ($cpApprovedNorm -contains $cfgTargetSubNorm)) {
+        throw "Checkpoint resolvedConfig.targetSubscriptionId '$cfgTargetSubNorm' is outside checkpoint approvedSubscriptions."
+    }
+    $resumeWaivers = Test-DeploySecurityWaivers -Config $resolvedCfg -NowUtc $NowUtc `
+        -ExpectedSubscriptionId $cfgTargetSubNorm -ExpectedCloud $cpCloudNorm `
+        -ThreatRegisterPath $ThreatRegisterPath -ThreatRegister $ThreatRegister `
+        -RepoRoot $RepoRoot -ContractRoot $ContractRoot -ThrowOnError
+    if ($resolvedCfg.Contains('storagePublicNetworkAccess') -and -not [string]::IsNullOrWhiteSpace([string]$resolvedCfg['storagePublicNetworkAccess'])) {
+        $resumePna = [string]$resolvedCfg['storagePublicNetworkAccess']
+        if ($resumePna -cne 'Disabled' -and -not ($resumeWaivers.WaivedControlIds -contains 't15-storage-disable-public-network')) {
+            throw "Checkpoint resume blocked: storagePublicNetworkAccess='$resumePna' lacks an active securityWaivers[] entry for 't15-storage-disable-public-network' (AVD-T15)."
+        }
     }
 
     if ($cpData.Contains('pausedState') -and $cpData['pausedState'] -is [System.Collections.IDictionary]) {
@@ -7435,6 +8131,13 @@ function Resume-FederalAvdDeploy {
         -ConfirmManagedHsmSoftDeleteBilling:$ConfirmManagedHsmSoftDeleteBilling -GoBatchRef $GoBatchRef `
         -AllowSmallUnknownCeiling:$AllowSmallUnknownCeiling -SmallCeilingJustification $SmallCeilingJustification `
         -Unattended:$Unattended -NowUtc $NowUtc -RepoRoot $RepoRoot -ContractRoot $ContractRoot)
+
+    $changedCp = $false
+    if ($resumeWaivers.MeteredWaiverControlIds.Count -gt 0 -and ([string]$cpData['estimateDigest'] -cne $est.EstimateDigest -or [string]$cpData['writtenCostEstimate']['schema'] -cne 'written-cost-estimate/v2')) {
+        $cpData['writtenCostEstimate'] = $est.WrittenCostEstimate
+        $cpData['estimateDigest'] = $est.EstimateDigest
+        $changedCp = $true
+    }
 
     $subId = [string]$resolvedCfg['targetSubscriptionId']
     $tenId = [string]$cpData['tenantId']
@@ -7490,7 +8193,6 @@ function Resume-FederalAvdDeploy {
     }
 
     $exitCode = 0
-    $changedCp = $false
     foreach ($st in @($cpData['stages'])) {
         $prevStatus = [string]$st['status']
         $depName = [string]$st['deploymentName']
@@ -7661,6 +8363,21 @@ function Resume-FederalAvdDeploy {
                 $exitCode = Resolve-DeployExitCodePrecedence -CurrentCode $exitCode -CandidateCode 1
                 break
             }
+        }
+    }
+
+    if ($exitCode -eq 4) {
+        $curVerInProg = if ($cpData.Contains('verificationState')) { [string]$cpData['verificationState'] } else { '' }
+        if ($curVerInProg -cne 'deployment_in_progress') {
+            $cpData['verificationState'] = 'deployment_in_progress'
+            $changedCp = $true
+        }
+    }
+    elseif ($exitCode -eq 0 -and [string]::IsNullOrWhiteSpace($FederalAvdPath)) {
+        $curVer = if ($cpData.Contains('verificationState')) { [string]$cpData['verificationState'] } else { '' }
+        if ([string]::IsNullOrWhiteSpace($curVer) -or $curVer -in @('configuration_validated', 'deployment_in_progress')) {
+            $cpData['verificationState'] = 'deployed_pending_verification'
+            $changedCp = $true
         }
     }
 
@@ -9835,6 +10552,16 @@ function Invoke-FederalAvdCli {
             if ($ParameterSetName -ne 'Config') {
                 throw '-EstimateOnly is only supported with -ConfigFile.'
             }
+            [void](Test-DeploySecurityWaivers -Config $config -NowUtc $startUtc -RepoRoot $RepoRoot -ContractRoot $ContractRoot -ThrowOnError)
+            if ($config.Contains('storagePublicNetworkAccess') -and -not [string]::IsNullOrWhiteSpace([string]$config['storagePublicNetworkAccess'])) {
+                $estPna = [string]$config['storagePublicNetworkAccess']
+                if ($estPna -cne 'Disabled') {
+                    $estWaivers = Test-DeploySecurityWaivers -Config $config -NowUtc $startUtc -RepoRoot $RepoRoot -ContractRoot $ContractRoot
+                    if (-not ($estWaivers.WaivedControlIds -contains 't15-storage-disable-public-network')) {
+                        throw "Unwaived relaxed control: storagePublicNetworkAccess='$estPna' requires an active securityWaivers[] entry for 't15-storage-disable-public-network' (AVD-T15)."
+                    }
+                }
+            }
             if ($PreflightOnly -and $LiveEgressProbe) {
                 $probeEstOut = Invoke-BrownfieldLiveEgressProbe -Config $config -EstimateOnly -OutputPath $OutputPath -AllowInRepo:$AllowInRepo `
                     -ProbeResourceGroupName $ProbeResourceGroupName -ProbeImageVersion $ProbeImageVersion `
@@ -10028,6 +10755,7 @@ function Invoke-FederalAvdCli {
             resolvedConfig          = $config
             resolvedConfigDigest    = Get-Sha256Hex -Text (ConvertTo-CanonicalJson -InputObject $config)
             estimateDigest          = $est.EstimateDigest
+            verificationState       = 'configuration_validated'
             startedAtUtc            = $startUtc.ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
             stages                  = @()
             createdResourceGroups   = @()
@@ -13503,6 +14231,9 @@ Export-ModuleMember -Function @(
     'Assert-PinnedAzContext',
     'Assert-WriteVsReadOnlyDisjoint',
     'Test-IsLabSubscription',
+    'Test-DeploySecurityWaivers',
+    'Resolve-DeployCloudParity',
+    'Set-DeployVerificationState',
     'Test-DeployPreflight',
     'New-DeployPricesHttpHandler',
     'Get-DeployPrices',

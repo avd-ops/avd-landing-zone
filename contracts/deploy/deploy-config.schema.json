@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://avd-ops.dev/schemas/deploy-config/v2.json",
+  "$id": "https://assess.avd-ops.dev/schemas/deploy-config/v2.json",
   "title": "deploy-config/v2: FederalAVD CLI and stepper deployment configuration",
   "description": "Strict Draft 2020-12 configuration contract shared by /deploy/ browser export and Invoke-FederalAvdDeploy.ps1. Prohibits all secureString secrets and unsupported keywords.",
   "type": "object",
@@ -1115,6 +1115,53 @@
     },
     "existingPrivateDnsZoneResourceIds": {
       "$ref": "#/$defs/privateDnsZoneMap"
+    },
+    "securityWaivers": {
+      "type": "array",
+      "maxItems": 25,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "maxProperties": 6,
+        "required": [
+          "controlId",
+          "threatId",
+          "reason",
+          "issuedUtc",
+          "expiresUtc",
+          "approvedBy"
+        ],
+        "properties": {
+          "controlId": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9._-]+$"
+          },
+          "threatId": {
+            "type": "string",
+            "maxLength": 16,
+            "pattern": "^AVD-T\\d{2}$"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 12,
+            "maxLength": 240,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]{12,240}$"
+          },
+          "issuedUtc": {
+            "$ref": "#/$defs/isoUtcTimestamp"
+          },
+          "expiresUtc": {
+            "$ref": "#/$defs/isoUtcTimestamp"
+          },
+          "approvedBy": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$"
+          }
+        }
+      }
     }
   },
   "allOf": [

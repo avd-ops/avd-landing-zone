@@ -45,13 +45,13 @@
     },
     "deploy-config.schema.json": {
       "sourcePath": "site/deploy/deploy-config.schema.json",
-      "sha256": "23a2d51c7dba30e5c1f46a00235ff04762b941d27cd1a7687bb3347477c3cf87",
-      "bytes": 34797
+      "sha256": "05e53a7d7b28924a1218dcd542be7ae5d881d898817b535e19061b12feac0869",
+      "bytes": 36059
     },
     "deploy-checkpoint.schema.json": {
       "sourcePath": "site/deploy/deploy-checkpoint.schema.json",
-      "sha256": "5dd526d3a49fb86f91bdf7eb73ce7a7a5ee94cd0c479f2106153041f1be18eb0",
-      "bytes": 64188
+      "sha256": "75dcd06018a495f51bb6eb92da728053e3989c059cbb980e9dfc0f7a49091e49",
+      "bytes": 65909
     },
     "missionlz-config.schema.json": {
       "sourcePath": "site/deploy/missionlz-config.schema.json",
@@ -140,8 +140,8 @@
     },
     "scripts/deploy/FederalAvdDeploy.psm1": {
       "sourcePath": "scripts/deploy/FederalAvdDeploy.psm1",
-      "sourceSha256": "d8406abb380cd9ae5e641bca3769e23ae8aebf6f5e0aa475ecb75217233a2f46",
-      "migratedSha256": "3bebd380b55c8ff2e3aff3cb94be902ddf449c90bd38aa79b4e6ce31c51565f9",
+      "sourceSha256": "f03740062fdf8c035acfdd928186b7d3e3e09c300c36f403bc1d8eb876a29984",
+      "migratedSha256": "ac0c7cfb3d875dc0564060b0715047a15744fd8829a3bf2c6f61607bec6a1910",
       "parityMode": "path-resolution-fallback"
     },
     "scripts/deploy/ConvertFrom-AvdIntakeToDeployConfig.ps1": {
