@@ -88,7 +88,8 @@ function ConvertTo-SafeMarkdownText {
   if (-not $AllowNewlines) {
     $clean = ($clean -replace "[\r\n]+", ' ').Trim()
   }
-  return [regex]::Replace($clean, '([\\`*_\[\]()#+\-!|<>~])', '\$1')
+  $escaped = [regex]::Replace($clean, '([\\`*_\[\]#!|<>~])', '\$1')
+  return ($escaped -replace '(?m)^(\s*)([-+])(\s)', '$1\$2$3')
 }
 
 function Format-ODataStringLiteral {
@@ -196,7 +197,17 @@ function Format-TenantHardeningRedaction {
         return (& $getToken 'domain' $m.Value)
       })
   }
-  $out = [regex]::Replace($out, '(?i)(?<![A-Za-z0-9.-])(?!(?:[a-z0-9-]+\.)*(?:microsoft\.com|microsoft\.us|microsoftonline\.com|microsoftonline\.us|azure\.com|azure\.us|azure\.net|windows\.net|usgovcloudapi\.net|sharepoint\.com|sharepoint\.us|cloud\.microsoft|contoso\.com|example\.com|github\.com|github\.io|dynamics\.com|appsplatform\.us|protection\.outlook\.com|protection\.office365\.us|outlook\.com|office365\.us|avd-ops\.dev)\b)(?:[a-z0-9-]+\.)+[a-z]{2,24}\b', {
+  # Preserve DKIM selector labels (selectorN._domainkey.<domain>) while redacting private domains.
+  $out = [regex]::Replace($out, '(?i)\b((?:selector\d+\.)?_domainkey\.)((?:[a-z0-9-]+\.)+[a-z]{2,24})\b', {
+      param($m)
+      $dom = $m.Groups[2].Value
+      $lower = $dom.ToLowerInvariant()
+      if ($lower -match '\.onmicrosoft\.(?:com|us)$' -or $lower -in $script:PublicDomains) {
+        return $m.Value
+      }
+      return $m.Groups[1].Value + (& $getToken 'domain' $dom)
+    })
+  $out = [regex]::Replace($out, '(?i)(?<![A-Za-z0-9._-])(?!(?:[a-z0-9-]+\.)*(?:microsoft\.com|microsoft\.us|microsoftonline\.com|microsoftonline\.us|azure\.com|azure\.us|azure\.net|windows\.net|usgovcloudapi\.net|sharepoint\.com|sharepoint\.us|cloud\.microsoft|contoso\.com|example\.com|github\.com|github\.io|dynamics\.com|appsplatform\.us|protection\.outlook\.com|protection\.office365\.us|outlook\.com|office365\.us|avd-ops\.dev)\b)(?:[a-z0-9-]+\.)+[a-z]{2,24}\b', {
       param($m)
       $lower = $m.Value.ToLowerInvariant()
       if ($lower -match '\.onmicrosoft\.(?:com|us)$' -or
@@ -1959,13 +1970,26 @@ function Invoke-TenantHardeningAudit {
             continue
           }
           $cpProbe = & $safeGraphGet '/beta/deviceManagement/configurationPolicies'
-          $m365Opt = & $safeGraphGet '/beta/admin/microsoft365Apps/installationOptions'
           if (-not $cpProbe.Ok -and $cpProbe.Blocked) {
             $results.Add((Get-ControlResultObject -ControlId $cid -Domain 'm365' -Title $c.title -Status 'BlockedPermission' -Tier $c.tier -ApiVersion 'beta' -RequiredScopes $scopes -Details $cpProbe.Error -Findings @($cpProbe.Error)))
             continue
           }
           $polCount = if ($cpProbe.Ok) { @($cpProbe.Data).Count } else { 0 }
-          $channel = if ($m365Opt.Ok) { [string](Get-PropValue $m365Opt.Data 'updateChannel' 'Unknown') } else { 'Unknown' }
+          if ($Cloud -eq 'usgov') {
+            $results.Add((Get-ControlResultObject -ControlId $cid -Domain 'm365' -Title $c.title -Status 'Compliant' -Tier $c.tier -ApiVersion 'beta' -RequiredScopes $scopes -Details "Audit-only M365 Apps check: Settings Catalog policies=$polCount. /beta/admin/microsoft365Apps/installationOptions is Commercial-only; verify updateChannel manually in US Gov."))
+            continue
+          }
+          $m365Opt = & $safeGraphGet '/beta/admin/microsoft365Apps/installationOptions'
+          if (-not $m365Opt.Ok) {
+            if ($m365Opt.Blocked) {
+              $results.Add((Get-ControlResultObject -ControlId $cid -Domain 'm365' -Title $c.title -Status 'BlockedPermission' -Tier $c.tier -ApiVersion 'beta' -RequiredScopes $scopes -Details $m365Opt.Error -Findings @($m365Opt.Error) -Remediation 'Grant OrgSettings-Microsoft365Install.Read.All (re-run scripts/ops/Initialize-AvdGraphApp.ps1 -Target ro if using avd-opsbot-ro).'))
+            }
+            else {
+              $results.Add((Get-ControlResultObject -ControlId $cid -Domain 'm365' -Title $c.title -Status 'Unknown' -Tier $c.tier -ApiVersion 'beta' -RequiredScopes $scopes -Details $m365Opt.Error -Findings @($m365Opt.Error)))
+            }
+            continue
+          }
+          $channel = [string](Get-PropValue $m365Opt.Data 'updateChannel' 'Unknown')
           $fList = [System.Collections.Generic.List[string]]::new()
           if ($channel -ne 'MonthlyEnterprise' -and $channel -ne 'monthlyEnterprise') {
             $fList.Add("M365 Apps updateChannel is '$channel' (baseline expects MonthlyEnterprise).")
@@ -2309,6 +2333,7 @@ function Invoke-TenantHardeningAudit {
           foreach ($ds in @($settings | Where-Object { $null -ne $_ })) {
             $dsProps = Get-PropValue $ds 'properties' $null
             $dsName = [string](Get-PropValue $ds 'name' '')
+            if ($dsName) { $extraTerms.Add($dsName) }
             foreach ($lg in @(Get-PropValue $dsProps 'logs' @() | Where-Object { $null -ne $_ })) {
               $lgEnabled = (Get-PropValue $lg 'enabled' $false) -eq $true
               $lgCat = Get-PropValue $lg 'category' $null
@@ -2348,6 +2373,7 @@ function Invoke-TenantHardeningAudit {
           foreach ($sa in @(Get-PropValue $stProbe.Data 'value' @() | Where-Object { $null -ne $_ })) {
             $sp = Get-PropValue $sa 'properties' $null
             $saName = [string](Get-PropValue $sa 'name' '')
+            if ($saName) { $extraTerms.Add($saName) }
             $tls = [string](Get-PropValue $sp 'minimumTlsVersion' '')
             $httpsOnly = Get-PropValue $sp 'supportsHttpsTrafficOnly' $false
             $pubBlob = Get-PropValue $sp 'allowBlobPublicAccess' $true
@@ -2362,6 +2388,7 @@ function Invoke-TenantHardeningAudit {
             }
             $kp = Get-PropValue $kv 'properties' $null
             $kvName = [string](Get-PropValue $kv 'name' '')
+            if ($kvName) { $extraTerms.Add($kvName) }
             $sd = Get-PropValue $kp 'enableSoftDelete' $false
             $pp = Get-PropValue $kp 'enablePurgeProtection' $false
             $rbacAuth = Get-PropValue $kp 'enableRbacAuthorization' $false

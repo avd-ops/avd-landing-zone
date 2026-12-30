@@ -174,7 +174,8 @@
       ],
       "delegatedScopesOrRoles": {
         "read": [
-          "DeviceManagementConfiguration.Read.All"
+          "DeviceManagementConfiguration.Read.All",
+          "OrgSettings-Microsoft365Install.Read.All"
         ],
         "write": []
       },
@@ -189,7 +190,8 @@
       ],
       "safetyGates": [
         "Gated on BOTH Intune (INTUNE_A/INTUNE_EDU/SPB) AND desktop M365 Apps (OFFICESUBSCRIPTION/O365_BUSINESS/SPB).",
-        "Strictly DriftAuditOnly; never mutated by -Apply."
+        "Strictly DriftAuditOnly; never mutated by -Apply.",
+        "/beta/admin/microsoft365Apps/installationOptions requires OrgSettings-Microsoft365Install.Read.All and is unsupported in US Government L4 (GCC High) and L5 (DoD) — verify updateChannel manually in sovereign clouds (https://learn.microsoft.com/graph/api/m365appsinstallationoptions-get?view=graph-rest-beta)."
       ],
       "properties": [
         {

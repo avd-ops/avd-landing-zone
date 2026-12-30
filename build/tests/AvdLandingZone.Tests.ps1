@@ -179,7 +179,7 @@ Describe 'Microsoft Graph scopes contract (decision 0016 v2)' {
     $c.schema | Should -Be 'avd-ops-graph-delegated-scopes/v1'
     $c.version | Should -Be 1
     $c.graphServicePrincipalAppId | Should -Be '00000003-0000-0000-c000-000000000000'
-    $c.baseRo.Count | Should -Be 12
+    $c.baseRo.Count | Should -Be 13
     $c.baseRw.Count | Should -Be 10
     $c.bootstrapScopes | Should -Contain 'Policy.ReadWrite.ApplicationConfiguration'
     $c.removeScopes | Should -Not -Contain 'Group.Read.All'
@@ -223,6 +223,8 @@ Describe 'Microsoft Graph scopes contract (decision 0016 v2)' {
     $ro = Get-AvdGraphScope -Purpose Read -ReadOnly
     $ro | Should -Contain 'SharePointTenantSettings.Read.All'
     $ro | Should -Contain 'CloudPC.Read.All'
+    $ro | Should -Contain 'OrgSettings-Microsoft365Install.Read.All'
+    Test-AvdGraphRoScope -Scope 'OrgSettings-Microsoft365Install.Read.All' -Contract $script:scopeContract | Should -BeTrue
     $roAudit = Get-AvdGraphScope -Purpose Read -ReadOnly -Profiles @('securityAudit')
     $roAudit | Should -Contain 'AuditLog.Read.All'
     $roAudit | Should -Contain 'UserAuthenticationMethod.Read.All'
