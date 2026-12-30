@@ -321,7 +321,9 @@ Describe 'Mocked AzureUSGovernment / GCC High Execution & Fail-Closed Cloud Boun
         $oneDrivePol | Should -Not -BeNullOrEmpty
         ($oneDrivePol.settings | ConvertTo-Json -Depth 10) | Should -Match 'onedrivengscv2\.updates~policy~onedrivengsc_kfmoptinnowizard'
         ($oneDrivePol.settings | ConvertTo-Json -Depth 10) | Should -Match '00000000-0000-0000-0000-000000000099'
-        @($stateAfter.deviceConfigurations | Where-Object { $_ }).Count | Should -Be 0
+        $devConfigsProp = $stateAfter.PSObject.Properties['deviceConfigurations']
+        $devConfigsCount = if ($null -ne $devConfigsProp -and $null -ne $devConfigsProp.Value) { @($devConfigsProp.Value).Where({ $null -ne $_ }).Count } else { 0 }
+        $devConfigsCount | Should -Be 0
 
         $runManifest = Get-Content -LiteralPath $script:runManifestPath -Raw -Encoding utf8 | ConvertFrom-Json
         $teamsRes = $runManifest.resources | Where-Object { $_.pillar -eq 'teamsVdi' } | Select-Object -First 1
