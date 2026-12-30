@@ -1,8 +1,33 @@
 # Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
+<#
+.SYNOPSIS
+    Removes M365 baseline policies created by Deploy-AvdM365.ps1.
+.DESCRIPTION
+    Reads the avd-ops-m365-run-manifest/v1 ledger, verifies cloud and optional
+    tenant boundaries, deletes only policies created and stamped by the run
+    (skipping pre-existing policies, SharePoint tenant settings, and prerequisite
+    attestations), and removes the run manifest when -DiscardLastCopy is set.
+    Reuses an active delegated Microsoft.Graph session before falling back to
+    Azure CLI rest.
+.PARAMETER RunManifestPath
+    Path to the m365-run-manifest.json ledger created by Deploy-AvdM365.ps1.
+.PARAMETER Cloud
+    Target cloud environment profile (commercial or usgov) resolved via C26.
+.PARAMETER TenantId
+    Optional expected Entra tenant ID used to guard active delegated Graph sessions.
+.PARAMETER DiscardLastCopy
+    Explicit confirmation required before deleting created policies and the last
+    copy of the run manifest.
+.PARAMETER DryRun
+    Simulate Graph deletions without mutating tenant resources.
+.EXAMPLE
+    ./Remove-AvdM365.ps1 -RunManifestPath ./m365-run-manifest.json -DiscardLastCopy -DryRun
+#>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
     [Parameter()][string]$RunManifestPath = './m365-run-manifest.json',
     [Parameter()][ValidateSet('commercial', 'usgov')][string]$Cloud = 'commercial',
+    [Parameter()][string]$TenantId = '',
     [Parameter()][switch]$DiscardLastCopy,
     [Parameter()][switch]$DryRun
 )
@@ -94,11 +119,63 @@ function Test-AvdM365CloudBoundary {
     }
 }
 
+function Initialize-M365GraphSession {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][hashtable]$CloudConfig,
+        [Parameter()][string]$ExpectedTenantId = ''
+    )
+
+    $normalizedExpectedTenant = if (-not [string]::IsNullOrWhiteSpace($ExpectedTenantId)) { $ExpectedTenantId.Trim() } else { '' }
+    $expectedEntraEnv = [string]$CloudConfig['entraEnvironment']
+
+    $getMgCtxCmd = Get-Item -LiteralPath 'Function:Get-MgContext' -ErrorAction SilentlyContinue
+    $invokeMgCmd = Get-Item -LiteralPath 'Function:Invoke-MgGraphRequest' -ErrorAction SilentlyContinue
+    if ($null -eq $getMgCtxCmd -and $null -eq $invokeMgCmd) {
+        $authMod = Get-Module -Name 'Microsoft.Graph.Authentication' -ErrorAction SilentlyContinue
+        if ($null -eq $authMod) {
+            $available = Get-Module -ListAvailable -Name 'Microsoft.Graph.Authentication' | Select-Object -First 1
+            if ($null -ne $available) {
+                Import-Module -Name 'Microsoft.Graph.Authentication' -ErrorAction SilentlyContinue
+            }
+        }
+        $getMgCtxCmd = Get-Command -Name 'Get-MgContext' -ErrorAction SilentlyContinue
+        $invokeMgCmd = Get-Command -Name 'Invoke-MgGraphRequest' -ErrorAction SilentlyContinue
+    }
+
+    if ($null -eq $getMgCtxCmd -or $null -eq $invokeMgCmd) {
+        return $false
+    }
+
+    $mgCtx = & $getMgCtxCmd -ErrorAction SilentlyContinue
+    if ($null -eq $mgCtx) {
+        return $false
+    }
+
+    if ($mgCtx.PSObject.Properties['Environment'] -and -not [string]::IsNullOrWhiteSpace([string]$mgCtx.Environment)) {
+        $activeEnv = [string]$mgCtx.Environment
+        if ($activeEnv -ne $expectedEntraEnv) {
+            throw "Cloud boundary mismatch: active MgGraph environment '$activeEnv' does not match expected '$expectedEntraEnv'."
+        }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($normalizedExpectedTenant)) {
+        $activeTenant = if ($mgCtx.PSObject.Properties['TenantId']) { ([string]$mgCtx.TenantId).Trim() } else { '' }
+        if ($activeTenant -ne $normalizedExpectedTenant) {
+            throw "Tenant boundary mismatch: active MgGraph tenant '$activeTenant' does not match expected tenant '$normalizedExpectedTenant'."
+        }
+    }
+
+    return $true
+}
+
 function Invoke-GraphDelete {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Uri,
-        [Parameter()][bool]$IsDryRun = $false
+        [Parameter()][bool]$IsDryRun = $false,
+        [Parameter()][bool]$UseMgGraph = $false
     )
 
     $mockPath = $env:AVD_OPS_MOCK_GRAPH_PATH
@@ -125,11 +202,30 @@ function Invoke-GraphDelete {
             }
             $mockState['configurationPolicies'] = $remaining
         }
-        $mockState | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $mockPath -Encoding utf8
+        if ($mockState.ContainsKey('deviceConfigurations')) {
+            $remainingCfg = @()
+            foreach ($cfg in @($mockState['deviceConfigurations'])) {
+                if ([string]$cfg['id'] -ne $policyId) {
+                    $remainingCfg += $cfg
+                }
+            }
+            $mockState['deviceConfigurations'] = $remainingCfg
+        }
+        $mockState | ConvertTo-Json -Depth 25 | Set-Content -LiteralPath $mockPath -Encoding utf8
         return
     }
 
     if ($IsDryRun) {
+        return
+    }
+
+    if ($UseMgGraph) {
+        try {
+            $null = Invoke-MgGraphRequest -Method 'DELETE' -Uri $Uri -ErrorAction 'Stop'
+        }
+        catch {
+            throw "Invoke-MgGraphRequest DELETE $Uri failed: $($_.Exception.Message)"
+        }
         return
     }
 
@@ -166,6 +262,12 @@ if ($resolvedCloud -notin @('commercial', 'usgov')) {
 
 $cloudConfig = Resolve-AvdCloudEnvironment -Cloud $resolvedCloud
 Test-AvdM365CloudBoundary -TargetCloud $resolvedCloud -CloudConfig $cloudConfig -RunManifest $runManifest
+
+$useMgGraph = $false
+if (-not $isDryRun -and [string]::IsNullOrWhiteSpace($env:AVD_OPS_MOCK_GRAPH_PATH)) {
+    $useMgGraph = Initialize-M365GraphSession -CloudConfig $cloudConfig -ExpectedTenantId $TenantId
+}
+
 $graphEndpoint = ([string]$cloudConfig['graphEndpoint']).TrimEnd('/')
 
 $environment = [string]$runManifest['environment']
@@ -184,15 +286,19 @@ foreach ($resource in @($runManifest['resources'])) {
     $wasCreated = [bool]$resource['created']
     $displayName = [string]$resource['displayName']
     $resourceId = [string]$resource['id']
+    $resourceType = if ($resource.ContainsKey('resourceType')) { [string]$resource['resourceType'] } else { '' }
     $uri = if ($resource.ContainsKey('uri') -and -not [string]::IsNullOrWhiteSpace([string]$resource['uri'])) {
         [string]$resource['uri']
+    }
+    elseif ($resourceType -eq 'deviceConfiguration') {
+        "$graphEndpoint/v1.0/deviceManagement/deviceConfigurations/$resourceId"
     }
     else {
         "$graphEndpoint/beta/deviceManagement/configurationPolicies/$resourceId"
     }
 
     if (-not $wasCreated) {
-        Write-Verbose "Skipping pre-existing policy '$displayName' ($resourceId) because created=false."
+        Write-Verbose "Skipping pre-existing or attested resource '$displayName' ($resourceId) because created=false."
         continue
     }
 
@@ -206,7 +312,7 @@ foreach ($resource in @($runManifest['resources'])) {
     }
 
     if ($PSCmdlet.ShouldProcess("$displayName ($resourceId)", 'Delete M365 baseline configuration policy')) {
-        Invoke-GraphDelete -Uri $uri -IsDryRun $isDryRun
+        Invoke-GraphDelete -Uri $uri -IsDryRun $isDryRun -UseMgGraph $useMgGraph
     }
 }
 

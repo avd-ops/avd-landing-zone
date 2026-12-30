@@ -1,4 +1,49 @@
 # Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
+<#
+.SYNOPSIS
+    Deploys the AVD Day-2 Power Platform environment, DLP policy, optional VNet
+    subnet injection, and packed solution.
+.DESCRIPTION
+    Validates C26 cloud boundaries, checks Power Automate/Power Platform license
+    plans, optionally deploys and links a Power Platform VNet subnet injection
+    enterprise policy (preferring Microsoft.PowerPlatform.EnterprisePolicies
+    with Bicep fallback, while skipping unsupported US Gov regions fail-closed),
+    provisions the BAP environment with async Operation-Location and
+    provisioningState polling, applies the strict DLP baseline, runs a Dataverse
+    Database capacity preflight before pac solution import, and emits
+    power-platform-manifest.json and power-platform-run-manifest.json.
+.PARAMETER Cloud
+    Target cloud environment profile (commercial or usgov) resolved via C26.
+.PARAMETER EntraManifestPath
+    Path to the Entra handoff manifest JSON produced by planes/entra.
+.PARAMETER AzureOutputsPath
+    Path to the Azure outputs JSON containing location, resource group, host pool
+    ARM ID, and optional delegated subnet ID.
+.PARAMETER OutputPath
+    Destination path for avd-ops-power-platform-manifest/v1.
+.PARAMETER RunManifestPath
+    Destination path for avd-ops-power-platform-run-manifest/v1 teardown ledger.
+.PARAMETER SolutionSourcePath
+    Path to the unpacked Power Platform solution folder to pack and import.
+.PARAMETER PackedSolutionZipPath
+    Destination path for the generated solution zip archive.
+.PARAMETER ProvisioningTimeoutSeconds
+    Maximum seconds to wait for async BAP environment provisioning to reach Succeeded.
+.PARAMETER ProvisioningPollIntervalSeconds
+    Seconds between async BAP environment provisioning polls.
+.PARAMETER MinDataverseCapacityMb
+    Minimum available tenant Dataverse Database capacity (MB) required before
+    running pac solution import.
+.PARAMETER SecondaryDelegatedSubnetId
+    Optional second delegated subnet ARM resource ID for paired-region Power
+    Platform VNet subnet injection policies.
+.PARAMETER SkipCapacityPreflight
+    Skip the tenant Dataverse Database capacity preflight before solution import.
+.PARAMETER DryRun
+    Simulate Azure, BAP, and pac CLI calls without mutating tenant resources.
+.EXAMPLE
+    ./Deploy-AvdPowerPlatform.ps1 -EntraManifestPath ./entra-manifest.json -AzureOutputsPath ./azure-outputs.json -DryRun
+#>
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [Parameter()][ValidateSet('commercial', 'usgov')][string]$Cloud = 'commercial',
@@ -8,6 +53,11 @@ param(
     [Parameter()][string]$RunManifestPath = './power-platform-run-manifest.json',
     [Parameter()][string]$SolutionSourcePath = '',
     [Parameter()][string]$PackedSolutionZipPath = '',
+    [Parameter()][int]$ProvisioningTimeoutSeconds = 900,
+    [Parameter()][int]$ProvisioningPollIntervalSeconds = 10,
+    [Parameter()][int]$MinDataverseCapacityMb = 1024,
+    [Parameter()][string]$SecondaryDelegatedSubnetId = '',
+    [Parameter()][switch]$SkipCapacityPreflight,
     [Parameter()][switch]$DryRun
 )
 
@@ -66,7 +116,6 @@ function Resolve-AvdCloudEnvironment {
     }
 
     $bapEndpoint = [string]$entry.powerPlatform.bapEndpoint
-    $bapCanonicalEndpoint = $bapEndpoint
     $pacCloud = [string]$entry.powerPlatform.pacCloud
     $dataverseSuffixes = @($entry.powerPlatform.dataverseSuffixes | ForEach-Object { [string]$_ })
     $flowEndpoint = [string]$entry.powerPlatform.flowEndpoint
@@ -92,7 +141,7 @@ function Resolve-AvdCloudEnvironment {
         loginEndpoint                     = [string]$entry.loginEndpoint
         graphEndpoint                     = [string]$entry.graphEndpoint
         bapEndpoint                       = $bapEndpoint
-        bapCanonicalEndpoint              = $bapCanonicalEndpoint
+        bapCanonicalEndpoint              = $bapEndpoint
         pacCloud                          = $pacCloud
         dataverseSuffixes                 = $dataverseSuffixes
         flowEndpoint                      = $flowEndpoint
@@ -127,8 +176,12 @@ function Assert-AvdCloudBoundary {
         throw "Cloud mismatch: entra-manifest.json cloud '$entraCloud' does not match azure-outputs.json cloud '$azureCloud'."
     }
 
-    if (Get-Command -Name 'Get-AzContext' -ErrorAction SilentlyContinue) {
-        $azCtx = Get-AzContext -ErrorAction SilentlyContinue
+    $azCtxCmd = Get-Item -LiteralPath 'Function:Get-AzContext' -ErrorAction SilentlyContinue
+    if ($null -eq $azCtxCmd -and -not $IsDryRun -and $null -ne (Get-Module -Name 'Az.Accounts')) {
+        $azCtxCmd = Get-Command -Name 'Get-AzContext' -ErrorAction SilentlyContinue
+    }
+    if ($null -ne $azCtxCmd) {
+        $azCtx = & $azCtxCmd -ErrorAction SilentlyContinue
         if ($null -ne $azCtx -and $azCtx.PSObject.Properties['Environment'] -and $null -ne $azCtx.Environment -and $azCtx.Environment.PSObject.Properties['Name'] -and -not [string]::IsNullOrWhiteSpace([string]$azCtx.Environment.Name)) {
             if ([string]$azCtx.Environment.Name -ne $CloudEnv.psEnvironmentName) {
                 throw "Cloud mismatch: active Az PowerShell environment '$($azCtx.Environment.Name)' does not match expected '$($CloudEnv.psEnvironmentName)' for cloud '$($CloudEnv.id)'."
@@ -136,8 +189,12 @@ function Assert-AvdCloudBoundary {
         }
     }
 
-    if (Get-Command -Name 'Get-MgContext' -ErrorAction SilentlyContinue) {
-        $mgCtx = Get-MgContext -ErrorAction SilentlyContinue
+    $mgCtxCmd = Get-Item -LiteralPath 'Function:Get-MgContext' -ErrorAction SilentlyContinue
+    if ($null -eq $mgCtxCmd -and -not $IsDryRun -and $null -ne (Get-Module -Name 'Microsoft.Graph.Authentication')) {
+        $mgCtxCmd = Get-Command -Name 'Get-MgContext' -ErrorAction SilentlyContinue
+    }
+    if ($null -ne $mgCtxCmd) {
+        $mgCtx = & $mgCtxCmd -ErrorAction SilentlyContinue
         if ($null -ne $mgCtx -and $mgCtx.PSObject.Properties['Environment'] -and -not [string]::IsNullOrWhiteSpace([string]$mgCtx.Environment)) {
             if ([string]$mgCtx.Environment -ne $CloudEnv.entraEnvironment) {
                 throw "Cloud mismatch: active Microsoft Graph environment '$($mgCtx.Environment)' does not match expected '$($CloudEnv.entraEnvironment)' for cloud '$($CloudEnv.id)'."
@@ -153,6 +210,226 @@ function Assert-AvdCloudBoundary {
                 throw "Cloud mismatch: active Azure CLI cloud '$activeAzCloud' does not match expected '$($CloudEnv.azCloudName)' for cloud '$($CloudEnv.id)'."
             }
         }
+    }
+}
+
+function ConvertFrom-SubnetArmId {
+    param(
+        [Parameter(Mandatory)][string]$SubnetId
+    )
+    if ($SubnetId -notmatch '^/subscriptions/([^/]+)/resourceGroups/([^/]+)/providers/Microsoft\.Network/virtualNetworks/([^/]+)/subnets/([^/]+)$') {
+        throw "Invalid delegated subnet ARM resource ID format: '$SubnetId'."
+    }
+    $subId = $Matches[1]
+    $rgName = $Matches[2]
+    $vnetName = $Matches[3]
+    $subnetName = $Matches[4]
+    return [pscustomobject]@{
+        subscriptionId = $subId
+        resourceGroup  = $rgName
+        vnetName       = $vnetName
+        vnetId         = "/subscriptions/$subId/resourceGroups/$rgName/providers/Microsoft.Network/virtualNetworks/$vnetName"
+        subnetName     = $subnetName
+    }
+}
+
+function Wait-BapEnvironmentProvisioning {
+    param(
+        [Parameter(Mandatory)][string]$BapBase,
+        [Parameter(Mandatory)][string]$EnvironmentDisplayName,
+        [Parameter()][string]$EnvironmentId = '',
+        [Parameter()][string]$OperationLocation = '',
+        [Parameter()][string]$InitialProvisioningState = '',
+        [Parameter()][int]$TimeoutSeconds = 900,
+        [Parameter()][int]$PollIntervalSeconds = 10
+    )
+
+    if ([string]::IsNullOrWhiteSpace($OperationLocation) -and
+        ([string]::IsNullOrWhiteSpace($InitialProvisioningState) -or $InitialProvisioningState -eq 'Succeeded')) {
+        return [pscustomobject]@{
+            id                = $EnvironmentId
+            provisioningState = 'Succeeded'
+            instanceUrl       = $null
+        }
+    }
+
+    $deadline = (Get-Date).AddSeconds([Math]::Max(1, $TimeoutSeconds))
+    $currentOpUrl = $OperationLocation
+    $currentEnvId = $EnvironmentId
+    $resolvedInstanceUrl = $null
+    $failedStates = @('failed', 'canceled', 'cancelled', 'error')
+
+    while ($true) {
+        if (-not [string]::IsNullOrWhiteSpace($currentOpUrl)) {
+            $opRaw = & az rest --method GET --url $currentOpUrl --resource $BapBase -o json
+            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($opRaw)) {
+                throw "Failed polling BAP Operation-Location '$currentOpUrl' for environment '$EnvironmentDisplayName'."
+            }
+            $opObj = $opRaw | ConvertFrom-Json
+            $opState = [string](Get-ContractPropertyValue -InputObject $opObj -Name 'status')
+            if ([string]::IsNullOrWhiteSpace($opState)) {
+                $opState = [string](Get-ContractPropertyValue -InputObject $opObj -Name 'state')
+            }
+            if ([string]::IsNullOrWhiteSpace($opState) -and $null -ne $opObj.PSObject.Properties['properties']) {
+                $opState = [string](Get-ContractPropertyValue -InputObject $opObj.properties -Name 'provisioningState')
+            }
+            if ($opState.ToLowerInvariant() -in $failedStates) {
+                throw "BAP environment provisioning operation failed with state '$opState' for '$EnvironmentDisplayName': $opRaw"
+            }
+            if ($opState -eq 'Succeeded') {
+                $currentOpUrl = ''
+            }
+        }
+
+        $envDetail = $null
+        if (-not [string]::IsNullOrWhiteSpace($currentEnvId)) {
+            $getEnvUrl = "$BapBase/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments/$($currentEnvId)?api-version=2023-06-01"
+            $envRaw = & az rest --method GET --url $getEnvUrl --resource $BapBase -o json
+            if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($envRaw)) {
+                $envDetail = $envRaw | ConvertFrom-Json
+            }
+        }
+        else {
+            $listUrl = "$BapBase/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments?api-version=2023-06-01"
+            $listRaw = & az rest --method GET --url $listUrl --resource $BapBase -o json
+            if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($listRaw)) {
+                $listObj = $listRaw | ConvertFrom-Json
+                $envDetail = @($listObj.value | Where-Object { $_.properties.displayName -eq $EnvironmentDisplayName }) | Select-Object -First 1
+                if ($null -ne $envDetail -and -not [string]::IsNullOrWhiteSpace([string]$envDetail.name)) {
+                    $currentEnvId = [string]$envDetail.name
+                }
+            }
+        }
+
+        $envState = ''
+        if ($null -ne $envDetail -and $null -ne $envDetail.PSObject.Properties['properties'] -and $null -ne $envDetail.properties) {
+            $envState = [string](Get-ContractPropertyValue -InputObject $envDetail.properties -Name 'provisioningState')
+            $linkedMeta = Get-ContractPropertyValue -InputObject $envDetail.properties -Name 'linkedEnvironmentMetadata'
+            if ($null -ne $linkedMeta) {
+                $metaUrl = [string](Get-ContractPropertyValue -InputObject $linkedMeta -Name 'instanceUrl')
+                if (-not [string]::IsNullOrWhiteSpace($metaUrl)) {
+                    $resolvedInstanceUrl = $metaUrl.TrimEnd('/')
+                }
+            }
+        }
+
+        if ($envState.ToLowerInvariant() -in $failedStates) {
+            throw "Power Platform environment '$EnvironmentDisplayName' ($currentEnvId) entered failed provisioningState '$envState'."
+        }
+        if ($envState -eq 'Succeeded' -or ([string]::IsNullOrWhiteSpace($currentOpUrl) -and [string]::IsNullOrWhiteSpace($envState) -and -not [string]::IsNullOrWhiteSpace($currentEnvId))) {
+            return [pscustomobject]@{
+                id                = $currentEnvId
+                provisioningState = 'Succeeded'
+                instanceUrl       = $resolvedInstanceUrl
+            }
+        }
+
+        if ((Get-Date) -ge $deadline) {
+            throw "Timed out after ${TimeoutSeconds}s waiting for Power Platform environment '$EnvironmentDisplayName' ($currentEnvId) provisioningState to reach 'Succeeded' (last state: '$envState')."
+        }
+        if ($PollIntervalSeconds -gt 0) {
+            Start-Sleep -Seconds $PollIntervalSeconds
+        }
+    }
+}
+
+function Test-DataverseCapacityPreflight {
+    param(
+        [Parameter(Mandatory)][pscustomobject]$CloudEnv,
+        [Parameter()][object[]]$Environments = @(),
+        [Parameter()][int]$MinRequiredMb = 1024,
+        [Parameter()][bool]$IsDryRun = $false,
+        [Parameter()][bool]$SkipCheck = $false
+    )
+
+    if ($IsDryRun) {
+        return [ordered]@{
+            checked         = $false
+            status          = 'dry-run-skipped'
+            minRequiredMb   = $MinRequiredMb
+            totalDatabaseMb = $null
+            usedDatabaseMb  = $null
+            availableMb     = $null
+        }
+    }
+    if ($SkipCheck) {
+        return [ordered]@{
+            checked         = $false
+            status          = 'skipped-by-flag'
+            minRequiredMb   = $MinRequiredMb
+            totalDatabaseMb = $null
+            usedDatabaseMb  = $null
+            availableMb     = $null
+        }
+    }
+
+    $ppApiBase = "https://api.$($CloudEnv.powerPlatformSuffix)"
+    $capUrl = "$ppApiBase/licensing/tenantCapacity?api-version=2024-10-01"
+    $capRaw = & az rest --method GET --url $capUrl --resource $ppApiBase -o json
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($capRaw)) {
+        Write-Warning "Dataverse capacity preflight unavailable from '$capUrl' (exit code $LASTEXITCODE); continuing."
+        return [ordered]@{
+            checked         = $false
+            status          = 'unavailable-in-response'
+            minRequiredMb   = $MinRequiredMb
+            totalDatabaseMb = $null
+            usedDatabaseMb  = $null
+            availableMb     = $null
+        }
+    }
+
+    $capObj = $capRaw | ConvertFrom-Json
+    $tenantCaps = Get-ContractPropertyValue -InputObject $capObj -Name 'tenantCapacities'
+    if ($null -eq $tenantCaps -or @($tenantCaps).Count -eq 0) {
+        Write-Warning "Dataverse capacity preflight returned no tenantCapacities entries from '$capUrl'; continuing."
+        return [ordered]@{
+            checked         = $false
+            status          = 'unavailable-in-response'
+            minRequiredMb   = $MinRequiredMb
+            totalDatabaseMb = $null
+            usedDatabaseMb  = $null
+            availableMb     = $null
+        }
+    }
+
+    $dbEntry = @($tenantCaps | Where-Object { $_.capacityType -eq 'Database' }) | Select-Object -First 1
+    if ($null -eq $dbEntry) {
+        return [ordered]@{
+            checked         = $false
+            status          = 'unavailable-in-response'
+            minRequiredMb   = $MinRequiredMb
+            totalDatabaseMb = $null
+            usedDatabaseMb  = $null
+            availableMb     = $null
+        }
+    }
+
+    $totalDbMb = [double]$dbEntry.totalCapacity
+    $consumedDbMb = 0.0
+    foreach ($envItem in @($Environments)) {
+        if ($null -eq $envItem -or $null -eq $envItem.PSObject.Properties['properties']) {
+            continue
+        }
+        $envCaps = Get-ContractPropertyValue -InputObject $envItem.properties -Name 'capacity'
+        foreach ($capItem in @($envCaps)) {
+            if ($null -ne $capItem -and $capItem.capacityType -eq 'Database' -and $null -ne $capItem.actualConsumption) {
+                $consumedDbMb += [double]$capItem.actualConsumption
+            }
+        }
+    }
+
+    $availableDbMb = [Math]::Round($totalDbMb - $consumedDbMb, 2)
+    if ($availableDbMb -lt $MinRequiredMb) {
+        throw "Dataverse capacity preflight failed: available Database capacity (${availableDbMb} MB) is below the required minimum (${MinRequiredMb} MB) for solution import."
+    }
+
+    return [ordered]@{
+        checked         = $true
+        status          = 'sufficient'
+        minRequiredMb   = $MinRequiredMb
+        totalDatabaseMb = $totalDbMb
+        usedDatabaseMb  = $consumedDbMb
+        availableMb     = $availableDbMb
     }
 }
 
@@ -368,6 +645,8 @@ $dlpPolicyDisplayName = "$stamp AVD Day-2 Automation Strict DLP Policy"
 $enterprisePolicyName = "ep-avd-$prefix-$environment"
 $dataverseSuffix = [string]$cloudEnv.dataverseSuffixes[0]
 $dataverseUrl = "https://$prefix-$environment.$dataverseSuffix"
+$ppPolicyEndpoint = if ($Cloud -eq 'usgov') { 'usgovhigh' } else { 'prod' }
+$ppPolicyLocation = if ($Cloud -eq 'usgov') { 'usgov' } else { 'unitedstates' }
 
 $existingRunManifest = $null
 if (Test-Path -LiteralPath $RunManifestPath) {
@@ -407,38 +686,40 @@ else {
     $detectedSkus = @($detectedSkus | Select-Object -Unique)
 }
 
-# Step 2: Conditional Bicep VNet Injection (Microsoft.PowerPlatform/enterprisePolicies)
+# Step 2: Optional VNet Subnet Injection (prefer Microsoft.PowerPlatform.EnterprisePolicies; fallback to Bicep)
 $enterprisePolicyStatus = 'not-configured'
 $enterprisePolicyRecord = [ordered]@{
-    status            = 'not-configured'
-    reason            = $null
-    deployed          = $false
-    created           = $false
-    name              = $enterprisePolicyName
-    resourceGroupName = $resourceGroupName
-    id                = $null
-    delegatedSubnetId = $null
+    status              = 'not-configured'
+    reason              = $null
+    deployed            = $false
+    created             = $false
+    provider            = $null
+    linkedToEnvironment = $false
+    linkStatus          = 'not-configured'
+    name                = $enterprisePolicyName
+    resourceGroupName   = $resourceGroupName
+    id                  = $null
+    delegatedSubnetId   = $null
 }
 
 $vnetSupportedInRegion = ($location -in $cloudEnv.powerPlatformVnetInjectionRegions)
 if ($Cloud -eq 'usgov' -and -not $vnetSupportedInRegion) {
     $enterprisePolicyStatus = 'skipped: unsupported-in-usgov'
     $enterprisePolicyRecord = [ordered]@{
-        status            = 'skipped'
-        reason            = 'unsupported-in-usgov'
-        deployed          = $false
-        created           = $false
-        name              = $enterprisePolicyName
-        resourceGroupName = $resourceGroupName
-        id                = $null
-        delegatedSubnetId = $delegatedSubnetId
+        status              = 'skipped'
+        reason              = 'unsupported-in-usgov'
+        deployed            = $false
+        created             = $false
+        provider            = $null
+        linkedToEnvironment = $false
+        linkStatus          = 'skipped: unsupported-in-usgov'
+        name                = $enterprisePolicyName
+        resourceGroupName   = $resourceGroupName
+        id                  = $null
+        delegatedSubnetId   = $delegatedSubnetId
     }
 }
 elseif (-not [string]::IsNullOrWhiteSpace($delegatedSubnetId)) {
-    $bicepTemplatePath = Join-Path $repoRoot 'bicep/main.bicep'
-    if (-not (Test-Path -LiteralPath $bicepTemplatePath)) {
-        throw "Bicep template not found at '$bicepTemplatePath'."
-    }
     if ($isDryRun) {
         $alreadyExisted = (
             $null -ne $existingRunManifest -and
@@ -449,44 +730,106 @@ elseif (-not [string]::IsNullOrWhiteSpace($delegatedSubnetId)) {
         $epId = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/$resourceGroupName/providers/Microsoft.PowerPlatform/enterprisePolicies/$enterprisePolicyName"
         $enterprisePolicyStatus = 'deployed'
         $enterprisePolicyRecord = [ordered]@{
-            status            = 'deployed'
-            reason            = $null
-            deployed          = $true
-            created           = (-not $alreadyExisted)
-            name              = $enterprisePolicyName
-            resourceGroupName = $resourceGroupName
-            id                = $epId
-            delegatedSubnetId = $delegatedSubnetId
+            status              = 'deployed'
+            reason              = $null
+            deployed            = $true
+            created             = (-not $alreadyExisted)
+            provider            = 'Microsoft.PowerPlatform.EnterprisePolicies'
+            linkedToEnvironment = $true
+            linkStatus          = 'dry-run'
+            name                = $enterprisePolicyName
+            resourceGroupName   = $resourceGroupName
+            id                  = $epId
+            delegatedSubnetId   = $delegatedSubnetId
         }
     }
     else {
         $existingEpRaw = & az resource show --resource-group $resourceGroupName --resource-type 'Microsoft.PowerPlatform/enterprisePolicies' --name $enterprisePolicyName -o json 2>$null
         $epExisted = ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($existingEpRaw))
+        $epId = ''
+        $epProvider = 'bicep-fallback'
 
-        $epId = & az deployment group create `
-            --resource-group $resourceGroupName `
-            --template-file $bicepTemplatePath `
-            --parameters cloud=$Cloud enterprisePolicyName=$enterprisePolicyName location=$location delegatedSubnetId=$delegatedSubnetId `
-            --query 'properties.outputs.enterprisePolicyId.value' `
-            -o tsv
-        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($epId)) {
-            throw "Failed to deploy Bicep enterprise policy '$enterprisePolicyName' in resource group '$resourceGroupName'."
+        $newEpCmd = Get-Command -Name 'New-SubnetInjectionEnterprisePolicy' -ErrorAction SilentlyContinue
+        if ($null -ne $newEpCmd) {
+            $subnetInfo = ConvertFrom-SubnetArmId -SubnetId $delegatedSubnetId
+            $resolvedTenantId = [string](Get-ContractPropertyValue -InputObject $entraManifest -Name 'tenantId')
+            if ([string]::IsNullOrWhiteSpace($resolvedTenantId) -and (Get-Command -Name 'Get-AzContext' -ErrorAction SilentlyContinue)) {
+                $azCtxForEp = Get-AzContext -ErrorAction SilentlyContinue
+                if ($null -ne $azCtxForEp -and $null -ne $azCtxForEp.PSObject.Properties['Tenant'] -and $null -ne $azCtxForEp.Tenant -and $null -ne $azCtxForEp.Tenant.PSObject.Properties['Id']) {
+                    $resolvedTenantId = [string]$azCtxForEp.Tenant.Id
+                }
+            }
+            if ([string]::IsNullOrWhiteSpace($resolvedTenantId) -and (Get-Command -Name 'az' -ErrorAction SilentlyContinue)) {
+                $azTenantRaw = & az account show --query tenantId -o tsv 2>$null
+                if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($azTenantRaw)) {
+                    $resolvedTenantId = $azTenantRaw.Trim()
+                }
+            }
+            if ([string]::IsNullOrWhiteSpace($resolvedTenantId)) {
+                throw 'Unable to resolve Entra TenantId required by New-SubnetInjectionEnterprisePolicy.'
+            }
+            $epParams = @{
+                SubscriptionId    = $subnetInfo.subscriptionId
+                ResourceGroupName = $resourceGroupName
+                PolicyName        = $enterprisePolicyName
+                PolicyLocation    = $ppPolicyLocation
+                VirtualNetworkId  = $subnetInfo.vnetId
+                SubnetName        = $subnetInfo.subnetName
+                TenantId          = $resolvedTenantId
+                AzureEnvironment  = $cloudEnv.psEnvironmentName
+            }
+            if (-not [string]::IsNullOrWhiteSpace($SecondaryDelegatedSubnetId)) {
+                $secInfo = ConvertFrom-SubnetArmId -SubnetId $SecondaryDelegatedSubnetId
+                $epParams['VirtualNetworkId2'] = $secInfo.vnetId
+                $epParams['SubnetName2'] = $secInfo.subnetName
+            }
+            $epResource = New-SubnetInjectionEnterprisePolicy @epParams
+            $epId = if ($null -ne $epResource -and $null -ne $epResource.PSObject.Properties['Id']) {
+                [string]$epResource.Id
+            }
+            elseif ($null -ne $epResource -and $null -ne $epResource.PSObject.Properties['ResourceId']) {
+                [string]$epResource.ResourceId
+            }
+            else {
+                "/subscriptions/$($subnetInfo.subscriptionId)/resourceGroups/$resourceGroupName/providers/Microsoft.PowerPlatform/enterprisePolicies/$enterprisePolicyName"
+            }
+            $epProvider = 'Microsoft.PowerPlatform.EnterprisePolicies'
         }
+        else {
+            $bicepTemplatePath = Join-Path $repoRoot 'bicep/main.bicep'
+            if (-not (Test-Path -LiteralPath $bicepTemplatePath)) {
+                throw "Bicep template not found at '$bicepTemplatePath'."
+            }
+            $epIdRaw = & az deployment group create `
+                --resource-group $resourceGroupName `
+                --template-file $bicepTemplatePath `
+                --parameters cloud=$Cloud enterprisePolicyName=$enterprisePolicyName location=$location delegatedSubnetId=$delegatedSubnetId `
+                --query 'properties.outputs.enterprisePolicyId.value' `
+                -o tsv
+            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($epIdRaw)) {
+                throw "Failed to deploy Bicep enterprise policy '$enterprisePolicyName' in resource group '$resourceGroupName'."
+            }
+            $epId = $epIdRaw.Trim()
+        }
+
         $enterprisePolicyStatus = 'deployed'
         $enterprisePolicyRecord = [ordered]@{
-            status            = 'deployed'
-            reason            = $null
-            deployed          = $true
-            created           = (-not $epExisted)
-            name              = $enterprisePolicyName
-            resourceGroupName = $resourceGroupName
-            id                = $epId.Trim()
-            delegatedSubnetId = $delegatedSubnetId
+            status              = 'deployed'
+            reason              = $null
+            deployed            = $true
+            created             = (-not $epExisted)
+            provider            = $epProvider
+            linkedToEnvironment = $false
+            linkStatus          = 'pending'
+            name                = $enterprisePolicyName
+            resourceGroupName   = $resourceGroupName
+            id                  = $epId
+            delegatedSubnetId   = $delegatedSubnetId
         }
     }
 }
 
-# Step 3: Provision / Verify Power Platform Environment & Apply DLP Baseline
+# Step 3: Provision / Verify Power Platform Environment (with async LRO polling) & Apply DLP Baseline
 $dlpBaselinePath = Join-Path $repoRoot 'dlp/avd-dlp-baseline.json'
 $dlpBaseline = Get-Content -LiteralPath $dlpBaselinePath -Raw -Encoding UTF8 | ConvertFrom-Json
 $businessConnectors = @($dlpBaseline.businessConnectors)
@@ -495,6 +838,7 @@ $environmentRecord = [ordered]@{
     id                 = $null
     displayName        = $environmentDisplayName
     location           = $location
+    provisioningState  = 'Succeeded'
     bapEndpoint        = $cloudEnv.bapEndpoint
     dataverseUrl       = $dataverseUrl
     dataverseSuffix    = $dataverseSuffix
@@ -509,6 +853,14 @@ $dlpPolicyRecord = [ordered]@{
     defaultConnectorsClassification = [string]$dlpBaseline.defaultConnectorsClassification
     businessConnectors              = $businessConnectors
     created                         = $false
+}
+$capacityPreflight = [ordered]@{
+    checked         = $false
+    status          = 'dry-run-skipped'
+    minRequiredMb   = $MinDataverseCapacityMb
+    totalDatabaseMb = $null
+    usedDatabaseMb  = $null
+    availableMb     = $null
 }
 
 if ($isDryRun) {
@@ -542,17 +894,31 @@ if ($isDryRun) {
 }
 else {
     $bapBase = $cloudEnv.bapEndpoint.TrimEnd('/')
-    $envListUrl = "$bapBase/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments?api-version=2023-06-01"
+    $envListUrl = "$bapBase/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments?api-version=2023-06-01&`$expand=properties.capacity"
     $envListRaw = & az rest --method GET --url $envListUrl --resource $bapBase -o json
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($envListRaw)) {
         throw "Failed to list Power Platform environments via BAP REST API ('$envListUrl')."
     }
     $envList = $envListRaw | ConvertFrom-Json
-    $matchedEnv = @($envList.value | Where-Object { $_.properties.displayName -eq $environmentDisplayName }) | Select-Object -First 1
+    $allEnvs = @($envList.value)
+    $matchedEnv = @($allEnvs | Where-Object { $_.properties.displayName -eq $environmentDisplayName }) | Select-Object -First 1
 
     if ($null -ne $matchedEnv) {
         $environmentRecord.id = [string]$matchedEnv.name
         $environmentRecord.created = $false
+        $existingState = [string](Get-ContractPropertyValue -InputObject $matchedEnv.properties -Name 'provisioningState')
+        $waitRes = Wait-BapEnvironmentProvisioning `
+            -BapBase $bapBase `
+            -EnvironmentDisplayName $environmentDisplayName `
+            -EnvironmentId $environmentRecord.id `
+            -InitialProvisioningState $existingState `
+            -TimeoutSeconds $ProvisioningTimeoutSeconds `
+            -PollIntervalSeconds $ProvisioningPollIntervalSeconds
+        $environmentRecord.provisioningState = [string]$waitRes.provisioningState
+        if (-not [string]::IsNullOrWhiteSpace([string]$waitRes.instanceUrl)) {
+            $dataverseUrl = [string]$waitRes.instanceUrl
+            $environmentRecord.dataverseUrl = $dataverseUrl
+        }
     }
     else {
         $bapLocation = if ($Cloud -eq 'usgov') { 'usgovhigh' } else { 'unitedstates' }
@@ -571,8 +937,51 @@ else {
             throw "Failed to create Power Platform environment '$environmentDisplayName' via '$createEnvUrl'."
         }
         $createdEnv = $createdEnvRaw | ConvertFrom-Json
-        $environmentRecord.id = [string]$createdEnv.name
+        $createdEnvId = [string](Get-ContractPropertyValue -InputObject $createdEnv -Name 'name')
+        $opLoc = [string](Get-ContractPropertyValue -InputObject $createdEnv -Name 'operationLocation')
+        $initState = ''
+        $createdProps = Get-ContractPropertyValue -InputObject $createdEnv -Name 'properties'
+        if ($null -ne $createdProps) {
+            if ([string]::IsNullOrWhiteSpace($opLoc)) {
+                $opLoc = [string](Get-ContractPropertyValue -InputObject $createdProps -Name 'operationLocation')
+            }
+            $initState = [string](Get-ContractPropertyValue -InputObject $createdProps -Name 'provisioningState')
+        }
+
+        $waitRes = Wait-BapEnvironmentProvisioning `
+            -BapBase $bapBase `
+            -EnvironmentDisplayName $environmentDisplayName `
+            -EnvironmentId $createdEnvId `
+            -OperationLocation $opLoc `
+            -InitialProvisioningState $initState `
+            -TimeoutSeconds $ProvisioningTimeoutSeconds `
+            -PollIntervalSeconds $ProvisioningPollIntervalSeconds
+        $environmentRecord.id = [string]$waitRes.id
+        $environmentRecord.provisioningState = [string]$waitRes.provisioningState
         $environmentRecord.created = $true
+        if (-not [string]::IsNullOrWhiteSpace([string]$waitRes.instanceUrl)) {
+            $dataverseUrl = [string]$waitRes.instanceUrl
+            $environmentRecord.dataverseUrl = $dataverseUrl
+        }
+    }
+
+    # Link VNet enterprise policy to the provisioned environment using official Microsoft.PowerPlatform.EnterprisePolicies module
+    if ($enterprisePolicyRecord.deployed -eq $true -and -not [string]::IsNullOrWhiteSpace([string]$enterprisePolicyRecord.id) -and -not [string]::IsNullOrWhiteSpace([string]$environmentRecord.id)) {
+        $enableCmd = Get-Command -Name 'Enable-SubnetInjection' -ErrorAction SilentlyContinue
+        if ($null -ne $enableCmd) {
+            $null = Enable-SubnetInjection `
+                -EnvironmentId $environmentRecord.id `
+                -PolicyArmId $enterprisePolicyRecord.id `
+                -Endpoint $ppPolicyEndpoint `
+                -AzureEnvironment $cloudEnv.psEnvironmentName
+            $enterprisePolicyRecord.linkedToEnvironment = $true
+            $enterprisePolicyRecord.linkStatus = 'linked'
+        }
+        else {
+            Write-Warning "Enterprise policy '$enterprisePolicyName' deployed, but Microsoft.PowerPlatform.EnterprisePolicies (Enable-SubnetInjection) is not installed; install it via Install-Module -Name Microsoft.PowerPlatform.EnterprisePolicies to link the policy to environment '$($environmentRecord.id)'."
+            $enterprisePolicyRecord.linkedToEnvironment = $false
+            $enterprisePolicyRecord.linkStatus = 'module-not-installed'
+        }
     }
 
     $dlpListUrl = "$bapBase/providers/Microsoft.BusinessAppPlatform/scopes/admin/apiPolicies?api-version=2020-10-01"
@@ -616,6 +1025,14 @@ else {
         $dlpPolicyRecord.id = $policyNameGuid
         $dlpPolicyRecord.created = $true
     }
+
+    # Preflight tenant Dataverse Database capacity before pac solution import
+    $capacityPreflight = Test-DataverseCapacityPreflight `
+        -CloudEnv $cloudEnv `
+        -Environments $allEnvs `
+        -MinRequiredMb $MinDataverseCapacityMb `
+        -IsDryRun $false `
+        -SkipCheck $SkipCapacityPreflight.IsPresent
 }
 
 # Step 4: Pack Solution .zip, Inject Environment Variables, and Import
@@ -703,17 +1120,18 @@ if (-not [string]::IsNullOrWhiteSpace($runParent) -and -not (Test-Path -LiteralP
 }
 
 $runManifest = [ordered]@{
-    schema                   = 'avd-ops-power-platform-run-manifest/v1'
-    cloud                    = $Cloud
-    stamp                    = $stamp
-    environment              = $environment
-    prefix                   = $prefix
-    dryRun                   = [bool]$isDryRun
-    preflightSkus            = $detectedSkus
-    powerPlatformEnvironment = $environmentRecord
-    dlpPolicy                = $dlpPolicyRecord
-    enterprisePolicy         = $enterprisePolicyRecord
-    solution                 = [ordered]@{
+    schema                    = 'avd-ops-power-platform-run-manifest/v1'
+    cloud                     = $Cloud
+    stamp                     = $stamp
+    environment               = $environment
+    prefix                    = $prefix
+    dryRun                    = [bool]$isDryRun
+    preflightSkus             = $detectedSkus
+    dataverseCapacityPreflight = $capacityPreflight
+    powerPlatformEnvironment  = $environmentRecord
+    dlpPolicy                 = $dlpPolicyRecord
+    enterprisePolicy          = $enterprisePolicyRecord
+    solution                  = [ordered]@{
         uniqueName             = 'AvdDay2Automation'
         version                = '1.0.0.0'
         packedZipPath          = [System.IO.Path]::GetFullPath($PackedSolutionZipPath)
@@ -724,7 +1142,7 @@ $runManifest = [ordered]@{
             avd_HostPoolArmId = $hostPoolArmId
         }
     }
-    activeWorkflows          = $activeWorkflows
+    activeWorkflows           = $activeWorkflows
 }
 $runManifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $RunManifestPath -Encoding UTF8
 
@@ -743,4 +1161,3 @@ if ($null -ne $pythonExe) {
         throw "Contract validation failed for '$OutputPath'."
     }
 }
-

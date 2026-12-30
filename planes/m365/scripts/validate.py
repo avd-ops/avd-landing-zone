@@ -149,8 +149,8 @@ def validate_baseline_data(data: Any, label: str, errors: list[str]) -> None:
                 if isinstance(warn_s, int) and not isinstance(warn_s, bool) and isinstance(signout_s, int) and not isinstance(signout_s, bool) and signout_s < warn_s:
                     errors.append(f"{label}: 'sharePoint.idleSessionSignOut.signOutAfterInSeconds' must be >= 'warnAfterInSeconds'")
             excluded = sharepoint.get("excludedFileExtensionsForSyncApp")
-            if not isinstance(excluded, list) or not all(isinstance(ext, str) and ext.startswith(".") and len(ext) > 1 for ext in excluded):
-                errors.append(f"{label}: 'sharePoint.excludedFileExtensionsForSyncApp' must be a list of file extensions starting with '.'")
+            if not isinstance(excluded, list) or not all(isinstance(ext, str) and re.fullmatch(r"[A-Za-z0-9_-]+", ext) is not None for ext in excluded):
+                errors.append(f"{label}: 'sharePoint.excludedFileExtensionsForSyncApp' must be a list of dotless file extensions (e.g. 'pst', 'ost')")
 
     cloud_profiles = data.get("cloudProfiles")
     if cloud_profiles is not None:

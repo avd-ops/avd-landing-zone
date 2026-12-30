@@ -107,10 +107,15 @@ class TestM365ControlPlane(unittest.TestCase):
         bad_baseline["sharePoint"]["sharingCapability"] = "invalidMode"
         bad_baseline["sharePoint"]["idleSessionSignOut"]["signOutAfterInSeconds"] = 60
         bad_baseline["sharePoint"]["idleSessionSignOut"]["warnAfterInSeconds"] = 120
+        bad_baseline["sharePoint"]["excludedFileExtensionsForSyncApp"] = [".pst", ".ost"]
         baseline_errors: list[str] = []
         validate.validate_baseline_data(bad_baseline, "bad-baseline.json", baseline_errors)
         self.assertTrue(any("sharePoint.sharingCapability" in e for e in baseline_errors))
         self.assertTrue(any("signOutAfterInSeconds" in e for e in baseline_errors))
+        self.assertTrue(any("dotless file extensions" in e for e in baseline_errors))
+
+        good_baseline = json.loads((ROOT / "baselines" / "vdi-workplace-baseline.json").read_text(encoding="utf-8"))
+        self.assertEqual(good_baseline["sharePoint"]["excludedFileExtensionsForSyncApp"], ["pst", "ost"])
 
     def test_preflight_sku_check_rejects_missing_service_plans(self) -> None:
         """Verify Deploy-AvdM365.ps1 fails in preflight when required M365 SKUs are absent."""
@@ -226,17 +231,41 @@ class TestM365ControlPlane(unittest.TestCase):
         )
         self.assertEqual(validate.run_validation(manifest_paths=[self.m365_manifest_path]), [])
 
-        # Verify dynamic tenant ID was embedded in the OneDrive KFM policy settings
+        # Verify verified Settings Catalog IDs, dynamic tenant ID, and Teams VDI SlimCore OMA-URI
         state_after_first = json.loads(self.mock_graph_path.read_text(encoding="utf-8"))
-        self.assertEqual(len(state_after_first["configurationPolicies"]), 3)
+        self.assertEqual(len(state_after_first["configurationPolicies"]), 2)
+        self.assertEqual(len(state_after_first["deviceConfigurations"]), 1)
         self.assertEqual(
             state_after_first["sharepointSettings"]["sharingCapability"],
             "existingExternalUserSharingOnly",
         )
+        self.assertEqual(
+            state_after_first["sharepointSettings"]["excludedFileExtensionsForSyncApp"],
+            ["pst", "ost"],
+        )
         onedrive_pol = next(
             p for p in state_after_first["configurationPolicies"] if "OneDrive" in p["name"]
         )
-        self.assertIn(tenant_id, json.dumps(onedrive_pol["settings"]))
+        onedrive_json = json.dumps(onedrive_pol["settings"])
+        self.assertIn(tenant_id, onedrive_json)
+        self.assertIn("device_vendor_msft_policy_config_onedrivengscv2~policy~onedrivengsc_silentaccountconfig", onedrive_json)
+        self.assertIn("device_vendor_msft_policy_config_onedrivengscv2.updates~policy~onedrivengsc_kfmoptinnowizard", onedrive_json)
+        self.assertIn("device_vendor_msft_policy_config_onedrivengscv2~policy~onedrivengsc_filesondemandenabled", onedrive_json)
+        self.assertNotIn("device_vendor_msft_policy_config_silentaccountconfig", onedrive_json)
+
+        apps_pol = next(
+            p for p in state_after_first["configurationPolicies"] if "M365 Apps" in p["name"]
+        )
+        apps_json = json.dumps(apps_pol["settings"])
+        self.assertIn("device_vendor_msft_policy_config_office16v2~policy~l_microsoftofficemachine~l_licensingsettings_l_sharedcomputerlicensing", apps_json)
+        self.assertIn("pdates~policy~l_microsoftofficemachine~l_updates_l_updatebranch_l_updatebranchid_monthlyenterprise", apps_json)
+        self.assertIn("user_vendor_msft_policy_config_outlk16v2~policy~l_microsoftofficeoutlook~l_toolsaccounts~l_exchangesettings~l_cachedexchangemode_l_configurecachedexchangemode", apps_json)
+
+        teams_cfg = state_after_first["deviceConfigurations"][0]
+        self.assertEqual(teams_cfg["@odata.type"], "#microsoft.graph.windows10CustomConfiguration")
+        self.assertIn("AllowedNonAdminPackageFamilyNameRules", json.dumps(teams_cfg["omaSettings"]))
+        self.assertIn("Microsoft.Teams.SlimCoreVdi*.*_8wekyb3d8bbwe", json.dumps(teams_cfg["omaSettings"]))
+        self.assertNotIn("vdimediaoptimization", json.dumps(state_after_first["configurationPolicies"]).lower())
 
         # Second run against existing Graph policies should PATCH (update) and mark created=False
         second = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
@@ -249,10 +278,12 @@ class TestM365ControlPlane(unittest.TestCase):
             self.assertEqual(res["operation"], "updated")
 
         state_after_second = json.loads(self.mock_graph_path.read_text(encoding="utf-8"))
-        self.assertEqual(len(state_after_second["configurationPolicies"]), 3)
+        self.assertEqual(len(state_after_second["configurationPolicies"]), 2)
+        self.assertEqual(len(state_after_second["deviceConfigurations"]), 1)
         patch_calls = [
             r for r in state_after_second["requests"] if r["method"] == "PATCH"
         ]
+        # 1 SharePoint PATCH on run 1 + 4 PATCHes (OneDrive, M365 Apps, Teams OMA-URI, SharePoint) on run 2
         self.assertEqual(len(patch_calls), 5)
 
     def test_usgov_gcc_high_routing_sharepoint_us_and_webrtc_mode(self) -> None:
@@ -343,13 +374,16 @@ class TestM365ControlPlane(unittest.TestCase):
         onedrive_pol = next(
             p for p in state_after["configurationPolicies"] if "OneDrive" in p["name"]
         )
-        self.assertIn(".sharepoint.us", json.dumps(onedrive_pol["settings"]))
+        self.assertIn("device_vendor_msft_policy_config_onedrivengscv2.updates~policy~onedrivengsc_kfmoptinnowizard", json.dumps(onedrive_pol["settings"]))
+        self.assertIn(tenant_id, json.dumps(onedrive_pol["settings"]))
+        self.assertEqual(len(state_after.get("deviceConfigurations", [])), 0)
 
-        teams_pol = next(
-            p for p in state_after["configurationPolicies"] if "Teams VDI" in p["name"]
-        )
-        self.assertIn("WebRtc", json.dumps(teams_pol["settings"]))
-        self.assertNotIn("SlimCoreAndWebRtc", json.dumps(teams_pol["settings"]))
+        run_manifest = json.loads(self.run_manifest_path.read_text(encoding="utf-8"))
+        teams_res = next(r for r in run_manifest["resources"] if r["pillar"] == "teamsVdi")
+        self.assertEqual(teams_res["resourceType"], "teamsVdiPrerequisites")
+        self.assertFalse(teams_res["created"])
+        self.assertEqual(teams_res["operation"], "attested")
+        self.assertEqual(run_manifest["teamsVdiPrerequisites"]["mode"], "WebRtc")
         self.assertTrue(
             any(
                 r["method"] == "PATCH" and r["uri"] == "https://graph.microsoft.us/v1.0/admin/sharepoint/settings"
@@ -623,6 +657,94 @@ class TestM365ControlPlane(unittest.TestCase):
         errs_gov: list[str] = []
         validate.validate_hardening_baseline(bad_gov, "bad-gov", schema, errs_gov)
         self.assertTrue(errs_gov)
+
+    def test_assignment_filter_targeting_and_missing_filter_fail_closed(self) -> None:
+        """Verify Intune assignment filter targeting (single include, multi exclude physical-desktop, missing fail-closed)."""
+        mock_state = {
+            "subscribedSkus": [
+                {
+                    "skuPartNumber": "SPE_E5",
+                    "capabilityStatus": "Enabled",
+                    "servicePlans": [
+                        {"servicePlanName": "SHAREPOINTENTERPRISE", "provisioningStatus": "Success"},
+                        {"servicePlanName": "TEAMS1", "provisioningStatus": "Success"},
+                        {"servicePlanName": "OFFICESUBSCRIPTION", "provisioningStatus": "Success"},
+                    ],
+                }
+            ],
+            "organization": [{"id": "00000000-0000-0000-0000-000000000099", "displayName": "Contoso"}],
+            "assignmentFilters": [
+                {"id": "00000000-0000-0000-0000-00000000f001", "displayName": "[avd-ops-avd-dev] AVD Multi-Session Hosts", "rule": '(device.operatingSystemSKU -eq "ServerRdsh")'},
+                {"id": "00000000-0000-0000-0000-00000000f002", "displayName": "[avd-ops-avd-dev] AVD Personal Hosts", "rule": '(device.operatingSystemSKU -in ["Enterprise"]) and (device.deviceName -startsWith "avd-")'},
+                {"id": "00000000-0000-0000-0000-00000000f003", "displayName": "[avd-ops-avd-dev] Windows 365 Cloud PCs", "rule": '(device.model -startsWith "Cloud PC")'},
+                {"id": "00000000-0000-0000-0000-00000000f004", "displayName": "[avd-ops-avd-dev] Physical Desktops", "rule": '(device.operatingSystemSKU -ne "ServerRdsh") and (device.model -notContains "Cloud PC") and (device.deviceName -notContains "avd-")'},
+            ],
+            "configurationPolicies": [],
+            "deviceConfigurations": [],
+        }
+        self.mock_graph_path.write_text(json.dumps(mock_state, indent=2), encoding="utf-8")
+
+        env = os.environ.copy()
+        env["AVD_OPS_MOCK_GRAPH_PATH"] = str(self.mock_graph_path)
+
+        # Single filter include
+        single_proc = subprocess.run(
+            [
+                self.pwsh, "-NoProfile", "-File", str(ROOT / "scripts" / "Deploy-AvdM365.ps1"),
+                "-EntraManifestPath", str(self.entra_manifest_path),
+                "-OutputPath", str(self.m365_manifest_path),
+                "-RunManifestPath", str(self.run_manifest_path),
+                "-UseAssignmentFilters",
+                "-Confirm:$false",
+            ],
+            env=env, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(single_proc.returncode, 0, msg=single_proc.stderr + single_proc.stdout)
+        state_single = json.loads(self.mock_graph_path.read_text(encoding="utf-8"))
+        assign_calls_single = [r for r in state_single["requests"] if r["uri"].endswith("/assign")]
+        self.assertTrue(len(assign_calls_single) >= 3)
+        first_target = assign_calls_single[0]["body"]["assignments"][0]["target"]
+        self.assertEqual(first_target["deviceAndAppManagementAssignmentFilterId"], "00000000-0000-0000-0000-00000000f001")
+        self.assertEqual(first_target["deviceAndAppManagementAssignmentFilterType"], "include")
+
+        # Multi-filter (-IncludeWin365) excludes physical-desktop
+        mock_state["requests"] = []
+        self.mock_graph_path.write_text(json.dumps(mock_state, indent=2), encoding="utf-8")
+        multi_proc = subprocess.run(
+            [
+                self.pwsh, "-NoProfile", "-File", str(ROOT / "scripts" / "Deploy-AvdM365.ps1"),
+                "-EntraManifestPath", str(self.entra_manifest_path),
+                "-OutputPath", str(self.m365_manifest_path),
+                "-RunManifestPath", str(self.run_manifest_path),
+                "-IncludeWin365",
+                "-Confirm:$false",
+            ],
+            env=env, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(multi_proc.returncode, 0, msg=multi_proc.stderr + multi_proc.stdout)
+        state_multi = json.loads(self.mock_graph_path.read_text(encoding="utf-8"))
+        assign_calls_multi = [r for r in state_multi["requests"] if r["uri"].endswith("/assign")]
+        multi_target = assign_calls_multi[0]["body"]["assignments"][0]["target"]
+        self.assertEqual(multi_target["deviceAndAppManagementAssignmentFilterId"], "00000000-0000-0000-0000-00000000f004")
+        self.assertEqual(multi_target["deviceAndAppManagementAssignmentFilterType"], "exclude")
+
+        # Missing required filter fails closed
+        mock_state["assignmentFilters"] = []
+        mock_state["requests"] = []
+        self.mock_graph_path.write_text(json.dumps(mock_state, indent=2), encoding="utf-8")
+        miss_proc = subprocess.run(
+            [
+                self.pwsh, "-NoProfile", "-File", str(ROOT / "scripts" / "Deploy-AvdM365.ps1"),
+                "-EntraManifestPath", str(self.entra_manifest_path),
+                "-OutputPath", str(self.m365_manifest_path),
+                "-RunManifestPath", str(self.run_manifest_path),
+                "-AssignmentFilterNames", "win365-cloudpc",
+                "-Confirm:$false",
+            ],
+            env=env, capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(miss_proc.returncode, 0)
+        self.assertIn("assignment filter", (miss_proc.stderr + miss_proc.stdout).lower())
 
 
 if __name__ == "__main__":
