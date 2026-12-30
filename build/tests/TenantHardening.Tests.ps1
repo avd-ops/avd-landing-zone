@@ -2599,4 +2599,22 @@ Describe 'Greenfield M365 Handoff UTCM Bridge (-HandoffPath)' {
       }.GetNewClosure())
     }
   }
+
+  It '10. resolves relative -HandoffPath against PowerShell FileSystem location when Environment.CurrentDirectory differs' {
+    $origEnvDir = [System.Environment]::CurrentDirectory
+    Push-Location -LiteralPath $script:root
+    try {
+      [System.Environment]::CurrentDirectory = [System.IO.Path]::GetTempPath()
+      $res = Import-AvdGreenfieldHandoff `
+        -HandoffPath './contracts/examples/m365-greenfield-handoff.commercial.example.json' `
+        -Cloud 'commercial' `
+        -Posture 'standard' `
+        -Mode 'audit'
+      $res.schema | Should -Be 'm365-greenfield-handoff/v1'
+    }
+    finally {
+      [System.Environment]::CurrentDirectory = $origEnvDir
+      Pop-Location
+    }
+  }
 }

@@ -313,9 +313,15 @@ function ConvertTo-RedactedValue {
 # Safe State Path, Symlink/Git Fail-Closed & File Permissions
 # =====================================================================
 
+function Resolve-TenantHardeningFullPath {
+  param([Parameter(Mandatory)][string] $Path)
+  $base = (Get-Location -PSProvider FileSystem).ProviderPath
+  return [System.IO.Path]::GetFullPath($Path, $base)
+}
+
 function Test-PathHasReparsePoint {
   param([Parameter(Mandatory)][string] $Path)
-  $full = [System.IO.Path]::GetFullPath($Path)
+  $full = Resolve-TenantHardeningFullPath -Path $Path
   $parts = @()
   $cur = $full
   while ($cur) {
@@ -362,7 +368,7 @@ function Resolve-TenantHardeningStatePath {
     }
   }
 
-  $full = [System.IO.Path]::GetFullPath($Path)
+  $full = Resolve-TenantHardeningFullPath -Path $Path
   if (Test-PathHasReparsePoint -Path $full) {
     throw "Refusing unsafe state/output path '$full': path or parent directory traverses a symlink or reparse point."
   }
@@ -4098,7 +4104,7 @@ function Import-AvdGreenfieldHandoff {
     throw "Refusing all-zero -ExpectedTenantId '$zeroGuid' with greenfield handoff."
   }
 
-  $full = [System.IO.Path]::GetFullPath($HandoffPath)
+  $full = Resolve-TenantHardeningFullPath -Path $HandoffPath
   if (Test-PathHasReparsePoint -Path $full) {
     throw "Refusing unsafe handoff path '$full': path or parent directory traverses a symlink or reparse point."
   }
