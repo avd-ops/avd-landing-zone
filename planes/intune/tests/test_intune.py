@@ -579,7 +579,7 @@ $summary = & '{SCRIPTS_DIR / "Remove-AvdIntune.ps1"}' `
         raw_bytes = c26_path.read_bytes()
         self.assertEqual(
             hashlib.sha256(raw_bytes).hexdigest(),
-            "4d1c7eb82fbe44295da88b2ff0021ce10c0a06cfdd3b10238af77ceab228c34c",
+            "49cef352b93a46266087aaaf83bff7b97597ef2c387d4c8a364f4b7a87fd804b",
         )
         c26 = json.loads(raw_bytes.decode("utf-8"))
         self.assertEqual(c26["schema"], "avd-cloud-environments/v1")
@@ -588,7 +588,9 @@ $summary = & '{SCRIPTS_DIR / "Remove-AvdIntune.ps1"}' `
         self.assertEqual(c26["clouds"]["usgov"]["entraEnvironment"], "USGov")
         self.assertTrue(c26["clouds"]["usgov"]["capabilities"]["win365MicrosoftHostedNetwork"])
         self.assertTrue(c26["clouds"]["usgov"]["capabilities"]["win365AzureNetworkConnection"])
+        self.assertTrue(c26["clouds"]["commercial"]["capabilities"]["win365FrontlineShared"])
         self.assertTrue(c26["clouds"]["usgov"]["capabilities"]["win365Frontline"])
+        self.assertFalse(c26["clouds"]["usgov"]["capabilities"]["win365FrontlineShared"])
         self.assertTrue(c26["clouds"]["usgov"]["capabilities"]["win365Supported"])
         self.assertFalse(c26["clouds"]["usgov"]["capabilities"]["win365RequiresAnc"])
         self.assertTrue(c26["clouds"]["usgov"]["capabilities"]["win365CrossCloudAnc"])
@@ -731,7 +733,35 @@ $uris | ConvertTo-Json | Set-Content -LiteralPath '{uris_path}' -Encoding UTF8
             self.assertEqual(mhn_manifest["cloud"], "usgov")
             self.assertEqual(len(mhn_manifest["win365"]["provisioningPolicyIds"]), 1)
 
-            # 3. Win365 in usgov supports Frontline Shared per synced C26 capabilities
+            # 3. Win365 in usgov supports Frontline Dedicated but fails closed for Frontline Shared per C26
+            proc_fl_ded = subprocess.run(
+                [
+                    "pwsh",
+                    "-NoProfile",
+                    "-File",
+                    str(SCRIPTS_DIR / "Deploy-AvdIntune.ps1"),
+                    "-EntraManifestPath",
+                    str(entra_path),
+                    "-OutputPath",
+                    str(tmp_path / "out3_ded.json"),
+                    "-RunManifestPath",
+                    str(tmp_path / "run3_ded.json"),
+                    "-Cloud",
+                    "usgov",
+                    "-IncludeWin365",
+                    "-Win365ProvisioningMode",
+                    "frontlineDedicated",
+                    "-DryRun",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_fl_ded.returncode, 0, proc_fl_ded.stderr + proc_fl_ded.stdout)
+            fl_ded_manifest = json.loads((tmp_path / "out3_ded.json").read_text(encoding="utf-8"))
+            self.assertEqual(fl_ded_manifest["cloud"], "usgov")
+            self.assertEqual(len(fl_ded_manifest["win365"]["provisioningPolicyIds"]), 1)
+
             proc_fl = subprocess.run(
                 [
                     "pwsh",
@@ -755,10 +785,8 @@ $uris | ConvertTo-Json | Set-Content -LiteralPath '{uris_path}' -Encoding UTF8
                 text=True,
                 check=False,
             )
-            self.assertEqual(proc_fl.returncode, 0, proc_fl.stderr + proc_fl.stdout)
-            fl_manifest = json.loads((tmp_path / "out3.json").read_text(encoding="utf-8"))
-            self.assertEqual(fl_manifest["cloud"], "usgov")
-            self.assertEqual(len(fl_manifest["win365"]["provisioningPolicyIds"]), 1)
+            self.assertNotEqual(proc_fl.returncode, 0)
+            self.assertIn("win365FrontlineShared", proc_fl.stderr + proc_fl.stdout)
 
             # 4. Win365 in usgov accepts explicit -Win365AncId and attaches domainJoinConfigurations
             proc_anc = subprocess.run(
