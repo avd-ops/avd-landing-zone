@@ -661,37 +661,43 @@ $resolvedWin365AncId = if (-not [string]::IsNullOrWhiteSpace($Win365AncId)) {
 if ($IncludeWin365.IsPresent) {
     $caps = $cloudEnv.capabilities
     $mhnSupported = if ($null -ne $caps.PSObject.Properties['win365MicrosoftHostedNetwork']) {
-        [bool]$caps.win365MicrosoftHostedNetwork
+        ($caps.win365MicrosoftHostedNetwork -eq $true)
     } elseif ($null -ne $caps.PSObject.Properties['win365MhnSupported']) {
-        [bool]$caps.win365MhnSupported
+        ($caps.win365MhnSupported -eq $true)
     } else {
         $true
     }
     $ancSupported = if ($null -ne $caps.PSObject.Properties['win365AzureNetworkConnection']) {
-        [bool]$caps.win365AzureNetworkConnection
+        ($caps.win365AzureNetworkConnection -eq $true)
     } else {
         $true
     }
     $requiresAnc = if ($null -ne $caps.PSObject.Properties['win365RequiresAnc']) {
-        [bool]$caps.win365RequiresAnc
+        ($caps.win365RequiresAnc -ne $false)
     } else {
         ($ancSupported -and -not $mhnSupported)
     }
-    $frontlineSupported = if ($null -ne $caps.PSObject.Properties['win365Frontline']) {
-        [bool]$caps.win365Frontline
+    $frontlineDedicatedSupported = if ($null -ne $caps.PSObject.Properties['win365Frontline']) {
+        ($caps.win365Frontline -eq $true)
     } elseif ($null -ne $caps.PSObject.Properties['win365FrontlineSupported']) {
-        [bool]$caps.win365FrontlineSupported
-    } elseif ($null -ne $caps.PSObject.Properties['win365FrontlineSharedSupported']) {
-        [bool]$caps.win365FrontlineSharedSupported
+        ($caps.win365FrontlineSupported -eq $true)
     } else {
-        $true
+        $false
+    }
+    $frontlineSharedSupported = if ($null -ne $caps.PSObject.Properties['win365FrontlineShared']) {
+        ($caps.win365FrontlineShared -eq $true)
+    } else {
+        $false
     }
 
     if ($Win365NetworkMode -eq 'mhn' -and -not $mhnSupported) {
         throw "Windows 365 Microsoft Hosted Network (MHN) is not supported in cloud '$resolvedCloud' (C26 win365MicrosoftHostedNetwork=false). Provide an Azure Network Connection (-Win365AncId)."
     }
-    if ($Win365ProvisioningMode -in @('frontlineDedicated', 'frontlineShared') -and -not $frontlineSupported) {
-        throw "Windows 365 Frontline mode ('$Win365ProvisioningMode') is not supported in cloud '$resolvedCloud' (C26 win365Frontline=false)."
+    if ($Win365ProvisioningMode -eq 'frontlineDedicated' -and -not $frontlineDedicatedSupported) {
+        throw "Windows 365 Frontline Dedicated mode ('frontlineDedicated') is not supported in cloud '$resolvedCloud' (C26 win365Frontline must be true)."
+    }
+    if ($Win365ProvisioningMode -eq 'frontlineShared' -and -not $frontlineSharedSupported) {
+        throw "Windows 365 Frontline Shared mode ('frontlineShared') is not supported in cloud '$resolvedCloud' (C26 win365FrontlineShared must be true)."
     }
     if ($requiresAnc -and [string]::IsNullOrWhiteSpace($resolvedWin365AncId)) {
         throw "Windows 365 in cloud '$resolvedCloud' requires an Azure Network Connection (C26 win365RequiresAnc=true / win365MicrosoftHostedNetwork=false). Pass -Win365AncId or provide win365AncId in entra-manifest.json."

@@ -247,7 +247,7 @@ Describe 'US Government (GCC High) Deployment, VNet Parity Fallback, and Live CL
         $run.powerPlatformEnvironment.dataverseSuffix | Should -Be 'crm.microsoftdynamics.us'
         $run.powerPlatformEnvironment.dataverseUrl | Should -Be 'https://avd-prod.crm.microsoftdynamics.us'
         $run.powerPlatformEnvironment.flowEndpoint | Should -Be 'https://high.flow.microsoft.us'
-        $run.powerPlatformEnvironment.powerPlatformCloud | Should -Be 'High.powerplatform.us'
+        $run.powerPlatformEnvironment.powerPlatformCloud | Should -Be 'high.powerplatform.microsoft.us'
         $run.powerPlatformEnvironment.pacCloud | Should -Be 'UsGovHigh'
     }
 

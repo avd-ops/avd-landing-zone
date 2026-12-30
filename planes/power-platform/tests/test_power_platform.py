@@ -362,7 +362,7 @@ class PowerPlatformControlPlaneTests(unittest.TestCase):
             run_manifest["powerPlatformEnvironment"]["dataverseUrl"], "https://avd-dev.crm.microsoftdynamics.us"
         )
         self.assertEqual(run_manifest["powerPlatformEnvironment"]["flowEndpoint"], "https://high.flow.microsoft.us")
-        self.assertEqual(run_manifest["powerPlatformEnvironment"]["powerPlatformCloud"], "High.powerplatform.us")
+        self.assertEqual(run_manifest["powerPlatformEnvironment"]["powerPlatformCloud"], "high.powerplatform.microsoft.us")
         self.assertEqual(run_manifest["powerPlatformEnvironment"]["pacCloud"], "UsGovHigh")
 
         # Teardown with mismatched -Cloud must fail closed

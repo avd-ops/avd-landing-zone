@@ -119,7 +119,9 @@ Describe 'US Gov / GCC High (C26) Static AST and Contract Guards' {
         $c26.clouds.usgov.entraEnvironment | Should -Be 'USGov'
         $c26.clouds.usgov.capabilities.win365MicrosoftHostedNetwork | Should -BeTrue
         $c26.clouds.usgov.capabilities.win365AzureNetworkConnection | Should -BeTrue
+        $c26.clouds.commercial.capabilities.win365FrontlineShared | Should -BeTrue
         $c26.clouds.usgov.capabilities.win365Frontline | Should -BeTrue
+        $c26.clouds.usgov.capabilities.win365FrontlineShared | Should -BeFalse
         $c26.clouds.usgov.capabilities.win365Supported | Should -BeTrue
         $c26.clouds.usgov.capabilities.win365RequiresAnc | Should -BeFalse
         $c26.clouds.usgov.capabilities.win365CrossCloudAnc | Should -BeTrue
@@ -290,20 +292,33 @@ Describe 'US Gov / GCC High (C26) Static AST and Contract Guards' {
         $mhnManifest.cloud | Should -Be 'usgov'
         $mhnManifest.win365.provisioningPolicyIds.Count | Should -Be 1
 
-        $flOut = Join-Path $TestDrive 'w365-fl.json'
-        $flRun = Join-Path $TestDrive 'w365-fl-run.json'
+        $flDedOut = Join-Path $TestDrive 'w365-fl-ded.json'
+        $flDedRun = Join-Path $TestDrive 'w365-fl-ded-run.json'
         & $script:DeployScript `
             -EntraManifestPath $entraFile `
-            -OutputPath $flOut `
-            -RunManifestPath $flRun `
+            -OutputPath $flDedOut `
+            -RunManifestPath $flDedRun `
             -Cloud 'usgov' `
             -IncludeWin365 `
-            -Win365ProvisioningMode 'frontlineShared' `
+            -Win365ProvisioningMode 'frontlineDedicated' `
             -DryRun
 
-        $flManifest = Get-Content -LiteralPath $flOut -Raw -Encoding UTF8 | ConvertFrom-Json
-        $flManifest.cloud | Should -Be 'usgov'
-        $flManifest.win365.provisioningPolicyIds.Count | Should -Be 1
+        $flDedManifest = Get-Content -LiteralPath $flDedOut -Raw -Encoding UTF8 | ConvertFrom-Json
+        $flDedManifest.cloud | Should -Be 'usgov'
+        $flDedManifest.win365.provisioningPolicyIds.Count | Should -Be 1
+
+        $flOut = Join-Path $TestDrive 'w365-fl.json'
+        $flRun = Join-Path $TestDrive 'w365-fl-run.json'
+        {
+            & $script:DeployScript `
+                -EntraManifestPath $entraFile `
+                -OutputPath $flOut `
+                -RunManifestPath $flRun `
+                -Cloud 'usgov' `
+                -IncludeWin365 `
+                -Win365ProvisioningMode 'frontlineShared' `
+                -DryRun
+        } | Should -Throw '*win365FrontlineShared*'
 
         $ancOut = Join-Path $TestDrive 'w365-anc.json'
         $ancRun = Join-Path $TestDrive 'w365-anc-run.json'
