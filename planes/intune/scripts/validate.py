@@ -318,44 +318,76 @@ def assert_recursive_no_additional_properties(node: Any, label: str, path: str =
 
 
 def validate_enrollment_profile(data: Any, rel_path: Path) -> list[str]:
-    """Validate an Intune enrollment restriction or device limit template."""
+    """Validate an Intune enrollment restriction bundle or device limit template."""
     errs: list[str] = []
     if not isinstance(data, dict):
         return [f"{rel_path}: enrollment profile root must be an object"]
 
-    odata_type = data.get("@odata.type")
-    display_name = data.get("displayName")
-    if not isinstance(display_name, str) or not display_name.startswith("[avd-ops-hardening]"):
-        errs.append(f"{rel_path}: 'displayName' must start with '[avd-ops-hardening]'")
-
-    if odata_type == "#microsoft.graph.deviceEnrollmentPlatformRestrictionsConfiguration":
-        required_blocks = (
-            "windowsRestriction",
-            "windowsHomeSkuRestriction",
-            "iosRestriction",
-            "androidRestriction",
-            "androidForWorkRestriction",
-            "macOSRestriction",
-        )
-        for key in required_blocks:
-            block = data.get(key)
-            if not isinstance(block, dict):
-                errs.append(f"{rel_path}: missing or invalid '{key}' object")
+    if data.get("schema") == "avd-ops-intune-platform-restrictions/v1":
+        policies = data.get("policies")
+        if not isinstance(policies, list) or not policies:
+            return [f"{rel_path}: 'policies' must be a non-empty array"]
+        allowed_platforms = {"windows", "ios", "android", "androidForWork", "mac", "linux"}
+        required_platforms = {"windows", "ios", "android", "androidForWork", "mac"}
+        seen_platforms: set[str] = set()
+        win_personal_blocked: bool | None = None
+        for idx, pol in enumerate(policies):
+            item_label = f"{rel_path}: policies[{idx}]"
+            if not isinstance(pol, dict):
+                errs.append(f"{item_label} must be an object")
                 continue
+            if pol.get("@odata.type") != "#microsoft.graph.deviceEnrollmentPlatformRestrictionConfiguration":
+                errs.append(
+                    f"{item_label}['@odata.type'] must be '#microsoft.graph.deviceEnrollmentPlatformRestrictionConfiguration'"
+                )
+            display_name = pol.get("displayName")
+            if not isinstance(display_name, str) or not display_name.startswith("[avd-ops-hardening]"):
+                errs.append(f"{item_label}.displayName must start with '[avd-ops-hardening]'")
+            platform_type = pol.get("platformType")
+            if not isinstance(platform_type, str) or platform_type not in allowed_platforms:
+                errs.append(
+                    f"{item_label}.platformType must be one of {sorted(allowed_platforms)}"
+                )
+            elif platform_type in seen_platforms:
+                errs.append(f"{item_label}.platformType '{platform_type}' is duplicated")
+            else:
+                seen_platforms.add(platform_type)
+            restriction = pol.get("platformRestriction")
+            if not isinstance(restriction, dict):
+                errs.append(f"{item_label}.platformRestriction must be an object")
+                continue
+            if restriction.get("@odata.type") != "#microsoft.graph.deviceEnrollmentPlatformRestriction":
+                errs.append(
+                    f"{item_label}['platformRestriction']['@odata.type'] must be '#microsoft.graph.deviceEnrollmentPlatformRestriction'"
+                )
             for flag in ("platformBlocked", "personalDeviceEnrollmentBlocked"):
-                if not isinstance(block.get(flag), bool):
-                    errs.append(f"{rel_path}: '{key}.{flag}' must be a boolean")
-        home = data.get("windowsHomeSkuRestriction")
-        if isinstance(home, dict) and home.get("platformBlocked") is not True:
-            errs.append(f"{rel_path}: 'windowsHomeSkuRestriction.platformBlocked' must be true")
-    elif odata_type == "#microsoft.graph.deviceEnrollmentLimitConfiguration":
+                if not isinstance(restriction.get(flag), bool):
+                    errs.append(f"{item_label}.platformRestriction.{flag} must be a boolean")
+            if platform_type == "windows":
+                win_personal_blocked = restriction.get("personalDeviceEnrollmentBlocked")
+        missing = sorted(required_platforms - seen_platforms)
+        if missing:
+            errs.append(f"{rel_path}: missing required platformType entries: {missing}")
+        if "windows" in seen_platforms and win_personal_blocked is not True:
+            errs.append(
+                f"{rel_path}: windows policy 'platformRestriction.personalDeviceEnrollmentBlocked' must be true"
+            )
+        return errs
+
+    odata_type = data.get("@odata.type")
+    if odata_type == "#microsoft.graph.deviceEnrollmentLimitConfiguration":
+        display_name = data.get("displayName")
+        if not isinstance(display_name, str) or not display_name.startswith("[avd-ops-hardening]"):
+            errs.append(f"{rel_path}: 'displayName' must start with '[avd-ops-hardening]'")
         limit = data.get("limit")
         if not isinstance(limit, int) or isinstance(limit, bool) or not (1 <= limit <= 15):
             errs.append(f"{rel_path}: 'limit' must be an integer between 1 and 15")
     else:
         errs.append(
-            f"{rel_path}: '@odata.type' must be '#microsoft.graph.deviceEnrollmentPlatformRestrictionsConfiguration' "
-            "or '#microsoft.graph.deviceEnrollmentLimitConfiguration'"
+            f"{rel_path}: must use schema 'avd-ops-intune-platform-restrictions/v1' with per-platform "
+            "'#microsoft.graph.deviceEnrollmentPlatformRestrictionConfiguration' policies or "
+            "'@odata.type' = '#microsoft.graph.deviceEnrollmentLimitConfiguration' "
+            "(single-policy multi-platform '#microsoft.graph.deviceEnrollmentPlatformRestrictionsConfiguration' POST is rejected by live Intune)"
         )
     return errs
 

@@ -381,8 +381,11 @@ BeforeAll {
           return $created
         }
         if ($Uri -match '^/?(v1\.0|beta)/deviceManagement/deviceEnrollmentConfigurations$') {
-          $created = [pscustomobject]$Body
+          $created = $Body | ConvertTo-Json -Depth 20 | ConvertFrom-Json -Depth 20
           $created | Add-Member -NotePropertyName 'id' -NotePropertyValue $newId -Force
+          if (-not $created.PSObject.Properties['priority']) {
+            $created | Add-Member -NotePropertyName 'priority' -NotePropertyValue $state.enrollmentConfigs.Count -Force
+          }
           $state.enrollmentConfigs += $created
           return $created
         }
@@ -1796,5 +1799,107 @@ Describe 'Real-Run Audit Bug Regressions' {
     $p3 = $b3.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'PATCH' -and $_.Uri -eq '/v1.0/admin/sharepoint/settings' } | Select-Object -First 1
     $p3 | Should -Not -BeNullOrEmpty
     $p3.Body['isRequireAcceptingUserToMatchInvitedUserEnabled'] | Should -BeTrue
+  }
+
+  It 'posts per-platform INTUNE-02 restrictions, handles real-shape default singleton IDs, passes schema, and rolls back safely' {
+    $b = New-StatefulMockBackend
+    $prefix = '11111111-1111-1111-1111-111111111111'
+    $b.State.assignmentFilters = @(
+      [pscustomobject]@{ id = 'flt-avd-1'; displayName = '[avd-ops-hardening] AVD Isolated Single-Session Hosts' }
+    )
+    $b.State.enrollmentConfigs = @(
+      [pscustomobject]@{
+        id                                = "${prefix}_DefaultLimit"
+        '@odata.type'                     = '#microsoft.graph.deviceEnrollmentLimitConfiguration'
+        displayName                       = 'All users and all devices'
+        priority                          = 0
+        deviceEnrollmentConfigurationType = 'limit'
+        limit                             = 15
+      },
+      [pscustomobject]@{
+        id                                = "${prefix}_DefaultPlatformRestrictions"
+        '@odata.type'                     = '#microsoft.graph.deviceEnrollmentPlatformRestrictionsConfiguration'
+        displayName                       = 'All users and all devices'
+        priority                          = 0
+        deviceEnrollmentConfigurationType = 'platformRestrictions'
+        windowsRestriction                = [pscustomobject]@{ platformBlocked = $false; personalDeviceEnrollmentBlocked = $false }
+        windowsHomeSkuRestriction         = [pscustomobject]@{ platformBlocked = $false }
+      },
+      [pscustomobject]@{
+        id                                = "${prefix}_WindowsRestore"
+        '@odata.type'                     = '#microsoft.graph.windowsRestoreDeviceEnrollmentConfiguration'
+        displayName                       = 'All users and all devices'
+        priority                          = 0
+        deviceEnrollmentConfigurationType = 'windowsRestore'
+      },
+      [pscustomobject]@{
+        id                                = '22222222-2222-2222-2222-222222222222_Limit'
+        '@odata.type'                     = '#microsoft.graph.deviceEnrollmentLimitConfiguration'
+        displayName                       = '[avd-ops-hardening] Device Enrollment Limit'
+        priority                          = 1
+        deviceEnrollmentConfigurationType = 'limit'
+        limit                             = 5
+      }
+    )
+    # Add 19 more custom policies (total custom = 20, total entries incl. 3 real defaults = 23):
+    # creating 5 per-platform policies must stay within the 25-custom-policy cap.
+    for ($i = 2; $i -le 20; $i++) {
+      $b.State.enrollmentConfigs += [pscustomobject]@{
+        id                                = "custom-limit-$i"
+        '@odata.type'                     = '#microsoft.graph.deviceEnrollmentLimitConfiguration'
+        displayName                       = "Custom Limit $i"
+        priority                          = $i
+        deviceEnrollmentConfigurationType = 'limit'
+        limit                             = 10
+      }
+    }
+
+    $preflight = Test-TenantHardeningPreflight -Domains @('intune') -Mode 'apply' -ExpectedTenantId $script:testTenantId -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker -OutputDir (Join-Path $TestDrive 'in2-pp-out') -SnapshotPath (Join-Path $TestDrive 'in2-pp-snap')
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+
+    # Custom priority-1 limit=5 beats priority-0 <guid>_DefaultLimit (limit=15), so only platform drift is reported.
+    $audit = Invoke-TenantHardeningAudit -Domains @('intune') -ControlIds @('INTUNE-02') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker
+    $c = $audit.Controls | Where-Object controlId -eq 'INTUNE-02'
+    $c.status | Should -Be 'Drift'
+    ($c.findings -join ' ') | Should -Not -Match 'Enrollment limit is 15'
+
+    # Apply creates 5 per-platform singular configs (never plural) even when the limit policy already exists.
+    $appRes = Invoke-TenantHardeningApply -Domains @('intune') -IncludeDisruptiveChanges -ControlIds @('INTUNE-02') -ExecutionId 'exec-in2-pp' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $audit -GraphInvoker $b.GraphInvoker -Confirm:$false
+    $appRes.Succeeded | Should -Be 5
+    $appRes.Failed | Should -Be 0
+    $posts = @($b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'POST' -and $_.Uri -eq '/beta/deviceManagement/deviceEnrollmentConfigurations' })
+    $posts.Count | Should -Be 5
+    @($posts | Where-Object { $_.Body.'@odata.type' -eq '#microsoft.graph.deviceEnrollmentPlatformRestrictionsConfiguration' }).Count | Should -Be 0
+    @($posts | Where-Object { $_.Body.'@odata.type' -eq '#microsoft.graph.deviceEnrollmentPlatformRestrictionConfiguration' }).Count | Should -Be 5
+    @($posts | ForEach-Object { $_.Body.platformType }) | Should -Be @('windows', 'ios', 'android', 'androidForWork', 'mac')
+
+    # Snapshot, journal, and receipt all validate against the strict JSON schema.
+    Assert-MatchesJsonSchema -JsonPath $appRes.SnapshotPath -SchemaPath $script:snapshotSchemaPath
+    Assert-MatchesJsonSchema -JsonPath $appRes.ReceiptPath -SchemaPath $script:snapshotSchemaPath
+    $jLineFile = Join-Path $TestDrive 'in2-pp-journal-line.json'
+    (Get-Content -LiteralPath $appRes.JournalPath | Select-Object -First 1) | Set-Content -LiteralPath $jLineFile -Encoding utf8
+    Assert-MatchesJsonSchema -JsonPath $jLineFile -SchemaPath $script:snapshotSchemaPath
+
+    # Re-audit returns Compliant.
+    $auditAfter = Invoke-TenantHardeningAudit -Domains @('intune') -ControlIds @('INTUNE-02') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker
+    ($auditAfter.Controls | Where-Object controlId -eq 'INTUNE-02').status | Should -Be 'Compliant'
+
+    # Rollback deletes all 5 created policies and never calls setPriority or DELETE on real-shape defaults.
+    $rb = Invoke-TenantHardeningRollback -SnapshotFile $appRes.SnapshotPath -ExpectedSnapshotSha256 $appRes.SnapshotSha256 -Preflight $preflight -GraphInvoker $b.GraphInvoker -Confirm:$false
+    $rb.Deleted | Should -Be 5
+    @($b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Uri -match 'setPriority' -and $_.Uri -match '(_Default|_WindowsRestore)' }).Count | Should -Be 0
+    @($b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Method -eq 'DELETE' -and $_.Uri -match '(_Default|_WindowsRestore)' }).Count | Should -Be 0
+    @($b.Calls | Where-Object { $_.Plane -eq 'graph' -and $_.Uri -match '22222222-2222-2222-2222-222222222222_Limit/setPriority' }).Count | Should -Be 1
+  }
+
+  It 'keeps backward-compatible INTUNE-02 Compliant audit for hardened legacy defaultPlatformRestrictions' {
+    $b = New-StatefulMockBackend -Compliant
+    $b.State.enrollmentConfigs[2].limit = 5
+    $preflight = Test-TenantHardeningPreflight -Domains @('intune') -Mode 'audit' -ExpectedTenantId $script:testTenantId -MgContext (New-MockMgContext) -GraphInvoker $b.GraphInvoker -OutputDir (Join-Path $TestDrive 'in2-leg-out') -SnapshotPath (Join-Path $TestDrive 'in2-leg-snap')
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $base = Get-TenantHardeningBaseline
+    $audit = Invoke-TenantHardeningAudit -Domains @('intune') -ControlIds @('INTUNE-02') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker
+    ($audit.Controls | Where-Object controlId -eq 'INTUNE-02').status | Should -Be 'Compliant'
   }
 }

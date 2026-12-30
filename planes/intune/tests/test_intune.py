@@ -1184,8 +1184,12 @@ $resolver = {{
         # Enrollment templates exist and validate cleanly
         plat = json.loads((PROFILES_DIR / "enrollment" / "platform-restrictions.json").read_text(encoding="utf-8"))
         self.assertEqual(validate.validate_enrollment_profile(plat, Path("platform-restrictions.json")), [])
-        self.assertTrue(plat["windowsHomeSkuRestriction"]["platformBlocked"])
-        self.assertTrue(plat["windowsRestriction"]["personalDeviceEnrollmentBlocked"])
+        self.assertEqual(plat["schema"], "avd-ops-intune-platform-restrictions/v1")
+        by_platform = {p["platformType"]: p for p in plat["policies"]}
+        self.assertTrue(
+            set(by_platform.keys()) >= {"windows", "ios", "android", "androidForWork", "mac"}
+        )
+        self.assertTrue(by_platform["windows"]["platformRestriction"]["personalDeviceEnrollmentBlocked"])
 
         limit = json.loads((PROFILES_DIR / "enrollment" / "device-limit-restriction.json").read_text(encoding="utf-8"))
         self.assertEqual(validate.validate_enrollment_profile(limit, Path("device-limit-restriction.json")), [])
@@ -1203,8 +1207,16 @@ $resolver = {{
         self.assertTrue(validate.validate_hardening_baseline(bad_ref, Path("bad-ref.json"), schema))
 
         bad_plat = json.loads((PROFILES_DIR / "enrollment" / "platform-restrictions.json").read_text(encoding="utf-8"))
-        bad_plat["windowsHomeSkuRestriction"]["platformBlocked"] = False
+        for pol in bad_plat["policies"]:
+            if pol["platformType"] == "windows":
+                pol["platformRestriction"]["personalDeviceEnrollmentBlocked"] = False
         self.assertTrue(validate.validate_enrollment_profile(bad_plat, Path("bad-plat.json")))
+
+        retired_plat = {
+            "@odata.type": "#microsoft.graph.deviceEnrollmentPlatformRestrictionsConfiguration",
+            "displayName": "[avd-ops-hardening] Retired Multi-Platform",
+        }
+        self.assertTrue(validate.validate_enrollment_profile(retired_plat, Path("retired-plat.json")))
 
         bad_limit = dict(limit, limit=0)
         self.assertTrue(validate.validate_enrollment_profile(bad_limit, Path("bad-limit.json")))

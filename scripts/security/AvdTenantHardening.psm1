@@ -99,6 +99,19 @@ function Format-ODataStringLiteral {
   return ($Value -replace "'", "''")
 }
 
+function Test-IsDefaultEnrollmentConfig {
+  <# Returns $true for built-in Intune default enrollment singletons (legacy default*, <guid>_Default*, and <guid>_WindowsRestore). #>
+  [CmdletBinding()]
+  [OutputType([bool])]
+  param(
+    [AllowEmptyString()][string] $Id = '',
+    [AllowEmptyString()][string] $ConfigurationType = ''
+  )
+  if ($Id -like 'default*' -or $Id -like '*_Default*' -or $Id -like '*_WindowsRestore') { return $true }
+  if ($ConfigurationType -like 'default*' -or $ConfigurationType -eq 'windowsRestore') { return $true }
+  return $false
+}
+
 function Format-TenantHardeningRedaction {
   <#
     Redacts secrets, GUIDs (except well-known Microsoft PUBLIC_IDS), domains, IPv4/IPv6 addresses,
@@ -1663,18 +1676,20 @@ function Invoke-TenantHardeningAudit {
           $stateCache.enrollmentConfigsBeta = @($betaProbe.Data | Where-Object { $null -ne $_ })
           $expectedLimit = if ($Posture -eq 'itar-cui') { 3 } else { 5 }
           $limitCandidates = @($stateCache.enrollmentConfigsV1 | Where-Object { (Get-PropValue $_ '@odata.type' '') -eq '#microsoft.graph.deviceEnrollmentLimitConfiguration' })
-          $limitCfg = @($limitCandidates | Where-Object { (Get-PropValue $_ 'id' '') -notlike 'default*' } | Sort-Object { [int](Get-PropValue $_ 'priority' 0) } | Select-Object -First 1)
+          $limitCfg = @($limitCandidates | Where-Object { -not (Test-IsDefaultEnrollmentConfig -Id (Get-PropValue $_ 'id' '') -ConfigurationType (Get-PropValue $_ 'deviceEnrollmentConfigurationType' '')) } | Sort-Object { [int](Get-PropValue $_ 'priority' 0) } | Select-Object -First 1)
           if ($limitCfg.Count -eq 0) {
             $limitCfg = @($limitCandidates | Sort-Object { [int](Get-PropValue $_ 'priority' 0) } | Select-Object -First 1)
           }
           $limitCfg = $limitCfg | Select-Object -First 1
 
-          $platCandidates = @($stateCache.enrollmentConfigsBeta | Where-Object { (Get-PropValue $_ '@odata.type' '') -eq '#microsoft.graph.deviceEnrollmentPlatformRestrictionsConfiguration' })
-          $platCfg = @($platCandidates | Where-Object { (Get-PropValue $_ 'id' '') -notlike 'default*' } | Sort-Object { [int](Get-PropValue $_ 'priority' 0) } | Select-Object -First 1)
+          $singlePlatCandidates = @($stateCache.enrollmentConfigsBeta | Where-Object { (Get-PropValue $_ '@odata.type' '') -eq '#microsoft.graph.deviceEnrollmentPlatformRestrictionConfiguration' })
+          $legacyPlatCandidates = @($stateCache.enrollmentConfigsBeta | Where-Object { (Get-PropValue $_ '@odata.type' '') -eq '#microsoft.graph.deviceEnrollmentPlatformRestrictionsConfiguration' })
+          $platCfg = @($legacyPlatCandidates | Where-Object { -not (Test-IsDefaultEnrollmentConfig -Id (Get-PropValue $_ 'id' '') -ConfigurationType (Get-PropValue $_ 'deviceEnrollmentConfigurationType' '')) } | Sort-Object { [int](Get-PropValue $_ 'priority' 0) } | Select-Object -First 1)
           if ($platCfg.Count -eq 0) {
-            $platCfg = @($platCandidates | Sort-Object { [int](Get-PropValue $_ 'priority' 0) } | Select-Object -First 1)
+            $platCfg = @($legacyPlatCandidates | Sort-Object { [int](Get-PropValue $_ 'priority' 0) } | Select-Object -First 1)
           }
           $platCfg = $platCfg | Select-Object -First 1
+
           $fList = [System.Collections.Generic.List[string]]::new()
           $stronger = $false
           if (-not $limitCfg) {
@@ -1686,10 +1701,38 @@ function Invoke-TenantHardeningAudit {
           elseif ([int](Get-PropValue $limitCfg 'limit' 99) -lt $expectedLimit) {
             $stronger = $true
           }
-          $winHomeRest = Get-PropValue $platCfg 'windowsHomeSkuRestriction' $null
-          $winRest = Get-PropValue $platCfg 'windowsRestriction' $null
-          if (-not $platCfg -or (Get-PropValue $winHomeRest 'platformBlocked' $false) -ne $true -or (Get-PropValue $winRest 'personalDeviceEnrollmentBlocked' $false) -ne $true) {
-            $fList.Add('Windows Home SKU block or Windows personal enrollment restriction is not enforced.')
+
+          $baselinePlatPolicies = @(Get-PropValue $Baselines.IntuneProfiles.enrollmentPlatformRestrictions 'policies' @())
+          $winSingle = @($singlePlatCandidates | Where-Object { (Get-PropValue $_ 'platformType' '') -eq 'windows' -and -not (Test-IsDefaultEnrollmentConfig -Id (Get-PropValue $_ 'id' '') -ConfigurationType (Get-PropValue $_ 'deviceEnrollmentConfigurationType' '')) } | Sort-Object { [int](Get-PropValue $_ 'priority' 0) } | Select-Object -First 1) | Select-Object -First 1
+          if ($winSingle) {
+            $winSingleRest = Get-PropValue $winSingle 'platformRestriction' $null
+            if ((Get-PropValue $winSingleRest 'personalDeviceEnrollmentBlocked' $false) -ne $true) {
+              $fList.Add("Per-platform enrollment restriction for 'windows' does not block personal device enrollment.")
+            }
+            foreach ($bp in $baselinePlatPolicies) {
+              $pt = [string](Get-PropValue $bp 'platformType' '')
+              if (-not $pt -or $pt -eq 'windows') { continue }
+              $livePlat = @($singlePlatCandidates | Where-Object { (Get-PropValue $_ 'platformType' '') -eq $pt -and -not (Test-IsDefaultEnrollmentConfig -Id (Get-PropValue $_ 'id' '') -ConfigurationType (Get-PropValue $_ 'deviceEnrollmentConfigurationType' '')) } | Sort-Object { [int](Get-PropValue $_ 'priority' 0) } | Select-Object -First 1) | Select-Object -First 1
+              if (-not $livePlat) {
+                $livePlat = @($singlePlatCandidates | Where-Object { (Get-PropValue $_ 'platformType' '') -eq $pt } | Sort-Object { [int](Get-PropValue $_ 'priority' 0) } | Select-Object -First 1) | Select-Object -First 1
+              }
+              $wantRest = Get-PropValue $bp 'platformRestriction' $null
+              $wantPlatBlocked = (Get-PropValue $wantRest 'platformBlocked' $false) -eq $true
+              $wantPersonalBlocked = (Get-PropValue $wantRest 'personalDeviceEnrollmentBlocked' $false) -eq $true
+              $liveRest = Get-PropValue $livePlat 'platformRestriction' $null
+              $okPlat = (-not $wantPlatBlocked) -or ((Get-PropValue $liveRest 'platformBlocked' $false) -eq $true)
+              $okPersonal = (-not $wantPersonalBlocked) -or ((Get-PropValue $liveRest 'personalDeviceEnrollmentBlocked' $false) -eq $true)
+              if (-not $livePlat -or -not $okPlat -or -not $okPersonal) {
+                $fList.Add("Per-platform enrollment restriction for '$pt' is missing or does not enforce baseline.")
+              }
+            }
+          }
+          else {
+            $winHomeRest = Get-PropValue $platCfg 'windowsHomeSkuRestriction' $null
+            $winRest = Get-PropValue $platCfg 'windowsRestriction' $null
+            if (-not $platCfg -or (Get-PropValue $winHomeRest 'platformBlocked' $false) -ne $true -or (Get-PropValue $winRest 'personalDeviceEnrollmentBlocked' $false) -ne $true) {
+              $fList.Add('Windows Home SKU block or Windows personal enrollment restriction is not enforced.')
+            }
           }
           if ($fList.Count -eq 0) {
             $st = if ($stronger) { 'Stronger' } else { 'Compliant' }
@@ -2712,15 +2755,16 @@ function Invoke-TenantHardeningApply {
       })
   }
 
-  # 6. INTUNE-02 (Tier B: enrollment limit + platform restrictions; 25-policy cap; priority & assignment snapshots).
+  # 6. INTUNE-02 (Tier B: enrollment limit + per-platform restrictions; 25-policy cap; priority & assignment snapshots).
   if ((& $wantControl 'INTUNE-02') -and $auditMap.ContainsKey('INTUNE-02') -and $auditMap['INTUNE-02'].status -eq 'Drift' -and $tierBAllowed -and $null -ne $cache.enrollmentConfigsBeta) {
-    $customCount = @($cache.enrollmentConfigsBeta | Where-Object { $null -ne $_ -and (Get-PropValue $_ 'id' '') -notlike 'default*' }).Count
+    $customCount = @($cache.enrollmentConfigsBeta | Where-Object { $null -ne $_ -and -not (Test-IsDefaultEnrollmentConfig -Id (Get-PropValue $_ 'id' '') -ConfigurationType (Get-PropValue $_ 'deviceEnrollmentConfigurationType' '')) }).Count
     $prioSnap = @($cache.enrollmentConfigsBeta | Where-Object { $null -ne $_ } | ForEach-Object {
         [ordered]@{ id = [string](Get-PropValue $_ 'id' ''); displayName = [string](Get-PropValue $_ 'displayName' ''); priority = [int](Get-PropValue $_ 'priority' 0) }
       })
     $assignSnap = @($cache.enrollmentConfigsBeta | Where-Object { $null -ne $_ -and (Get-PropValue $_ 'assignments' $null) } | ForEach-Object {
         [ordered]@{ id = [string](Get-PropValue $_ 'id' ''); assignments = @($_.assignments) }
       })
+    $prioritySnapshotRecorded = $false
     $expLimit = if ($Posture -eq 'itar-cui') { 3 } else { 5 }
     $existingLimit = $cache.enrollmentConfigsV1 | Where-Object { $null -ne $_ -and (Get-PropValue $_ 'displayName' '') -eq $Baselines.IntuneProfiles.enrollmentDeviceLimit.displayName } | Select-Object -First 1
     $limitBody = [ordered]@{
@@ -2754,6 +2798,7 @@ function Invoke-TenantHardeningApply {
           endpoint = '/beta/deviceManagement/deviceEnrollmentConfigurations'; apiVersion = 'beta'; state = @{ customCount = $customCount }
           parameterBag = $null; prioritySnapshot = $prioSnap; assignmentsSnapshot = $assignSnap
         })
+      $prioritySnapshotRecorded = $true
       $ops.Add([pscustomobject]@{
           OperationId = 'intune-02-limit-create'; ControlId = 'INTUNE-02'; ControlIds = @('INTUNE-02'); Plane = 'intune'
           ResourceType = 'deviceEnrollmentLimitConfiguration'; ResourceId = $limitBody.displayName
@@ -2763,12 +2808,9 @@ function Invoke-TenantHardeningApply {
       $customCount++
     }
 
-    $platBody = $Baselines.IntuneProfiles.enrollmentPlatformRestrictions
-    $existingPlat = $cache.enrollmentConfigsBeta | Where-Object { $null -ne $_ -and (Get-PropValue $_ 'displayName' '') -eq $platBody.displayName } | Select-Object -First 1
-    if (-not $existingPlat -and $customCount -ge 25) {
-      throw "INTUNE-02 safety gate failed: Intune 25-custom-enrollment-policy cap reached ($customCount) before platform restriction creation."
-    }
-    if ((Get-PropValue (Get-PropValue $platBody 'windowsRestriction' $null) 'personalDeviceEnrollmentBlocked' $false) -eq $true) {
+    $baselinePlatPolicies = @(Get-PropValue $Baselines.IntuneProfiles.enrollmentPlatformRestrictions 'policies' @())
+    $blocksWinPersonal = @($baselinePlatPolicies | Where-Object { (Get-PropValue $_ 'platformType' '') -eq 'windows' -and (Get-PropValue (Get-PropValue $_ 'platformRestriction' $null) 'personalDeviceEnrollmentBlocked' $false) -eq $true }).Count -gt 0
+    if ($blocksWinPersonal) {
       if ($null -eq $cache.assignmentFilters) {
         try {
           $fList = @(Invoke-TenantHardeningGraph -Uri '/beta/deviceManagement/assignmentFilters' -Method 'GET' -Mode 'audit' -GraphInvoker $GraphInvoker)
@@ -2785,26 +2827,79 @@ function Invoke-TenantHardeningApply {
         throw 'INTUNE-02 safety gate failed: personalDeviceEnrollmentBlocked=true requires AVD/Windows 365 host-group exemption or assignment filter (or pass -AllowUncoveredDevicesOverride).'
       }
     }
-    if ($existingPlat) {
-      $snapshotResources.Add([ordered]@{
-          controlId = 'INTUNE-02'; plane = 'intune'; resourceType = 'deviceEnrollmentPlatformRestrictionsConfiguration'; resourceId = [string]$existingPlat.id
-          endpoint = "/beta/deviceManagement/deviceEnrollmentConfigurations/$($existingPlat.id)"; apiVersion = 'beta'; state = $existingPlat
-          parameterBag = $null; prioritySnapshot = $prioSnap; assignmentsSnapshot = $assignSnap
-        })
-      $ops.Add([pscustomobject]@{
-          OperationId = 'intune-02-plat-patch'; ControlId = 'INTUNE-02'; ControlIds = @('INTUNE-02'); Plane = 'intune'
-          ResourceType = 'deviceEnrollmentPlatformRestrictionsConfiguration'; ResourceId = [string]$existingPlat.id
-          Action = 'PATCH'; Endpoint = "/beta/deviceManagement/deviceEnrollmentConfigurations/$($existingPlat.id)"
-          Payload = $platBody; BeforeState = $existingPlat; Reversibility = 'reversible'; IsCreate = $false
-        })
-    }
-    else {
-      $ops.Add([pscustomobject]@{
-          OperationId = 'intune-02-plat-create'; ControlId = 'INTUNE-02'; ControlIds = @('INTUNE-02'); Plane = 'intune'
-          ResourceType = 'deviceEnrollmentPlatformRestrictionsConfiguration'; ResourceId = [string]$platBody.displayName
-          Action = 'POST'; Endpoint = '/beta/deviceManagement/deviceEnrollmentConfigurations'
-          Payload = $platBody; BeforeState = $null; Reversibility = 'created'; IsCreate = $true; DisplayName = [string]$platBody.displayName
-        })
+
+    foreach ($pol in $baselinePlatPolicies) {
+      $pt = [string](Get-PropValue $pol 'platformType' '')
+      $polDisplayName = [string](Get-PropValue $pol 'displayName' '')
+      $polDesc = [string](Get-PropValue $pol 'description' '')
+      $wantRest = Get-PropValue $pol 'platformRestriction' $null
+      $wantPlatBlocked = [bool](Get-PropValue $wantRest 'platformBlocked' $false)
+      $wantPersonalBlocked = [bool](Get-PropValue $wantRest 'personalDeviceEnrollmentBlocked' $false)
+      $existingPlat = $cache.enrollmentConfigsBeta | Where-Object {
+        $null -ne $_ -and
+        (Get-PropValue $_ '@odata.type' '') -eq '#microsoft.graph.deviceEnrollmentPlatformRestrictionConfiguration' -and
+        (Get-PropValue $_ 'displayName' '') -eq $polDisplayName
+      } | Select-Object -First 1
+      if ($existingPlat) {
+        $liveRest = Get-PropValue $existingPlat 'platformRestriction' $null
+        $livePlatBlocked = [bool](Get-PropValue $liveRest 'platformBlocked' $false)
+        $livePersonalBlocked = [bool](Get-PropValue $liveRest 'personalDeviceEnrollmentBlocked' $false)
+        if (($wantPlatBlocked -and -not $livePlatBlocked) -or ($wantPersonalBlocked -and -not $livePersonalBlocked)) {
+          $patchPayload = [ordered]@{
+            '@odata.type'       = '#microsoft.graph.deviceEnrollmentPlatformRestrictionConfiguration'
+            displayName         = $polDisplayName
+            description         = $polDesc
+            platformType        = $pt
+            platformRestriction = [ordered]@{
+              '@odata.type'                   = '#microsoft.graph.deviceEnrollmentPlatformRestriction'
+              platformBlocked                 = ($wantPlatBlocked -or $livePlatBlocked)
+              personalDeviceEnrollmentBlocked = ($wantPersonalBlocked -or $livePersonalBlocked)
+            }
+          }
+          $snapshotResources.Add([ordered]@{
+              controlId = 'INTUNE-02'; plane = 'intune'; resourceType = 'deviceEnrollmentPlatformRestrictionConfiguration'; resourceId = [string]$existingPlat.id
+              endpoint = "/beta/deviceManagement/deviceEnrollmentConfigurations/$($existingPlat.id)"; apiVersion = 'beta'; state = $existingPlat
+              parameterBag = $null; prioritySnapshot = $prioSnap; assignmentsSnapshot = $assignSnap
+            })
+          $ops.Add([pscustomobject]@{
+              OperationId = "intune-02-plat-$pt-patch"; ControlId = 'INTUNE-02'; ControlIds = @('INTUNE-02'); Plane = 'intune'
+              ResourceType = 'deviceEnrollmentPlatformRestrictionConfiguration'; ResourceId = [string]$existingPlat.id
+              Action = 'PATCH'; Endpoint = "/beta/deviceManagement/deviceEnrollmentConfigurations/$($existingPlat.id)"
+              Payload = $patchPayload; BeforeState = $existingPlat; Reversibility = 'reversible'; IsCreate = $false
+            })
+        }
+      }
+      else {
+        if ($customCount -ge 25) {
+          throw "INTUNE-02 safety gate failed: Intune 25-custom-enrollment-policy cap reached ($customCount) before platform restriction creation."
+        }
+        if (-not $prioritySnapshotRecorded) {
+          $snapshotResources.Add([ordered]@{
+              controlId = 'INTUNE-02'; plane = 'intune'; resourceType = 'deviceEnrollmentConfigurationList'; resourceId = 'enrollmentPriorityBaseline'
+              endpoint = '/beta/deviceManagement/deviceEnrollmentConfigurations'; apiVersion = 'beta'; state = @{ customCount = $customCount }
+              parameterBag = $null; prioritySnapshot = $prioSnap; assignmentsSnapshot = $assignSnap
+            })
+          $prioritySnapshotRecorded = $true
+        }
+        $platPayload = [ordered]@{
+          '@odata.type'       = '#microsoft.graph.deviceEnrollmentPlatformRestrictionConfiguration'
+          displayName         = $polDisplayName
+          description         = $polDesc
+          platformType        = $pt
+          platformRestriction = [ordered]@{
+            '@odata.type'                   = '#microsoft.graph.deviceEnrollmentPlatformRestriction'
+            platformBlocked                 = $wantPlatBlocked
+            personalDeviceEnrollmentBlocked = $wantPersonalBlocked
+          }
+        }
+        $ops.Add([pscustomobject]@{
+            OperationId = "intune-02-plat-$pt-create"; ControlId = 'INTUNE-02'; ControlIds = @('INTUNE-02'); Plane = 'intune'
+            ResourceType = 'deviceEnrollmentPlatformRestrictionConfiguration'; ResourceId = $polDisplayName
+            Action = 'POST'; Endpoint = '/beta/deviceManagement/deviceEnrollmentConfigurations'
+            Payload = $platPayload; BeforeState = $null; Reversibility = 'created'; IsCreate = $true; DisplayName = $polDisplayName
+          })
+        $customCount++
+      }
     }
   }
 
@@ -3405,8 +3500,8 @@ function Get-WritableRollbackBody {
     [Parameter(Mandatory)] $State,
     [Parameter(Mandatory)][string] $ResourceType
   )
-  $readOnly = @('id', 'createdDateTime', 'modifiedDateTime', '@odata.context', 'templateId')
-  $keepOdataType = ($ResourceType -in @('authenticationMethodConfiguration', 'deviceEnrollmentLimitConfiguration', 'deviceEnrollmentPlatformRestrictionsConfiguration'))
+  $readOnly = @('id', 'createdDateTime', 'modifiedDateTime', 'lastModifiedDateTime', 'version', 'priority', 'deviceEnrollmentConfigurationType', '@odata.context', 'templateId')
+  $keepOdataType = ($ResourceType -in @('authenticationMethodConfiguration', 'deviceEnrollmentLimitConfiguration', 'deviceEnrollmentPlatformRestrictionConfiguration', 'deviceEnrollmentPlatformRestrictionsConfiguration'))
   $body = [ordered]@{}
   if ($null -eq $State) { return $body }
   foreach ($p in $State.PSObject.Properties) {
@@ -3565,7 +3660,7 @@ function Invoke-TenantHardeningRollback {
         $null = Invoke-TenantHardeningGraph -Uri '/v1.0/deviceManagement' -Method 'PATCH' -Body @{ settings = @{ secureByDefault = $sbd } } -Mode 'rollback' -GraphInvoker $GraphInvoker
         $restored++
       }
-      { $_ -in @('deviceEnrollmentLimitConfiguration', 'deviceEnrollmentPlatformRestrictionsConfiguration', 'deviceEnrollmentConfigurationList') } {
+      { $_ -in @('deviceEnrollmentLimitConfiguration', 'deviceEnrollmentPlatformRestrictionConfiguration', 'deviceEnrollmentPlatformRestrictionsConfiguration', 'deviceEnrollmentConfigurationList') } {
         if ($res.resourceType -ne 'deviceEnrollmentConfigurationList') {
           $deBody = Get-WritableRollbackBody -State $res.state -ResourceType $res.resourceType
           $null = Invoke-TenantHardeningGraph -Uri $res.endpoint -Method 'PATCH' -Body $deBody -Mode 'rollback' -GraphInvoker $GraphInvoker
@@ -3573,7 +3668,7 @@ function Invoke-TenantHardeningRollback {
         }
         foreach ($ps in @($res.prioritySnapshot)) {
           $psId = [string](Get-PropValue $ps 'id' '')
-          if ($psId -and $psId -notlike 'default*') {
+          if ($psId -and -not (Test-IsDefaultEnrollmentConfig -Id $psId)) {
             $null = Invoke-TenantHardeningGraph -Uri "/beta/deviceManagement/deviceEnrollmentConfigurations/$psId/setPriority" -Method 'POST' -Body @{ priority = [int](Get-PropValue $ps 'priority' 0) } -Mode 'rollback' -GraphInvoker $GraphInvoker
           }
         }
@@ -3633,7 +3728,7 @@ function Invoke-TenantHardeningRollback {
   }
 
   foreach ($item in $toDelete) {
-    if ($item.id -like 'default*') {
+    if (Test-IsDefaultEnrollmentConfig -Id ([string]$item.id)) {
       $refused.Add("Refused deleting Intune singleton '$($item.id)'.")
       continue
     }
