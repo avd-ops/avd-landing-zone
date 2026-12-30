@@ -357,7 +357,9 @@ function Invoke-GraphRequest {
                     if ($pol['id'] -eq $policyId) {
                         $pol['name'] = $Body['name']
                         $pol['description'] = $Body['description']
-                        $pol['settings'] = $Body['settings']
+                        if ($Body.ContainsKey('settings')) {
+                            $pol['settings'] = $Body['settings']
+                        }
                         $matchedPolicy = $pol
                     }
                     $updatedList += $pol
@@ -613,15 +615,40 @@ function Test-M365SubscribedSku {
         }
     }
 
+    $sharePointPlans = @(
+        'SHAREPOINTENTERPRISE',
+        'SHAREPOINTENTERPRISE_GOV',
+        'SHAREPOINTSTANDARD',
+        'SHAREPOINTSTANDARD_GOV',
+        'SHAREPOINTWAC',
+        'SHAREPOINTWAC_GOV',
+        'SHAREPOINTDESKLESS',
+        'SHAREPOINTDESKLESS_GOV',
+        'ONEDRIVESTANDARD',
+        'ONEDRIVEENTERPRISE'
+    )
+    $teamsPlans = @(
+        'TEAMS1',
+        'TEAMS_GOV',
+        'TEAMS_AR_GCCHIGH',
+        'TEAMS_AR_DOD',
+        'MCOEV'
+    )
+    $m365AppsPlans = @(
+        'OFFICESUBSCRIPTION',
+        'OFFICE_BUSINESS',
+        'OFFICE_PROPLUS_DEVICE'
+    )
+
     $missingCapabilities = @()
-    if (-not ($enabledPlans.Contains('SHAREPOINTENTERPRISE') -or $enabledPlans.Contains('SHAREPOINTWAC'))) {
-        $missingCapabilities += 'OneDrive/SharePoint (SHAREPOINTENTERPRISE or SHAREPOINTWAC)'
+    if (-not ($sharePointPlans | Where-Object { $enabledPlans.Contains($_) })) {
+        $missingCapabilities += 'OneDrive/SharePoint (SHAREPOINTENTERPRISE, SHAREPOINTSTANDARD, SHAREPOINTWAC, or GOV/OneDrive equivalent)'
     }
-    if (-not ($enabledPlans.Contains('TEAMS1') -or $enabledPlans.Contains('MCOEV'))) {
-        $missingCapabilities += 'Microsoft Teams (TEAMS1 or MCOEV)'
+    if (-not ($teamsPlans | Where-Object { $enabledPlans.Contains($_) })) {
+        $missingCapabilities += 'Microsoft Teams (TEAMS1, TEAMS_GOV, TEAMS_AR_GCCHIGH, TEAMS_AR_DOD, or MCOEV)'
     }
-    if (-not ($enabledPlans.Contains('OFFICESUBSCRIPTION') -or $enabledPlans.Contains('O365_BUSINESS'))) {
-        $missingCapabilities += 'Microsoft 365 Apps (OFFICESUBSCRIPTION)'
+    if (-not ($m365AppsPlans | Where-Object { $enabledPlans.Contains($_) })) {
+        $missingCapabilities += 'Microsoft 365 Apps (OFFICESUBSCRIPTION, OFFICE_BUSINESS, or OFFICE_PROPLUS_DEVICE)'
     }
 
     if ($missingCapabilities.Count -gt 0) {
@@ -680,8 +707,9 @@ function Get-ChoiceSettingInstance {
             '@odata.type'       = '#microsoft.graph.deviceManagementConfigurationChoiceSettingInstance'
             settingDefinitionId = $SettingDefinitionId
             choiceSettingValue  = [ordered]@{
-                value    = $Value
-                children = @($Children)
+                '@odata.type' = '#microsoft.graph.deviceManagementConfigurationChoiceSettingValue'
+                value         = $Value
+                children      = @($Children)
             }
         }
     }
@@ -1079,7 +1107,11 @@ if ($PSCmdlet.ShouldProcess("Microsoft 365 tenant ($stamp, cloud=$resolvedCloud)
         if ($null -ne $matched) {
             $policyId = [string]$matched['id']
             $uri = "$graphEndpoint/beta/deviceManagement/configurationPolicies/$policyId"
-            [void](Invoke-GraphRequest -Method 'PATCH' -Uri $uri -Body $spec.body -IsDryRun $isDryRun -UseMgGraph $useMgGraph)
+            $patchBody = [ordered]@{
+                name        = $spec.body['name']
+                description = $spec.body['description']
+            }
+            [void](Invoke-GraphRequest -Method 'PATCH' -Uri $uri -Body $patchBody -IsDryRun $isDryRun -UseMgGraph $useMgGraph)
             $wasCreated = $false
             $operation = 'updated'
         }

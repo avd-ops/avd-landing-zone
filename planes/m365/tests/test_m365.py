@@ -252,6 +252,10 @@ class TestM365ControlPlane(unittest.TestCase):
         self.assertIn("device_vendor_msft_policy_config_onedrivengscv2.updates~policy~onedrivengsc_kfmoptinnowizard", onedrive_json)
         self.assertIn("device_vendor_msft_policy_config_onedrivengscv2~policy~onedrivengsc_filesondemandenabled", onedrive_json)
         self.assertNotIn("device_vendor_msft_policy_config_silentaccountconfig", onedrive_json)
+        self.assertEqual(
+            onedrive_pol["settings"][0]["settingInstance"]["choiceSettingValue"]["@odata.type"],
+            "#microsoft.graph.deviceManagementConfigurationChoiceSettingValue",
+        )
 
         apps_pol = next(
             p for p in state_after_first["configurationPolicies"] if "M365 Apps" in p["name"]
@@ -260,6 +264,10 @@ class TestM365ControlPlane(unittest.TestCase):
         self.assertIn("device_vendor_msft_policy_config_office16v2~policy~l_microsoftofficemachine~l_licensingsettings_l_sharedcomputerlicensing", apps_json)
         self.assertIn("pdates~policy~l_microsoftofficemachine~l_updates_l_updatebranch_l_updatebranchid_monthlyenterprise", apps_json)
         self.assertIn("user_vendor_msft_policy_config_outlk16v2~policy~l_microsoftofficeoutlook~l_toolsaccounts~l_exchangesettings~l_cachedexchangemode_l_configurecachedexchangemode", apps_json)
+        self.assertEqual(
+            apps_pol["settings"][0]["settingInstance"]["choiceSettingValue"]["@odata.type"],
+            "#microsoft.graph.deviceManagementConfigurationChoiceSettingValue",
+        )
 
         teams_cfg = state_after_first["deviceConfigurations"][0]
         self.assertEqual(teams_cfg["@odata.type"], "#microsoft.graph.windows10CustomConfiguration")
@@ -285,6 +293,115 @@ class TestM365ControlPlane(unittest.TestCase):
         ]
         # 1 SharePoint PATCH on run 1 + 4 PATCHes (OneDrive, M365 Apps, Teams OMA-URI, SharePoint) on run 2
         self.assertEqual(len(patch_calls), 5)
+        config_policy_patches = [
+            r for r in patch_calls if "/beta/deviceManagement/configurationPolicies/" in r["uri"]
+        ]
+        self.assertEqual(len(config_policy_patches), 2)
+        for req in config_policy_patches:
+            self.assertIn("name", req["body"])
+            self.assertIn("description", req["body"])
+            self.assertNotIn("settings", req["body"])
+        for pol in state_after_second["configurationPolicies"]:
+            self.assertTrue(pol.get("settings"), msg=f"Policy '{pol['name']}' lost settings on metadata-only PATCH")
+
+    def test_preflight_sku_check_accepts_business_premium_and_gcchigh_service_plans(self) -> None:
+        """Verify preflight accepts real SPB (OFFICE_BUSINESS/SHAREPOINTSTANDARD) and GCC High (TEAMS_AR_GCCHIGH) plans."""
+        tenant_id = "00000000-0000-0000-0000-000000000077"
+        spb_mock_state = {
+            "subscribedSkus": [
+                {
+                    "skuPartNumber": "SPB",
+                    "capabilityStatus": "Enabled",
+                    "servicePlans": [
+                        {"servicePlanName": "SHAREPOINTSTANDARD", "provisioningStatus": "Success"},
+                        {"servicePlanName": "TEAMS1", "provisioningStatus": "Success"},
+                        {"servicePlanName": "OFFICE_BUSINESS", "provisioningStatus": "Success"},
+                    ],
+                }
+            ],
+            "organization": [{"id": tenant_id, "displayName": "Contoso SMB"}],
+            "configurationPolicies": [],
+        }
+        self.mock_graph_path.write_text(json.dumps(spb_mock_state, indent=2), encoding="utf-8")
+
+        env = os.environ.copy()
+        env["AVD_OPS_MOCK_GRAPH_PATH"] = str(self.mock_graph_path)
+        spb_proc = subprocess.run(
+            [
+                self.pwsh,
+                "-NoProfile",
+                "-File",
+                str(ROOT / "scripts" / "Deploy-AvdM365.ps1"),
+                "-EntraManifestPath",
+                str(self.entra_manifest_path),
+                "-OutputPath",
+                str(self.m365_manifest_path),
+                "-RunManifestPath",
+                str(self.run_manifest_path),
+                "-Confirm:$false",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(spb_proc.returncode, 0, msg=spb_proc.stderr + spb_proc.stdout)
+
+        # GCC High SPE_E3_USGOV_GCCHIGH uses TEAMS_AR_GCCHIGH
+        entra_usgov = json.loads(self.entra_manifest_path.read_text(encoding="utf-8"))
+        entra_usgov["cloud"] = "usgov"
+        self.entra_manifest_path.write_text(json.dumps(entra_usgov, indent=2), encoding="utf-8")
+
+        gcchigh_mock_state = {
+            "azEnvironment": "AzureUSGovernment",
+            "mgEnvironment": "USGov",
+            "subscribedSkus": [
+                {
+                    "skuPartNumber": "SPE_E3_USGOV_GCCHIGH",
+                    "capabilityStatus": "Enabled",
+                    "servicePlans": [
+                        {"servicePlanName": "SHAREPOINTENTERPRISE", "provisioningStatus": "Success"},
+                        {"servicePlanName": "TEAMS_AR_GCCHIGH", "provisioningStatus": "Success"},
+                        {"servicePlanName": "OFFICESUBSCRIPTION", "provisioningStatus": "Success"},
+                    ],
+                }
+            ],
+            "organization": [
+                {
+                    "id": tenant_id,
+                    "displayName": "Contoso GCC High",
+                    "verifiedDomains": [{"name": "contoso.onmicrosoft.us", "isInitial": True}],
+                }
+            ],
+            "siteRoot": {
+                "id": f"contoso,{tenant_id},00000000-0000-0000-0000-000000000002",
+                "webUrl": "https://contoso.sharepoint.us",
+            },
+            "configurationPolicies": [],
+        }
+        self.mock_graph_path.write_text(json.dumps(gcchigh_mock_state, indent=2), encoding="utf-8")
+        gcchigh_proc = subprocess.run(
+            [
+                self.pwsh,
+                "-NoProfile",
+                "-File",
+                str(ROOT / "scripts" / "Deploy-AvdM365.ps1"),
+                "-EntraManifestPath",
+                str(self.entra_manifest_path),
+                "-OutputPath",
+                str(self.m365_manifest_path),
+                "-RunManifestPath",
+                str(self.run_manifest_path),
+                "-Cloud",
+                "usgov",
+                "-Confirm:$false",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(gcchigh_proc.returncode, 0, msg=gcchigh_proc.stderr + gcchigh_proc.stdout)
 
     def test_usgov_gcc_high_routing_sharepoint_us_and_webrtc_mode(self) -> None:
         """Verify usgov profile routes to graph.microsoft.us, validates .sharepoint.us, and sets WebRtc Teams mode."""
