@@ -1,4 +1,25 @@
 # Personal project, not for production, as is; not affiliated with the author's employer or Microsoft.
+<#
+.SYNOPSIS
+    Removes Power Platform resources created by Deploy-AvdPowerPlatform.ps1.
+.DESCRIPTION
+    Validates C26 cloud boundaries, removes only stamped DLP policies,
+    environments, and enterprise policies created by the run (unlinking subnet
+    injection first via Disable-SubnetInjection when linked and available),
+    deletes local solution artifacts, and removes the run manifest when
+    -DiscardLastCopy is explicitly provided.
+.PARAMETER Cloud
+    Target cloud environment profile (commercial or usgov) resolved via C26.
+.PARAMETER RunManifestPath
+    Path to the power-platform-run-manifest.json teardown ledger.
+.PARAMETER DiscardLastCopy
+    Explicit confirmation required before deleting stateful resources and the
+    last copy of the run manifest.
+.PARAMETER DryRun
+    Simulate teardown calls without mutating tenant or Azure resources.
+.EXAMPLE
+    ./Remove-AvdPowerPlatform.ps1 -RunManifestPath ./power-platform-run-manifest.json -DiscardLastCopy -DryRun
+#>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
     [Parameter()][ValidateSet('commercial', 'usgov')][string]$Cloud = 'commercial',
@@ -65,8 +86,12 @@ if ($cloudExplicit -and -not [string]::IsNullOrWhiteSpace($manifestCloud) -and $
 }
 
 $cloudEnv = Resolve-AvdCloudEnvironment -CloudProfile $Cloud
-if (Get-Command -Name 'Get-AzContext' -ErrorAction SilentlyContinue) {
-    $azCtx = Get-AzContext -ErrorAction SilentlyContinue
+$azCtxCmd = Get-Item -LiteralPath 'Function:Get-AzContext' -ErrorAction SilentlyContinue
+if ($null -eq $azCtxCmd -and -not $isDryRun -and $null -ne (Get-Module -Name 'Az.Accounts')) {
+    $azCtxCmd = Get-Command -Name 'Get-AzContext' -ErrorAction SilentlyContinue
+}
+if ($null -ne $azCtxCmd) {
+    $azCtx = & $azCtxCmd -ErrorAction SilentlyContinue
     if ($null -ne $azCtx -and $azCtx.PSObject.Properties['Environment'] -and $null -ne $azCtx.Environment -and $azCtx.Environment.PSObject.Properties['Name'] -and -not [string]::IsNullOrWhiteSpace([string]$azCtx.Environment.Name)) {
         if ([string]$azCtx.Environment.Name -ne $cloudEnv.psEnvironmentName) {
             throw "Cloud mismatch: active Az PowerShell environment '$($azCtx.Environment.Name)' does not match expected '$($cloudEnv.psEnvironmentName)' for cloud '$($cloudEnv.id)'."
@@ -88,6 +113,7 @@ $environment = [string]$runManifest.environment
 $expectedStamp = "[avd-ops-$prefix-$environment]"
 $expectedEpName = "ep-avd-$prefix-$environment"
 $bapBase = $cloudEnv.bapEndpoint.TrimEnd('/')
+$ppPolicyEndpoint = if ($Cloud -eq 'usgov') { 'usgovhigh' } else { 'prod' }
 
 if ([string]$runManifest.stamp -ne $expectedStamp) {
     throw "Run manifest stamp '$($runManifest.stamp)' does not match expected stamp '$expectedStamp'."
@@ -129,15 +155,29 @@ if ($null -ne $runManifest.PSObject.Properties['powerPlatformEnvironment'] -and 
     }
 }
 
-# 3. Remove Bicep Enterprise Policy if created by this run and matching expected name
+# 3. Unlink (when applicable) and remove Enterprise Policy if created by this run and matching expected name
 if ($null -ne $runManifest.PSObject.Properties['enterprisePolicy'] -and $null -ne $runManifest.enterprisePolicy) {
     $ep = $runManifest.enterprisePolicy
     if ($ep.deployed -eq $true -and $ep.created -eq $true -and [string]$ep.name -eq $expectedEpName) {
         if ($PSCmdlet.ShouldProcess($ep.name, 'Delete Microsoft.PowerPlatform/enterprisePolicies resource')) {
-            if (-not $isDryRun -and -not [string]::IsNullOrWhiteSpace([string]$ep.id)) {
-                & az resource delete --ids $ep.id | Out-Null
-                if ($LASTEXITCODE -ne 0) {
-                    throw "Failed to delete enterprise policy '$($ep.id)'."
+            if (-not $isDryRun) {
+                $epLinked = ($null -ne $ep.PSObject.Properties['linkedToEnvironment'] -and $ep.linkedToEnvironment -eq $true)
+                $ppEnvId = if ($null -ne $runManifest.PSObject.Properties['powerPlatformEnvironment'] -and $null -ne $runManifest.powerPlatformEnvironment) {
+                    [string]$runManifest.powerPlatformEnvironment.id
+                }
+                else {
+                    ''
+                }
+                if ($epLinked -and -not [string]::IsNullOrWhiteSpace($ppEnvId) -and (Get-Command -Name 'Disable-SubnetInjection' -ErrorAction SilentlyContinue)) {
+                    $null = Disable-SubnetInjection `
+                        -EnvironmentId $ppEnvId `
+                        -Endpoint $ppPolicyEndpoint
+                }
+                if (-not [string]::IsNullOrWhiteSpace([string]$ep.id)) {
+                    & az resource delete --ids $ep.id | Out-Null
+                    if ($LASTEXITCODE -ne 0) {
+                        throw "Failed to delete enterprise policy '$($ep.id)'."
+                    }
                 }
             }
             $removedItems += "enterprisePolicy:$($ep.name)"
@@ -162,4 +202,3 @@ if ($PSCmdlet.ShouldProcess($RunManifestPath, 'Remove Power Platform run manifes
 }
 
 Write-Output ($removedItems -join ',')
-

@@ -319,12 +319,18 @@ Describe 'Mocked AzureUSGovernment / GCC High Execution & Fail-Closed Cloud Boun
 
         $oneDrivePol = $stateAfter.configurationPolicies | Where-Object { $_.name -like '*OneDrive*' } | Select-Object -First 1
         $oneDrivePol | Should -Not -BeNullOrEmpty
-        ($oneDrivePol.settings | ConvertTo-Json -Depth 10) | Should -Match '\.sharepoint\.us'
+        ($oneDrivePol.settings | ConvertTo-Json -Depth 10) | Should -Match 'onedrivengscv2\.updates~policy~onedrivengsc_kfmoptinnowizard'
+        ($oneDrivePol.settings | ConvertTo-Json -Depth 10) | Should -Match '00000000-0000-0000-0000-000000000099'
+        $devConfigsProp = $stateAfter.PSObject.Properties['deviceConfigurations']
+        $devConfigsCount = if ($null -ne $devConfigsProp -and $null -ne $devConfigsProp.Value) { @($devConfigsProp.Value).Where({ $null -ne $_ }).Count } else { 0 }
+        $devConfigsCount | Should -Be 0
 
-        $teamsPol = $stateAfter.configurationPolicies | Where-Object { $_.name -like '*Teams VDI*' } | Select-Object -First 1
-        $teamsPol | Should -Not -BeNullOrEmpty
-        ($teamsPol.settings | ConvertTo-Json -Depth 10) | Should -Match 'WebRtc'
-        ($teamsPol.settings | ConvertTo-Json -Depth 10) | Should -Not -Match 'SlimCoreAndWebRtc'
+        $runManifest = Get-Content -LiteralPath $script:runManifestPath -Raw -Encoding utf8 | ConvertFrom-Json
+        $teamsRes = $runManifest.resources | Where-Object { $_.pillar -eq 'teamsVdi' } | Select-Object -First 1
+        $teamsRes | Should -Not -BeNullOrEmpty
+        $teamsRes.resourceType | Should -Be 'teamsVdiPrerequisites'
+        $teamsRes.created | Should -BeFalse
+        $runManifest.teamsVdiPrerequisites.mode | Should -Be 'WebRtc'
     }
 
     It 'fails closed before issuing any Graph request when entra-manifest.json cloud mismatches -Cloud' {
@@ -393,9 +399,85 @@ Describe 'Mocked AzureUSGovernment / GCC High Execution & Fail-Closed Cloud Boun
         Test-Path -LiteralPath $script:runManifestPath | Should -BeFalse
         $stateAfter = Get-Content -LiteralPath $script:mockGraphPath -Raw -Encoding utf8 | ConvertFrom-Json
         $deleteCalls = @($stateAfter.requests | Where-Object { $_.method -eq 'DELETE' })
-        $deleteCalls.Count | Should -Be 3
+        $deleteCalls.Count | Should -Be 2
         foreach ($del in $deleteCalls) {
             $del.uri | Should -Match '^https://graph\.microsoft\.us/'
+        }
+    }
+
+    It 'reuses an active delegated Microsoft.Graph session before falling back to az CLI' {
+        Remove-Item Env:\AVD_OPS_MOCK_GRAPH_PATH -ErrorAction SilentlyContinue
+        $commercialEntra = Get-Content -LiteralPath $script:entraManifestPath -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable
+        $commercialEntra['cloud'] = 'commercial'
+        $commercialEntra | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:entraManifestPath -Encoding utf8
+
+        $global:mgCalls = [System.Collections.Generic.List[string]]::new()
+        $global:azCalledForToken = $false
+
+        function global:Get-MgContext {
+            return [pscustomobject]@{
+                Environment = 'Global'
+                TenantId    = '00000000-0000-0000-0000-000000000077'
+            }
+        }
+        function global:Invoke-MgGraphRequest {
+            param([string]$Method, [string]$Uri, [string]$OutputType, [string]$ContentType, [string]$Body)
+            $global:mgCalls.Add("$Method $Uri")
+            if ($Uri -like '*/v1.0/subscribedSkus*') {
+                return [pscustomobject]@{
+                    value = @([pscustomobject]@{
+                        skuPartNumber    = 'SPE_E5'
+                        capabilityStatus = 'Enabled'
+                        servicePlans     = @(
+                            [pscustomobject]@{ servicePlanName = 'SHAREPOINTENTERPRISE'; provisioningStatus = 'Success' },
+                            [pscustomobject]@{ servicePlanName = 'TEAMS1'; provisioningStatus = 'Success' },
+                            [pscustomobject]@{ servicePlanName = 'OFFICESUBSCRIPTION'; provisioningStatus = 'Success' }
+                        )
+                    })
+                }
+            }
+            if ($Uri -like '*/v1.0/organization*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = '00000000-0000-0000-0000-000000000077'; displayName = 'Contoso' }) }
+            }
+            if ($Uri -like '*/v1.0/sites/root*') {
+                return [pscustomobject]@{ id = 'site-1'; webUrl = 'https://contoso.sharepoint.com' }
+            }
+            if ($Method -eq 'GET') {
+                return [pscustomobject]@{ value = @() }
+            }
+            if ($Method -eq 'POST' -and $Uri -notlike '*/assign') {
+                return [pscustomobject]@{ id = '00000000-0000-0000-0000-00000000abcd' }
+            }
+            return [pscustomobject]@{ status = 'ok' }
+        }
+        function global:az {
+            if (($args -join ' ') -like '*get-access-token*') {
+                $global:azCalledForToken = $true
+            }
+            $global:LASTEXITCODE = 0
+            return ''
+        }
+
+        try {
+            & $script:deployScript `
+                -EntraManifestPath $script:entraManifestPath `
+                -BaselinePath $script:baselinePath `
+                -OutputPath $script:m365ManifestPath `
+                -RunManifestPath $script:runManifestPath `
+                -Cloud 'commercial' `
+                -TenantId '00000000-0000-0000-0000-000000000077' `
+                -Confirm:$false
+
+            $global:azCalledForToken | Should -BeFalse
+            $global:mgCalls.Count | Should -BeGreaterThan 0
+            ($global:mgCalls | Where-Object { $_ -like 'POST */v1.0/deviceManagement/deviceConfigurations' }) | Should -Not -BeNullOrEmpty
+        }
+        finally {
+            Remove-Item -Path Function:\Get-MgContext -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\Invoke-MgGraphRequest -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\az -Force -ErrorAction SilentlyContinue
+            Remove-Variable -Name mgCalls -Scope Global -ErrorAction SilentlyContinue
+            Remove-Variable -Name azCalledForToken -Scope Global -ErrorAction SilentlyContinue
         }
     }
 }

@@ -255,6 +255,14 @@ Describe 'US Government (GCC High) Deployment, VNet Parity Fallback, and Live CL
         $global:capturedAzCalls = [System.Collections.Generic.List[string]]::new()
         $global:capturedPacCalls = [System.Collections.Generic.List[string]]::new()
 
+        function global:Get-AzContext {
+            return [pscustomobject]@{
+                Environment = [pscustomobject]@{
+                    Name = 'AzureUSGovernment'
+                }
+            }
+        }
+
         function global:az {
             $joined = ($args -join ' ')
             $global:capturedAzCalls.Add($joined)
@@ -307,8 +315,9 @@ Describe 'US Government (GCC High) Deployment, VNet Parity Fallback, and Live CL
             ($global:capturedPacCalls | Where-Object { $_ -like 'solution import*--environment env-usgov-001*' }) | Should -Not -BeNullOrEmpty
         }
         finally {
-            Remove-Item -Path Function:\global:az -ErrorAction SilentlyContinue
-            Remove-Item -Path Function:\global:pac -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\Get-AzContext -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\az -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\pac -Force -ErrorAction SilentlyContinue
             Remove-Variable -Name capturedAzCalls -Scope Global -ErrorAction SilentlyContinue
             Remove-Variable -Name capturedPacCalls -Scope Global -ErrorAction SilentlyContinue
         }
@@ -348,7 +357,234 @@ Describe 'US Government (GCC High) Deployment, VNet Parity Fallback, and Live CL
             } | Should -Throw '*Cloud mismatch*active Az PowerShell environment*'
         }
         finally {
-            Remove-Item -Path Function:\global:Get-AzContext -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\Get-AzContext -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'polls async BAP Operation-Location and provisioningState until Succeeded and captures instanceUrl' {
+        $commEntra = Get-Content -LiteralPath $script:entraPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $commEntra.cloud = 'commercial'
+        $commEntra | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:entraPath -Encoding UTF8
+
+        $commAzure = Get-Content -LiteralPath $script:azurePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $commAzure.cloud = 'commercial'
+        $commAzure.location = 'eastus2'
+        $commAzure.powerPlatformDelegatedSubnetId = ''
+        $commAzure | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:azurePath -Encoding UTF8
+
+        $global:pollCount = 0
+        $global:pacCalled = $false
+        $global:bapOps = [System.Collections.Generic.List[string]]::new()
+
+        function global:Get-AzContext {
+            return [pscustomobject]@{
+                Environment = [pscustomobject]@{
+                    Name = 'AzureCloud'
+                }
+            }
+        }
+
+        function global:az {
+            $joined = ($args -join ' ')
+            $global:bapOps.Add($joined)
+            $global:LASTEXITCODE = 0
+            if ($joined -like 'cloud show*') { return 'AzureCloud' }
+            if ($joined -like '*subscribedSkus*') { return '{"value":[{"capabilityStatus":"Enabled","servicePlans":[{"servicePlanName":"FLOW_P2"}]}]}' }
+            if ($joined -like '*POST*Microsoft.BusinessAppPlatform/environments*') {
+                return '{"name":"env-comm-async","operationLocation":"https://api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/operations/op-123","properties":{"provisioningState":"Creating"}}'
+            }
+            if ($joined -like '*operations/op-123*') {
+                $global:pollCount++
+                if ($global:pollCount -lt 2) { return '{"status":"Running"}' }
+                return '{"status":"Succeeded"}'
+            }
+            if ($joined -like '*scopes/admin/environments/env-comm-async*') {
+                if ($global:pollCount -lt 2) { return '{"name":"env-comm-async","properties":{"provisioningState":"Creating"}}' }
+                return '{"name":"env-comm-async","properties":{"provisioningState":"Succeeded","linkedEnvironmentMetadata":{"instanceUrl":"https://contoso-live.crm.dynamics.com/"}}}'
+            }
+            if ($joined -like '*scopes/admin/environments*') { return '{"value":[]}' }
+            if ($joined -like '*licensing/tenantCapacity*') { return '{"tenantCapacities":[{"capacityType":"Database","capacityUnits":"MB","totalCapacity":4096}]}' }
+            if ($joined -like '*apiPolicies*' -and $joined -like '*GET*') { return '{"value":[]}' }
+            if ($joined -like '*apiPolicies*' -and $joined -like '*PUT*') { return '{"name":"dlp-comm-001"}' }
+            return '{}'
+        }
+        function global:pac {
+            $global:pacCalled = $true
+            $global:LASTEXITCODE = 0
+            return 'OK'
+        }
+
+        try {
+            & $script:deployScript `
+                -Cloud 'commercial' `
+                -EntraManifestPath $script:entraPath `
+                -AzureOutputsPath $script:azurePath `
+                -OutputPath $script:outManifest `
+                -RunManifestPath $script:runManifest `
+                -PackedSolutionZipPath $script:zipPath `
+                -ProvisioningPollIntervalSeconds 0 `
+                -Confirm:$false
+
+            $global:pollCount | Should -BeGreaterThan 1
+            $global:pacCalled | Should -BeTrue
+            $run = Get-Content -LiteralPath $script:runManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+            $run.powerPlatformEnvironment.id | Should -Be 'env-comm-async'
+            $run.powerPlatformEnvironment.provisioningState | Should -Be 'Succeeded'
+            $run.powerPlatformEnvironment.dataverseUrl | Should -Be 'https://contoso-live.crm.dynamics.com'
+            $run.dataverseCapacityPreflight.status | Should -Be 'sufficient'
+            $run.dataverseCapacityPreflight.availableMb | Should -Be 4096
+        }
+        finally {
+            Remove-Item -Path Function:\Get-AzContext -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\az -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\pac -Force -ErrorAction SilentlyContinue
+            Remove-Variable -Name pollCount, pacCalled, bapOps -Scope Global -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'fails closed before pac solution import when Dataverse Database capacity is below minimum' {
+        $commEntra = Get-Content -LiteralPath $script:entraPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $commEntra.cloud = 'commercial'
+        $commEntra | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:entraPath -Encoding UTF8
+
+        $commAzure = Get-Content -LiteralPath $script:azurePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $commAzure.cloud = 'commercial'
+        $commAzure.location = 'eastus2'
+        $commAzure.powerPlatformDelegatedSubnetId = ''
+        $commAzure | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:azurePath -Encoding UTF8
+
+        $global:pacImportCalled = $false
+        function global:Get-AzContext {
+            return [pscustomobject]@{
+                Environment = [pscustomobject]@{
+                    Name = 'AzureCloud'
+                }
+            }
+        }
+
+        function global:az {
+            $joined = ($args -join ' ')
+            $global:LASTEXITCODE = 0
+            if ($joined -like 'cloud show*') { return 'AzureCloud' }
+            if ($joined -like '*subscribedSkus*') { return '{"value":[{"capabilityStatus":"Enabled","servicePlans":[{"servicePlanName":"FLOW_P2"}]}]}' }
+            if ($joined -like '*scopes/admin/environments*') {
+                return '{"value":[{"name":"existing-1","properties":{"displayName":"Other Env","capacity":[{"capacityType":"Database","actualConsumption":3500}]}}]}'
+            }
+            if ($joined -like '*POST*Microsoft.BusinessAppPlatform/environments*') { return '{"name":"env-low-cap"}' }
+            if ($joined -like '*licensing/tenantCapacity*') { return '{"tenantCapacities":[{"capacityType":"Database","capacityUnits":"MB","totalCapacity":4096}]}' }
+            if ($joined -like '*apiPolicies*' -and $joined -like '*GET*') { return '{"value":[]}' }
+            if ($joined -like '*apiPolicies*' -and $joined -like '*PUT*') { return '{"name":"dlp-low-cap"}' }
+            return '{}'
+        }
+        function global:pac {
+            $global:pacImportCalled = $true
+            $global:LASTEXITCODE = 0
+            return 'OK'
+        }
+
+        try {
+            {
+                & $script:deployScript `
+                    -Cloud 'commercial' `
+                    -EntraManifestPath $script:entraPath `
+                    -AzureOutputsPath $script:azurePath `
+                    -OutputPath $script:outManifest `
+                    -RunManifestPath $script:runManifest `
+                    -PackedSolutionZipPath $script:zipPath `
+                    -ProvisioningPollIntervalSeconds 0 `
+                    -Confirm:$false
+            } | Should -Throw '*Dataverse capacity preflight failed*'
+
+            $global:pacImportCalled | Should -BeFalse
+        }
+        finally {
+            Remove-Item -Path Function:\Get-AzContext -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\az -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\pac -Force -ErrorAction SilentlyContinue
+            Remove-Variable -Name pacImportCalled -Scope Global -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'prefers Microsoft.PowerPlatform.EnterprisePolicies cmdlets for commercial VNet subnet injection' {
+        $commEntra = Get-Content -LiteralPath $script:entraPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $commEntra.cloud = 'commercial'
+        $commEntra | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:entraPath -Encoding UTF8
+
+        $commAzure = Get-Content -LiteralPath $script:azurePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $commAzure.cloud = 'commercial'
+        $commAzure.location = 'eastus2'
+        $commAzure | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:azurePath -Encoding UTF8
+
+        $global:epNewCalled = $false
+        $global:epEnableCalled = $false
+        $global:bicepFallbackUsed = $false
+
+        function global:New-SubnetInjectionEnterprisePolicy {
+            param([string]$SubscriptionId, [string]$ResourceGroupName, [string]$PolicyName, [string]$PolicyLocation, [string]$VirtualNetworkId, [string]$SubnetName, [string]$TenantId, [string]$AzureEnvironment)
+            $global:epNewCalled = $true
+            return [pscustomobject]@{ Id = "/subscriptions/$SubscriptionId/resourceGroups/$ResourceGroupName/providers/Microsoft.PowerPlatform/enterprisePolicies/$PolicyName" }
+        }
+        function global:Enable-SubnetInjection {
+            param([string]$EnvironmentId, [string]$PolicyArmId, [string]$Endpoint, [string]$AzureEnvironment)
+            $global:epEnableCalled = $true
+            return $true
+        }
+        function global:Get-AzContext {
+            return [pscustomobject]@{
+                Environment = [pscustomobject]@{
+                    Name = 'AzureCloud'
+                }
+                Tenant      = [pscustomobject]@{
+                    Id = '00000000-0000-0000-0000-000000000088'
+                }
+            }
+        }
+
+        function global:az {
+            $joined = ($args -join ' ')
+            $global:LASTEXITCODE = 0
+            if ($joined -like '*deployment group create*') { $global:bicepFallbackUsed = $true }
+            if ($joined -like 'cloud show*') { return 'AzureCloud' }
+            if ($joined -like '*resource show*') { $global:LASTEXITCODE = 1; return '' }
+            if ($joined -like '*subscribedSkus*') { return '{"value":[{"capabilityStatus":"Enabled","servicePlans":[{"servicePlanName":"FLOW_P2"}]}]}' }
+            if ($joined -like '*scopes/admin/environments*') { return '{"value":[]}' }
+            if ($joined -like '*POST*Microsoft.BusinessAppPlatform/environments*') { return '{"name":"env-vnet-001"}' }
+            if ($joined -like '*licensing/tenantCapacity*') { return '{"tenantCapacities":[{"capacityType":"Database","capacityUnits":"MB","totalCapacity":4096}]}' }
+            if ($joined -like '*apiPolicies*' -and $joined -like '*GET*') { return '{"value":[]}' }
+            if ($joined -like '*apiPolicies*' -and $joined -like '*PUT*') { return '{"name":"dlp-vnet-001"}' }
+            return '{}'
+        }
+        function global:pac {
+            $global:LASTEXITCODE = 0
+            return 'OK'
+        }
+
+        try {
+            & $script:deployScript `
+                -Cloud 'commercial' `
+                -EntraManifestPath $script:entraPath `
+                -AzureOutputsPath $script:azurePath `
+                -OutputPath $script:outManifest `
+                -RunManifestPath $script:runManifest `
+                -PackedSolutionZipPath $script:zipPath `
+                -ProvisioningPollIntervalSeconds 0 `
+                -Confirm:$false
+
+            $global:epNewCalled | Should -BeTrue
+            $global:epEnableCalled | Should -BeTrue
+            $global:bicepFallbackUsed | Should -BeFalse
+            $run = Get-Content -LiteralPath $script:runManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+            $run.enterprisePolicy.provider | Should -Be 'Microsoft.PowerPlatform.EnterprisePolicies'
+            $run.enterprisePolicy.linkedToEnvironment | Should -BeTrue
+            $run.enterprisePolicy.linkStatus | Should -Be 'linked'
+        }
+        finally {
+            Remove-Item -Path Function:\Get-AzContext -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\New-SubnetInjectionEnterprisePolicy -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\Enable-SubnetInjection -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\az -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\pac -Force -ErrorAction SilentlyContinue
+            Remove-Variable -Name epNewCalled, epEnableCalled, bicepFallbackUsed -Scope Global -ErrorAction SilentlyContinue
         }
     }
 }
