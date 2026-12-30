@@ -76,6 +76,8 @@
     '158c047a-c907-4556-b7ef-446551a6b5f7', // Cloud Application Administrator
     '8ac3fc64-6eca-42ea-9e69-59f4c7b60eb2', // Hybrid Identity Administrator
     '69091246-20e8-4a56-aa4d-066075b2a7a8', // Teams Administrator
+    '03b07b79-c5bc-4b5e-9bfa-13acf4a99998', // Microsoft Tenant Configuration Management (UTCM)
+    '6b91db1b-f05b-405a-a0b2-e3f60b28d645', // M365 Admin Services (UTCM)
     // Windows policy registry keys in WDOT's profile (scripts/image/wdot/profile/PolicyRegSettings.json)
     '309dce9b-bef4-4119-9921-a851fb12f0f4',
     '67144949-5132-4859-8036-a737b43825d8',

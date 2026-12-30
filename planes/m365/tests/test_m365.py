@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 import importlib.util
 import json
 import os
@@ -862,6 +863,146 @@ class TestM365ControlPlane(unittest.TestCase):
         )
         self.assertNotEqual(miss_proc.returncode, 0)
         self.assertIn("assignment filter", (miss_proc.stderr + miss_proc.stdout).lower())
+
+    def test_greenfield_handoff_semantic_rules_and_cli(self) -> None:
+        """Verify validate_greenfield_handoff rules (a)-(d), reparse/gitignore checks, and --handoff CLI wiring."""
+        repo_root = ROOT.parent.parent
+        schema_path = repo_root / "contracts" / "schemas" / "m365-greenfield-handoff.schema.json"
+        commercial_path = repo_root / "contracts" / "examples" / "m365-greenfield-handoff.commercial.example.json"
+        self.assertTrue(schema_path.is_file())
+        self.assertTrue(commercial_path.is_file())
+
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        base_payload = json.loads(commercial_path.read_text(encoding="utf-8"))
+
+        # Positive CLI --handoff with commercial example
+        self.assertEqual(validate.main(["--handoff", str(commercial_path)]), 0)
+
+        # Rule (a): capabilityTier == beta-monitor requires utcm.apiVersion == beta
+        bad_beta_tier = copy.deepcopy(base_payload)
+        bad_beta_tier["utcm"]["monitor"]["baseline"]["baselineResources"][0]["capabilityTier"] = "beta-monitor"
+        errs_a: list[str] = []
+        validate.validate_greenfield_handoff(bad_beta_tier, "rule-a-fail", schema, errs_a)
+        self.assertTrue(any("beta-monitor" in e and "apiVersion" in e for e in errs_a), msg=errs_a)
+
+        good_beta_tier = copy.deepcopy(bad_beta_tier)
+        good_beta_tier["utcm"]["apiVersion"] = "beta"
+        errs_a_ok: list[str] = []
+        validate.validate_greenfield_handoff(good_beta_tier, "rule-a-ok", schema, errs_a_ok)
+        self.assertEqual(errs_a_ok, [])
+
+        # Rule (b): monitorOnly with inline baseline requires dailyResourceCount >= 4 * len(baselineResources) and <= 800
+        bad_daily = copy.deepcopy(base_payload)
+        bad_daily["utcm"]["monitor"]["dailyResourceCount"] = 3
+        errs_b: list[str] = []
+        validate.validate_greenfield_handoff(bad_daily, "rule-b-fail", schema, errs_b)
+        self.assertTrue(any("dailyResourceCount" in e for e in errs_b), msg=errs_b)
+
+        # Rule (d): every baseline.parameters[].displayName must be referenced by baselineResources[].properties[]
+        bad_unused_param = copy.deepcopy(base_payload)
+        bad_unused_param["utcm"]["monitor"]["baseline"]["parameters"] = [
+            {
+                "displayName": "unusedParam",
+                "description": "Not referenced anywhere",
+                "parameterType": "string",
+                "defaultValue": "val",
+            }
+        ]
+        errs_d: list[str] = []
+        validate.validate_greenfield_handoff(bad_unused_param, "rule-d-fail", schema, errs_d)
+        self.assertTrue(any("unusedParam" in e for e in errs_d), msg=errs_d)
+
+        good_used_param = copy.deepcopy(bad_unused_param)
+        good_used_param["utcm"]["monitor"]["baseline"]["parameters"][0]["displayName"] = "allowAppsFlag"
+        good_used_param["utcm"]["monitor"]["baseline"]["baselineResources"][0]["properties"][0]["value"][0]["value"] = (
+            "${allowAppsFlag}"
+        )
+        errs_d_ok: list[str] = []
+        validate.validate_greenfield_handoff(good_used_param, "rule-d-ok", schema, errs_d_ok)
+        self.assertEqual(errs_d_ok, [])
+
+        # Rule (c): local-attach tenant binding, non-zero GUID, outside-repo pass, inside-repo gitignore guard
+        local_attach = copy.deepcopy(base_payload)
+        local_attach["exportMode"] = "local-attach"
+        local_attach["redactionStatus"] = "local-unredacted"
+        local_attach["upstreamContracts"]["tenantId"] = "11111111-1111-1111-1111-111111111111"
+        local_attach["verificationBridge"]["tenantId"] = "22222222-2222-2222-2222-222222222222"
+        errs_c_mismatch: list[str] = []
+        validate.validate_greenfield_handoff(local_attach, "rule-c-mismatch", schema, errs_c_mismatch)
+        self.assertTrue(any("must match verificationBridge.tenantId" in e for e in errs_c_mismatch), msg=errs_c_mismatch)
+
+        zero_guid = copy.deepcopy(local_attach)
+        zero_guid["upstreamContracts"]["tenantId"] = "00000000-0000-0000-0000-000000000000"
+        zero_guid["verificationBridge"]["tenantId"] = "00000000-0000-0000-0000-000000000000"
+        errs_c_zero: list[str] = []
+        validate.validate_greenfield_handoff(zero_guid, "rule-c-zero", schema, errs_c_zero)
+        self.assertTrue(any("must not be all-zero" in e for e in errs_c_zero), msg=errs_c_zero)
+
+        valid_local = copy.deepcopy(local_attach)
+        valid_local["verificationBridge"]["tenantId"] = "11111111-1111-1111-1111-111111111111"
+        ext_file = self.temp_dir / "external-handoff.json"
+        ext_file.write_text(json.dumps(valid_local), encoding="utf-8")
+        # External path outside repo must pass without failing git check-ignore
+        self.assertEqual(validate.main(["--handoff", str(ext_file)]), 0)
+
+        # Inside a temporary git repo: unignored fails, gitignored passes
+        mock_repo = self.temp_dir / "mock-repo"
+        mock_repo.mkdir()
+        subprocess.run(["git", "init", str(mock_repo)], check=True, capture_output=True, text=True)
+        (mock_repo / ".gitignore").write_text("*local-attach*.json\n", encoding="utf-8")
+        unignored_file = mock_repo / "unignored.json"
+        unignored_file.write_text(json.dumps(valid_local), encoding="utf-8")
+        errs_unignored: list[str] = []
+        validate.validate_greenfield_handoff(
+            valid_local,
+            "rule-c-unignored",
+            schema,
+            errs_unignored,
+            handoff_path=unignored_file,
+            repo_root=mock_repo,
+        )
+        self.assertTrue(any("must be gitignored" in e for e in errs_unignored), msg=errs_unignored)
+
+        ignored_file = mock_repo / "tenant.local-attach.json"
+        ignored_file.write_text(json.dumps(valid_local), encoding="utf-8")
+        errs_ignored: list[str] = []
+        validate.validate_greenfield_handoff(
+            valid_local,
+            "rule-c-ignored",
+            schema,
+            errs_ignored,
+            handoff_path=ignored_file,
+            repo_root=mock_repo,
+        )
+        self.assertEqual(errs_ignored, [])
+
+        # CLI --handoff returns non-zero on invalid handoff
+        bad_cli_file = self.temp_dir / "bad-handoff.json"
+        bad_cli_file.write_text(json.dumps(bad_beta_tier), encoding="utf-8")
+        self.assertEqual(validate.main(["--handoff", str(bad_cli_file)]), 1)
+
+        # Reparse-point / symlink guard
+        real_dir = self.temp_dir / "real-dir"
+        real_dir.mkdir()
+        (real_dir / "handoff.json").write_text(json.dumps(valid_local), encoding="utf-8")
+        link_dir = self.temp_dir / "link-dir"
+        link_created = False
+        if os.name == "nt":
+            mk = subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(link_dir), str(real_dir)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            link_created = mk.returncode == 0
+        else:
+            try:
+                link_dir.symlink_to(real_dir, target_is_directory=True)
+                link_created = True
+            except OSError:
+                link_created = False
+        if link_created:
+            self.assertEqual(validate.main(["--handoff", str(link_dir / "handoff.json")]), 1)
 
 
 if __name__ == "__main__":

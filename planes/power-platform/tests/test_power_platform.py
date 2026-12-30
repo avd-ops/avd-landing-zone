@@ -322,7 +322,7 @@ class PowerPlatformControlPlaneTests(unittest.TestCase):
             "schema": "avd-ops-azure-outputs/v1",
             "cloud": "usgov",
             "environment": "dev",
-            "location": "usgovvirginia",
+            "location": "usgovarizona",
             "resourceGroupName": "rg-avd-cp-dev",
             "hostPoolArmId": (
                 "/subscriptions/00000000-0000-0000-0000-000000000000"
@@ -338,7 +338,7 @@ class PowerPlatformControlPlaneTests(unittest.TestCase):
         self.assertIn("Cloud mismatch", mismatch_res.stderr + mismatch_res.stdout)
         self.assertFalse(self.output_manifest_path.is_file())
 
-        # Valid usgov run skips VNet enterprisePolicy in usgovvirginia and stamps skipped: unsupported-in-usgov
+        # Valid usgov run skips VNet enterprisePolicy in usgovarizona and stamps skipped: unsupported-in-usgov
         usgov_res = self._run_deploy(cloud="usgov")
         self.assertEqual(usgov_res.returncode, 0, msg=f"{usgov_res.stderr}\n{usgov_res.stdout}")
 
@@ -377,6 +377,18 @@ class PowerPlatformControlPlaneTests(unittest.TestCase):
         self.assertIn("dlpPolicy:[avd-ops-avd-dev] AVD Day-2 Automation Strict DLP Policy", removed)
         self.assertIn("powerPlatformEnvironment:[avd-ops-avd-dev] AVD Day-2 Automation", removed)
         self.assertNotIn("enterprisePolicy:ep-avd-avd-dev", removed)
+
+        # Valid usgov run in usgovvirginia (supported VNet region) produces enterprisePolicyStatus == 'deployed'
+        azure_outputs["location"] = "usgovvirginia"
+        self.azure_outputs_path.write_text(json.dumps(azure_outputs, indent=2), encoding="utf-8")
+        usgov_va_res = self._run_deploy(cloud="usgov")
+        self.assertEqual(usgov_va_res.returncode, 0, msg=f"{usgov_va_res.stderr}\n{usgov_va_res.stdout}")
+        va_manifest = json.loads(self.output_manifest_path.read_text(encoding="utf-8-sig"))
+        self.assertEqual(va_manifest["cloud"], "usgov")
+        self.assertEqual(va_manifest["enterprisePolicyStatus"], "deployed")
+        self.assertEqual(va_manifest["vnetInjectionStatus"], "deployed")
+        va_td = self._run_teardown(discard_last_copy=True, cloud="usgov")
+        self.assertEqual(va_td.returncode, 0, msg=va_td.stderr)
 
 
 if __name__ == "__main__":

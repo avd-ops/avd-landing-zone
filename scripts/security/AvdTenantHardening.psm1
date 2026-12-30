@@ -47,7 +47,9 @@ $script:PublicIds = @(
   '9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3',
   '158c047a-c907-4556-b7ef-446551a6b5f7',
   '8ac3fc64-6eca-42ea-9e69-59f4c7b60eb2',
-  '69091246-20e8-4a56-aa4d-066075b2a7a8'
+  '69091246-20e8-4a56-aa4d-066075b2a7a8',
+  '03b07b79-c5bc-4b5e-9bfa-13acf4a99998',
+  '6b91db1b-f05b-405a-a0b2-e3f60b28d645'
 )
 
 $script:PublicDomains = @(
@@ -311,9 +313,15 @@ function ConvertTo-RedactedValue {
 # Safe State Path, Symlink/Git Fail-Closed & File Permissions
 # =====================================================================
 
+function Resolve-TenantHardeningFullPath {
+  param([Parameter(Mandatory)][string] $Path)
+  $base = (Get-Location -PSProvider FileSystem).ProviderPath
+  return [System.IO.Path]::GetFullPath($Path, $base)
+}
+
 function Test-PathHasReparsePoint {
   param([Parameter(Mandatory)][string] $Path)
-  $full = [System.IO.Path]::GetFullPath($Path)
+  $full = Resolve-TenantHardeningFullPath -Path $Path
   $parts = @()
   $cur = $full
   while ($cur) {
@@ -360,7 +368,7 @@ function Resolve-TenantHardeningStatePath {
     }
   }
 
-  $full = [System.IO.Path]::GetFullPath($Path)
+  $full = Resolve-TenantHardeningFullPath -Path $Path
   if (Test-PathHasReparsePoint -Path $full) {
     throw "Refusing unsafe state/output path '$full': path or parent directory traverses a symlink or reparse point."
   }
@@ -1248,7 +1256,8 @@ function Invoke-TenantHardeningAudit {
     [scriptblock] $ArmInvoker = $null,
     [scriptblock] $ExoInvoker = $null,
     [scriptblock] $TeamsInvoker = $null,
-    [scriptblock] $DnsInvoker = $null
+    [scriptblock] $DnsInvoker = $null,
+    [object] $Handoff = $null
   )
   $results = [System.Collections.Generic.List[object]]::new()
   $stateCache = @{
@@ -2436,6 +2445,150 @@ function Invoke-TenantHardeningAudit {
           if ($locks.Count -eq 0) { $fList.Add('No subscription/resource management locks configured.') }
           $st = if ($fList.Count -eq 0) { 'Compliant' } else { 'Drift' }
           $results.Add((Get-ControlResultObject -ControlId $cid -Domain 'azure' -Title $c.title -Status $st -Tier 'DriftAuditOnly' -ApiVersion '2023-11-01' -RequiredScopes $rbac -Details "Budgets: $($budgets.Count), Locks: $($locks.Count)." -Findings @($fList.ToArray())))
+        }
+      }
+    }
+  }
+
+  if ($null -ne $Handoff) {
+    $utcmProbe = Invoke-TenantHardeningUtcmProbe -Handoff $Handoff -Capabilities $Capabilities -Cloud $Cloud -GraphInvoker $GraphInvoker
+    $drifts = @(Get-PropValue $utcmProbe 'Drifts' @() | Where-Object { $null -ne $_ })
+    if ($drifts.Count -gt 0) {
+      # Build resourceType -> controlId mapping from handoff baselineResources[] plus static v1.0 fallback.
+      $staticMap = @{
+        'microsoft.entra.authorizationpolicy'                          = 'ENTRA-01'
+        'microsoft.entra.authenticationmethodpolicyauthenticator'      = 'ENTRA-11'
+        'microsoft.entra.authenticationmethodpolicytemporary'          = 'ENTRA-11'
+        'microsoft.entra.authenticationmethodpolicysms'                = 'ENTRA-11'
+        'microsoft.entra.authenticationmethodpolicyvoice'              = 'ENTRA-11'
+        'microsoft.entra.authenticationmethodpolicyemail'              = 'ENTRA-11'
+        'microsoft.entra.authenticationmethodpolicyfido2'              = 'ENTRA-11'
+        'microsoft.entra.authenticationstrengthpolicy'                 = 'ENTRA-11'
+        'microsoft.entra.securitydefaults'                             = 'ENTRA-12'
+        'microsoft.entra.conditionalaccesspolicy'                      = 'ENTRA-13'
+        'microsoft.intune.deviceenrollmentlimitconfiguration'          = 'INTUNE-02'
+        'microsoft.intune.deviceenrollmentplatformrestrictionconfiguration' = 'INTUNE-02'
+        'microsoft.intune.deviceandappmanagementassignmentfilter'      = 'INTUNE-03'
+        'microsoft.intune.settingcatalogcustompolicywindows10'         = 'INTUNE-04'
+        'microsoft.intune.devicecompliancepolicywindows10'             = 'INTUNE-05'
+        'microsoft.exchange.organizationconfig'                        = 'M365-04'
+        'microsoft.teams.federationconfiguration'                      = 'M365-05'
+        'microsoft.teams.meetingpolicy'                                = 'M365-05'
+        'microsoft.exchange.remotedomain'                              = 'M365-06'
+        'microsoft.exchange.transportconfig'                           = 'M365-06'
+        'microsoft.exchange.hostedoutboundspamfilterpolicy'            = 'M365-06'
+        'microsoft.exchange.antiphishpolicy'                           = 'M365-07'
+        'microsoft.exchange.dkimsigningconfig'                         = 'M365-07'
+      }
+      $handoffMap = @{}
+      $utcmObj = Get-PropValue $Handoff 'utcm' $null
+      $monObj = Get-PropValue $utcmObj 'monitor' $null
+      $baseObj = Get-PropValue $monObj 'baseline' $null
+      foreach ($br in @(Get-PropValue $baseObj 'baselineResources' @() | Where-Object { $null -ne $_ })) {
+        $brRt = ([string](Get-PropValue $br 'resourceType' '')).Trim().ToLowerInvariant()
+        $brCid = ([string](Get-PropValue $br 'controlId' '')).Trim()
+        if ($brRt -and $brCid -and -not $handoffMap.ContainsKey($brRt)) {
+          $handoffMap[$brRt] = $brCid
+        }
+      }
+
+      $ctrlById = @{}
+      foreach ($r in $results) {
+        if ($null -ne $r) {
+          $rcid = [string](Get-PropValue $r 'controlId' '')
+          if ($rcid) { $ctrlById[$rcid] = $r }
+        }
+      }
+
+      $formatDriftScalar = {
+        param($Val)
+        if ($null -eq $Val) { return '<null>' }
+        if ($Val -is [string]) { return $Val }
+        if ($Val -is [bool] -or $Val -is [ValueType]) { return "$Val" }
+        return ($Val | ConvertTo-Json -Compress -Depth 5)
+      }
+
+      $sanitizeDriftStr = {
+        param([string] $RawText)
+        if ([string]::IsNullOrEmpty($RawText)) { return '' }
+        # Strip bidi/hidden chars and mask secrets BEFORE ConvertTo-SafeMarkdownText so \_ escaping cannot bypass secret regexes.
+        $noBidi = Remove-HiddenBidiChars -Text $RawText
+        $masked = Format-TenantHardeningRedaction -Text $noBidi -IncludeRawIdentifiers
+        return (ConvertTo-SafeMarkdownText -Text $masked)
+      }
+
+      foreach ($drift in $drifts) {
+        $resTypeRaw = [string](Get-PropValue $drift 'resourceType' '')
+        $resTypeKey = $resTypeRaw.Trim().ToLowerInvariant()
+        $resNameRaw = [string](Get-PropValue $drift 'baselineResourceDisplayName' '')
+        $driftStatusRaw = [string](Get-PropValue $drift 'status' 'active')
+        $safeResType = & $sanitizeDriftStr $resTypeRaw
+        $safeResName = & $sanitizeDriftStr $resNameRaw
+        $safeDriftStatus = & $sanitizeDriftStr $driftStatusRaw
+
+        $propEntries = @(Get-PropValue $drift 'driftedProperties' @() | Where-Object { $null -ne $_ })
+        if ($propEntries.Count -eq 0 -and $null -ne (Get-PropValue $drift 'propertyName' $null)) {
+          $propEntries = @([pscustomobject]@{
+              propertyName = Get-PropValue $drift 'propertyName' ''
+              currentValue = Get-PropValue $drift 'currentValue' $null
+              desiredValue = Get-PropValue $drift 'desiredValue' $null
+            })
+        }
+
+        $advisoryMessages = [System.Collections.Generic.List[string]]::new()
+        $firstPropName = ''
+        if ($propEntries.Count -gt 0) {
+          foreach ($dp in $propEntries) {
+            $pNameRaw = [string](Get-PropValue $dp 'propertyName' '')
+            if (-not $firstPropName -and $pNameRaw) { $firstPropName = $pNameRaw }
+            $curRaw = & $formatDriftScalar (Get-PropValue $dp 'currentValue' $null)
+            $desRaw = & $formatDriftScalar (Get-PropValue $dp 'desiredValue' $null)
+            $safeProp = & $sanitizeDriftStr $pNameRaw
+            $safeCur = & $sanitizeDriftStr $curRaw
+            $safeDes = & $sanitizeDriftStr $desRaw
+            $advisoryMessages.Add("UTCM advisory drift ($safeResType / $safeResName): $safeProp current='$safeCur' desired='$safeDes' (status=$safeDriftStatus).")
+          }
+        }
+        else {
+          $advisoryMessages.Add("UTCM advisory drift ($safeResType / $safeResName): status=$safeDriftStatus.")
+        }
+
+        $targetCid = if ($handoffMap.ContainsKey($resTypeKey)) {
+          $handoffMap[$resTypeKey]
+        }
+        elseif ($staticMap.ContainsKey($resTypeKey)) {
+          $staticMap[$resTypeKey]
+        }
+        else {
+          ''
+        }
+        if ($targetCid -eq 'ENTRA-01' -and $resTypeKey -eq 'microsoft.entra.authorizationpolicy' -and -not $handoffMap.ContainsKey($resTypeKey)) {
+          if ($firstPropName -match 'allowedToCreateSecurityGroups') { $targetCid = 'ENTRA-02' }
+          elseif ($firstPropName -match 'allowedToCreateTenants') { $targetCid = 'ENTRA-03' }
+          elseif ($firstPropName -match 'allowedToReadBitlockerKeysForOwnedDevice') { $targetCid = 'ENTRA-04' }
+          elseif ($firstPropName -match 'allowedToReadOtherUsers') { $targetCid = 'ENTRA-05' }
+          elseif ($firstPropName -match 'guestUserRoleId') { $targetCid = 'ENTRA-07' }
+          elseif ($firstPropName -match 'allowInvitesFrom|allowEmailVerifiedUsersToJoinOrganization|allowedToSignUpEmailBasedSubscriptions|blockMsolPowerShell') { $targetCid = 'ENTRA-08' }
+          elseif ($firstPropName -match 'allowUserConsentForRiskyApps|permissionGrantPoliciesAssigned') { $targetCid = 'ENTRA-09' }
+        }
+
+        if ($targetCid -and $ctrlById.ContainsKey($targetCid)) {
+          $ctrl = $ctrlById[$targetCid]
+          $existingCtrlWarnings = if ($ctrl.PSObject.Properties['warnings'] -and $null -ne $ctrl.warnings) { @($ctrl.warnings) } else { @() }
+          $ctrl | Add-Member -NotePropertyName 'warnings' -NotePropertyValue @($existingCtrlWarnings + @($advisoryMessages.ToArray())) -Force
+          $curDetails = [string](Get-PropValue $ctrl 'details' '')
+          $joinedAdv = $advisoryMessages -join ' '
+          $ctrl.details = if ($curDetails) { "$curDetails $joinedAdv" } else { $joinedAdv }
+        }
+        else {
+          $existingCapWarnings = @(Get-PropValue $Capabilities 'warnings' @() | Where-Object { $null -ne $_ })
+          $updatedCapWarnings = @($existingCapWarnings + @($advisoryMessages.ToArray()))
+          if ($Capabilities -is [System.Collections.IDictionary]) {
+            $Capabilities['warnings'] = $updatedCapWarnings
+          }
+          else {
+            $Capabilities | Add-Member -NotePropertyName 'warnings' -NotePropertyValue $updatedCapWarnings -Force
+          }
         }
       }
     }
@@ -3920,6 +4073,367 @@ function Export-TenantHardeningArtifacts {
   }
 }
 
+# =====================================================================
+# Greenfield M365 Handoff Bridge (Read-Only UTCM Advisory)
+# =====================================================================
+
+function Import-AvdGreenfieldHandoff {
+  <#
+    Reads and validates an optional m365-greenfield-handoff/v1 JSON file.
+    Enforces reparse-point, unignored-git-tree (for local-attach), ADR 0078 digest,
+    D1 read-only UTCM, D2 sovereign parity, and tenant binding guards.
+  #>
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)][string] $HandoffPath,
+    [ValidateSet('commercial', 'usgov')][string] $Cloud = 'commercial',
+    [ValidateSet('standard', 'itar-cui')][string] $Posture = 'standard',
+    [ValidateSet('audit', 'apply', 'whatif', 'rollback')][string] $Mode = 'audit',
+    [string] $ExpectedTenantId = '',
+    [string] $GraphTenantId = ''
+  )
+  if ([string]::IsNullOrWhiteSpace($HandoffPath)) {
+    throw 'HandoffPath cannot be empty.'
+  }
+
+  $zeroGuid = [guid]::Empty.ToString()
+  if (-not [string]::IsNullOrWhiteSpace($GraphTenantId) -and $GraphTenantId.Trim().ToLowerInvariant() -eq $zeroGuid) {
+    throw "Refusing all-zero GraphTenantId '$zeroGuid' with greenfield handoff."
+  }
+  if (-not [string]::IsNullOrWhiteSpace($ExpectedTenantId) -and $ExpectedTenantId.Trim().ToLowerInvariant() -eq $zeroGuid) {
+    throw "Refusing all-zero -ExpectedTenantId '$zeroGuid' with greenfield handoff."
+  }
+
+  $full = Resolve-TenantHardeningFullPath -Path $HandoffPath
+  if (Test-PathHasReparsePoint -Path $full) {
+    throw "Refusing unsafe handoff path '$full': path or parent directory traverses a symlink or reparse point."
+  }
+  if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
+    throw "Greenfield handoff file not found: '$full'."
+  }
+
+  $raw = [System.IO.File]::ReadAllText($full, [System.Text.UTF8Encoding]::new($false))
+  $h = $raw | ConvertFrom-Json -Depth 30
+  if ($null -eq $h) {
+    throw "Greenfield handoff file '$full' parsed to null."
+  }
+
+  $schema = [string](Get-PropValue $h 'schema' '')
+  if ($schema -ne 'm365-greenfield-handoff/v1') {
+    throw "Unsupported handoff schema '$schema' (expected 'm365-greenfield-handoff/v1')."
+  }
+  $contractVersion = Get-PropValue $h 'contractVersion' $null
+  if ($null -eq $contractVersion -or [int]$contractVersion -ne 1) {
+    throw "Unsupported handoff contractVersion '$contractVersion' (expected 1)."
+  }
+
+  $exportMode = [string](Get-PropValue $h 'exportMode' '')
+  if ($exportMode -notin @('local-attach', 'public-redacted')) {
+    throw "Invalid handoff exportMode '$exportMode'."
+  }
+  $hCloud = [string](Get-PropValue $h 'cloud' '')
+  if ($hCloud -notin @('commercial', 'usgov')) {
+    throw "Invalid handoff cloud '$hCloud'."
+  }
+  $sovereignProfile = [string](Get-PropValue $h 'sovereignProfile' '')
+  if ($sovereignProfile -notin @('none', 'gcch-l4', 'dod-l5', 'ussec', 'usnat')) {
+    throw "Invalid handoff sovereignProfile '$sovereignProfile'."
+  }
+  $hPosture = [string](Get-PropValue $h 'posture' '')
+  if ($hPosture -notin @('standard', 'itar-cui')) {
+    throw "Invalid handoff posture '$hPosture'."
+  }
+  $redactionStatus = [string](Get-PropValue $h 'redactionStatus' '')
+  if ($redactionStatus -notin @('local-unredacted', 'public-redacted')) {
+    throw "Invalid handoff redactionStatus '$redactionStatus'."
+  }
+
+  $billingDisclosures = @(Get-PropValue $h 'billingDisclosures' @() | Where-Object { $null -ne $_ })
+  $teardownDisclosures = @(Get-PropValue $h 'teardownDisclosures' @() | Where-Object { $null -ne $_ })
+  if ($billingDisclosures.Count -lt 1 -or $teardownDisclosures.Count -lt 1) {
+    throw 'Handoff must include non-empty billingDisclosures[] and teardownDisclosures[] (ADR 0078).'
+  }
+
+  # D1 read-only UTCM checks.
+  if ($null -ne $h.PSObject.Properties['applyOnce'] -or $null -ne $h.PSObject.Properties['remediate']) {
+    throw "Handoff violates D1 read-only UTCM constraint: 'applyOnce'/'remediate' is prohibited in v1."
+  }
+  $utcm = Get-PropValue $h 'utcm' $null
+  if ($null -eq $utcm) {
+    throw "Handoff is missing required 'utcm' object."
+  }
+  if ($null -ne $utcm.PSObject.Properties['applyOnce'] -or $null -ne $utcm.PSObject.Properties['remediate']) {
+    throw "Handoff violates D1 read-only UTCM constraint: 'applyOnce'/'remediate' is prohibited in v1."
+  }
+  $utcmJson = $utcm | ConvertTo-Json -Compress -Depth 20
+  if ($utcmJson -match '(?i)\b(applyOnce|remediate)\b') {
+    throw "Handoff violates D1 read-only UTCM constraint: prohibited 'applyOnce' or 'remediate' token found inside utcm."
+  }
+
+  $utcmMode = [string](Get-PropValue $utcm 'mode' '')
+  if ($utcmMode -notin @('monitorOnly', 'disabled')) {
+    throw "Invalid handoff utcm.mode '$utcmMode' (v1 permits only 'monitorOnly' or 'disabled')."
+  }
+  $utcmApiVersion = [string](Get-PropValue $utcm 'apiVersion' '')
+  if ($utcmApiVersion -notin @('v1.0', 'beta')) {
+    throw "Invalid handoff utcm.apiVersion '$utcmApiVersion'."
+  }
+  $utcmAuthModel = [string](Get-PropValue $utcm 'authModel' '')
+  if ($utcmAuthModel -ne 'service-principal-monitoring') {
+    throw "Invalid handoff utcm.authModel '$utcmAuthModel' (expected 'service-principal-monitoring')."
+  }
+
+  $utcmMonitor = Get-PropValue $utcm 'monitor' $null
+  $utcmSnapshot = Get-PropValue $utcm 'snapshot' $null
+  $utcmTemplate = Get-PropValue $utcmMonitor 'template' $null
+  if ($null -ne $utcmTemplate -and $utcmApiVersion -ne 'beta') {
+    throw "Handoff utcm.monitor.template requires utcm.apiVersion = 'beta' (got '$utcmApiVersion')."
+  }
+
+  $vb = Get-PropValue $h 'verificationBridge' $null
+  if ($null -eq $vb) {
+    throw "Handoff is missing required 'verificationBridge' object."
+  }
+  $vbScript = [string](Get-PropValue $vb 'script' '')
+  if ($vbScript -ne 'scripts/security/Invoke-AvdTenantHardening.ps1') {
+    throw "Invalid handoff verificationBridge.script '$vbScript'."
+  }
+  $vbCloud = [string](Get-PropValue $vb 'cloud' '')
+  $vbPosture = [string](Get-PropValue $vb 'posture' '')
+  $vbExecEligible = Get-PropValue $vb 'executionEligible' $false
+  $vbEvidenceMode = [string](Get-PropValue $vb 'utcmEvidenceMode' '')
+  if ($vbEvidenceMode -notin @('none', 'read-only-monitor-drift', 'snapshot-compare')) {
+    throw "Invalid handoff verificationBridge.utcmEvidenceMode '$vbEvidenceMode'."
+  }
+
+  # Cross-field parity checks.
+  if ($hCloud -ne $Cloud -or $vbCloud -ne $Cloud) {
+    throw "Handoff cloud mismatch: handoff cloud='$hCloud', verificationBridge.cloud='$vbCloud', requested -Cloud '$Cloud'."
+  }
+  if ($hPosture -ne $Posture -or $vbPosture -ne $Posture) {
+    throw "Handoff posture mismatch: handoff posture='$hPosture', verificationBridge.posture='$vbPosture', requested -Posture '$Posture'."
+  }
+  if ($Cloud -eq 'commercial' -and $sovereignProfile -ne 'none') {
+    throw "Handoff sovereignProfile '$sovereignProfile' is invalid for commercial cloud (expected 'none')."
+  }
+  if ($Cloud -eq 'usgov') {
+    if ($sovereignProfile -notin @('gcch-l4', 'dod-l5', 'ussec', 'usnat')) {
+      throw "Handoff sovereignProfile '$sovereignProfile' is invalid for usgov cloud."
+    }
+    if ($utcmMode -ne 'disabled') {
+      throw "Handoff in usgov cloud must set utcm.mode = 'disabled' (got '$utcmMode')."
+    }
+    if ($vbEvidenceMode -ne 'none') {
+      throw "Handoff in usgov cloud must set verificationBridge.utcmEvidenceMode = 'none' (got '$vbEvidenceMode')."
+    }
+  }
+  if ($vbExecEligible -ne $true) {
+    throw "Handoff verificationBridge.executionEligible is '$vbExecEligible'; refusing execution."
+  }
+
+  $snapEnabled = (Get-PropValue $utcmSnapshot 'enabled' $false) -eq $true
+  if ($vbEvidenceMode -eq 'snapshot-compare' -and (-not $snapEnabled -or $utcmMode -eq 'disabled')) {
+    throw "Handoff verificationBridge.utcmEvidenceMode = 'snapshot-compare' requires utcm.snapshot.enabled = true and utcm.mode != 'disabled'."
+  }
+  if ($utcmMode -eq 'disabled' -and ($snapEnabled -or $vbEvidenceMode -ne 'none')) {
+    throw "Handoff utcm.mode = 'disabled' requires utcm.snapshot.enabled = false and verificationBridge.utcmEvidenceMode = 'none'."
+  }
+
+  # ADR 0078 cost estimate digest check for metered plane toggles.
+  $nativePlanes = Get-PropValue $h 'nativeControlPlanes' $null
+  $nativeIntune = Get-PropValue $nativePlanes 'intune' $null
+  $nativePp = Get-PropValue $nativePlanes 'powerPlatform' $null
+  $includeWin365 = (Get-PropValue $nativeIntune 'includeWin365' $false) -eq $true
+  $subnetInjEnabled = (Get-PropValue $nativePp 'subnetInjectionEnabled' $false) -eq $true
+  $costDigest = [string](Get-PropValue $h 'writtenCostEstimateDigest' '')
+  if (($includeWin365 -or $subnetInjEnabled) -and ($costDigest -cnotmatch '^[a-f0-9]{64}$')) {
+    throw 'Handoff enables metered includeWin365 or subnetInjectionEnabled without a valid 64-char SHA-256 writtenCostEstimateDigest (ADR 0078).'
+  }
+
+  $upstream = Get-PropValue $h 'upstreamContracts' $null
+  $upTenantId = [string](Get-PropValue $upstream 'tenantId' '')
+  $vbTenantId = [string](Get-PropValue $vb 'tenantId' '')
+
+  if ($exportMode -eq 'public-redacted') {
+    if ($redactionStatus -ne 'public-redacted') {
+      throw "Handoff exportMode 'public-redacted' requires redactionStatus 'public-redacted' (got '$redactionStatus')."
+    }
+    if ($upTenantId.Trim().ToLowerInvariant() -eq $zeroGuid -or $vbTenantId.Trim().ToLowerInvariant() -eq $zeroGuid) {
+      throw "Refusing all-zero tenantId '$zeroGuid' in greenfield handoff."
+    }
+    if ($Mode -in @('apply', 'whatif')) {
+      throw "Refusing -Apply with a 'public-redacted' handoff file. Supply an external gitignored 'local-attach' handoff bound to tenant '$GraphTenantId'."
+    }
+  }
+  else {
+    if ($exportMode -ne 'local-attach' -or $redactionStatus -ne 'local-unredacted') {
+      throw "Handoff local-attach mode requires exportMode = 'local-attach' and redactionStatus = 'local-unredacted'."
+    }
+
+    # Unignored-tree guard matching Resolve-TenantHardeningStatePath.
+    $parentDir = [System.IO.Path]::GetDirectoryName($full)
+    if ($parentDir -and (Test-Path -LiteralPath $parentDir) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+      $top = (& git -C $parentDir rev-parse --show-toplevel 2>$null)
+      if ($LASTEXITCODE -eq 0 -and $top) {
+        $topFull = [System.IO.Path]::GetFullPath("$top".Trim())
+        $rel = [System.IO.Path]::GetRelativePath($topFull, $full)
+        $normRel = ($rel -replace '\\', '/')
+        if (-not $normRel.StartsWith('..')) {
+          $null = & git -C $topFull check-ignore -q -- $normRel 2>$null
+          $ignored = ($LASTEXITCODE -eq 0)
+          $global:LASTEXITCODE = 0
+          if (-not $ignored) {
+            throw "Refusing local-attach handoff path '$full': inside unignored git repository path '$topFull' ($normRel). Pass an external path or a gitignored '*local-attach*.json' file."
+          }
+        }
+      }
+      $global:LASTEXITCODE = 0
+    }
+
+    $guidPattern = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+    $upParsed = [guid]::Empty
+    $vbParsed = [guid]::Empty
+    if (($upTenantId.Trim() -notmatch $guidPattern) -or -not [guid]::TryParse($upTenantId.Trim(), [ref]$upParsed)) {
+      throw "Handoff local-attach requires a valid GUID in upstreamContracts.tenantId (got '$upTenantId')."
+    }
+    if (($vbTenantId.Trim() -notmatch $guidPattern) -or -not [guid]::TryParse($vbTenantId.Trim(), [ref]$vbParsed)) {
+      throw "Handoff local-attach requires a valid GUID in verificationBridge.tenantId (got '$vbTenantId')."
+    }
+
+    $upNorm = $upParsed.ToString('D').ToLowerInvariant()
+    $vbNorm = $vbParsed.ToString('D').ToLowerInvariant()
+    if ($upNorm -eq $zeroGuid -or $vbNorm -eq $zeroGuid) {
+      throw "Refusing all-zero tenantId '$zeroGuid' in local-attach handoff."
+    }
+    if ($upNorm -ne $vbNorm) {
+      throw "Handoff tenant mismatch: upstreamContracts.tenantId '$upNorm' does not match verificationBridge.tenantId '$vbNorm'."
+    }
+    if (-not [string]::IsNullOrWhiteSpace($GraphTenantId) -and $vbNorm -ne $GraphTenantId.Trim().ToLowerInvariant()) {
+      throw "Handoff tenant mismatch: verificationBridge.tenantId '$vbNorm' does not match signed-in Graph tenant '$GraphTenantId'."
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedTenantId) -and $vbNorm -ne $ExpectedTenantId.Trim().ToLowerInvariant()) {
+      throw "Handoff tenant mismatch: verificationBridge.tenantId '$vbNorm' does not match -ExpectedTenantId '$ExpectedTenantId'."
+    }
+  }
+
+  return $h
+}
+
+function Invoke-TenantHardeningUtcmProbe {
+  <#
+    Strictly read-only Microsoft Graph UTCM advisory probe.
+    Gates on commercial cloud, monitorOnly mode, Entra P1/P2 licensing, and TCM SPN presence;
+    fails open with advisory warnings in $Capabilities.warnings on 403 or missing SPN.
+  #>
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)] $Handoff,
+    [Parameter(Mandatory)] $Capabilities,
+    [ValidateSet('commercial', 'usgov')][string] $Cloud = 'commercial',
+    [scriptblock] $GraphInvoker = $null
+  )
+  $addCapWarning = {
+    param([string] $Message)
+    $existing = @(Get-PropValue $Capabilities 'warnings' @() | Where-Object { $null -ne $_ })
+    $updated = @($existing + $Message)
+    if ($Capabilities -is [System.Collections.IDictionary]) {
+      $Capabilities['warnings'] = $updated
+    }
+    else {
+      $Capabilities | Add-Member -NotePropertyName 'warnings' -NotePropertyValue $updated -Force
+    }
+  }
+
+  $emptyResult = [pscustomobject]@{
+    Probed       = $false
+    Skipped      = $true
+    Monitors     = @()
+    Drifts       = @()
+    SnapshotJobs = @()
+  }
+
+  $exportMode = [string](Get-PropValue $Handoff 'exportMode' '')
+  if ($exportMode -eq 'public-redacted') {
+    & $addCapWarning "UTCM advisory: Loaded unpinned 'public-redacted' handoff in strictly read-only mode (for tenant-bound runs supply an external gitignored 'local-attach' handoff)."
+  }
+
+  $sov = [string](Get-PropValue $Handoff 'sovereignProfile' 'none')
+  $utcm = Get-PropValue $Handoff 'utcm' $null
+  $utcmMode = [string](Get-PropValue $utcm 'mode' 'disabled')
+  $vb = Get-PropValue $Handoff 'verificationBridge' $null
+  $evMode = [string](Get-PropValue $vb 'utcmEvidenceMode' 'none')
+
+  if ($Cloud -eq 'usgov' -or $sov -ne 'none' -or $utcmMode -eq 'disabled' -or $evMode -eq 'none') {
+    & $addCapWarning "UTCM advisory: Skipping UTCM probes (cloud='$Cloud', sovereignProfile='$sov', utcm.mode='$utcmMode', utcmEvidenceMode='$evMode')."
+    return $emptyResult
+  }
+
+  $entraP1 = Get-PropValue $Capabilities 'entraP1' $false
+  $entraP2 = Get-PropValue $Capabilities 'entraP2' $false
+  if ($entraP1 -ne $true -and $entraP2 -ne $true) {
+    & $addCapWarning "UTCM advisory: Skipping UTCM probes because Entra ID P1/P2 license capability is not confirmed (entraP1=$entraP1, entraP2=$entraP2)."
+    return $emptyResult
+  }
+
+  $tcmAppId = '03b07b79-c5bc-4b5e-9bfa-13acf4a99998'
+  try {
+    $spResp = @(Invoke-TenantHardeningGraph -Uri "/v1.0/servicePrincipals?`$filter=appId eq '$tcmAppId'&`$select=id,appId" -Method 'GET' -Mode 'audit' -GraphInvoker $GraphInvoker | Where-Object {
+        $null -ne $_ -and ([string](Get-PropValue $_ 'appId' '')).Trim().ToLowerInvariant() -eq $tcmAppId
+      })
+    if ($spResp.Count -eq 0) {
+      & $addCapWarning "UTCM advisory: Tenant Configuration Management service principal ($tcmAppId) is not provisioned in this tenant; skipping UTCM probes."
+      return $emptyResult
+    }
+  }
+  catch {
+    & $addCapWarning "UTCM advisory: Unable to verify TCM service principal ($tcmAppId) (failing open): $($_.Exception.Message)"
+  }
+
+  $monitors = @()
+  try {
+    $monitors = @(Invoke-TenantHardeningGraph -Uri '/v1.0/admin/configurationManagement/configurationMonitors' -Method 'GET' -Mode 'audit' -GraphInvoker $GraphInvoker | Where-Object { $null -ne $_ })
+  }
+  catch {
+    & $addCapWarning "UTCM advisory: Unable to read configurationMonitors (failing open): $($_.Exception.Message)"
+    return [pscustomobject]@{
+      Probed       = $true
+      Skipped      = $false
+      Monitors     = @()
+      Drifts       = @()
+      SnapshotJobs = @()
+    }
+  }
+
+  $drifts = @()
+  try {
+    $drifts = @(Invoke-TenantHardeningGraph -Uri '/v1.0/admin/configurationManagement/configurationDrifts' -Method 'GET' -Mode 'audit' -GraphInvoker $GraphInvoker | Where-Object { $null -ne $_ })
+  }
+  catch {
+    & $addCapWarning "UTCM advisory: Unable to read configurationDrifts (failing open): $($_.Exception.Message)"
+  }
+
+  $snapshotJobs = @()
+  $snapCfg = Get-PropValue $utcm 'snapshot' $null
+  $snapEnabled = (Get-PropValue $snapCfg 'enabled' $false) -eq $true
+  if ($evMode -eq 'snapshot-compare' -and $snapEnabled) {
+    try {
+      $snapshotJobs = @(Invoke-TenantHardeningGraph -Uri '/v1.0/admin/configurationManagement/configurationSnapshotJobs' -Method 'GET' -Mode 'audit' -GraphInvoker $GraphInvoker | Where-Object { $null -ne $_ })
+    }
+    catch {
+      & $addCapWarning "UTCM advisory: Unable to read configurationSnapshotJobs (failing open): $($_.Exception.Message)"
+    }
+  }
+
+  & $addCapWarning "UTCM advisory: Read $($monitors.Count) monitor(s), $($drifts.Count) drift(s), $($snapshotJobs.Count) snapshot job(s) in read-only mode."
+  return [pscustomobject]@{
+    Probed       = $true
+    Skipped      = $false
+    Monitors     = $monitors
+    Drifts       = $drifts
+    SnapshotJobs = $snapshotJobs
+  }
+}
+
 Export-ModuleMember -Function @(
   'Resolve-TenantLicenseCapabilities',
   'Test-TenantHardeningPreflight',
@@ -3938,5 +4452,7 @@ Export-ModuleMember -Function @(
   'ConvertTo-SafeMarkdownText',
   'Remove-HiddenBidiChars',
   'Format-ODataStringLiteral',
-  'Export-TenantHardeningArtifacts'
+  'Export-TenantHardeningArtifacts',
+  'Import-AvdGreenfieldHandoff',
+  'Invoke-TenantHardeningUtcmProbe'
 )

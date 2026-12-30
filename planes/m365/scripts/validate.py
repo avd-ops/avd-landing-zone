@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import stat
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -13,11 +16,14 @@ from typing import Any
 from jsonschema import Draft202012Validator, SchemaError
 
 ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = ROOT.parent.parent
 SCHEMA_PATH = ROOT / "contracts" / "m365-manifest.schema.json"
 HARDENING_SCHEMA_PATH = ROOT / "contracts" / "m365-hardening-baseline.schema.json"
 CLOUD_ENV_PATH = ROOT / "contracts" / "cloud-environments.json"
 DEFAULT_BASELINE_PATH = ROOT / "baselines" / "vdi-workplace-baseline.json"
 HARDENING_BASELINE_PATH = ROOT / "baselines" / "tenant-hardening-baseline.json"
+HANDOFF_SCHEMA_PATH = REPO_ROOT / "contracts" / "schemas" / "m365-greenfield-handoff.schema.json"
+EMPTY_GUID = "00000000-0000-0000-0000-000000000000"
 
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 ALLOWED_DOMAINS = ("example.com", "contoso.com", "users.noreply.github.com")
@@ -327,7 +333,154 @@ def validate_m365_manifest(manifest_path: Path, schema: dict[str, Any], errors: 
         errors.append(f"{label}: 'sharePointSuffix' must be '.sharepoint.com' when cloud is 'commercial' (got {sp_suffix!r})")
 
 
-def run_validation(manifest_paths: list[Path] | None = None, baseline_path: Path | None = None) -> list[str]:
+def _path_has_reparse_point(path: Path) -> bool:
+    """Return True if path or any existing ancestor traverses a symlink, junction, or reparse point."""
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
+    is_junction = getattr(os.path, "isjunction", None)
+    cur = Path(os.path.abspath(path))
+    while True:
+        if cur.exists() or cur.is_symlink():
+            if cur.is_symlink():
+                return True
+            if callable(is_junction) and is_junction(cur):
+                return True
+            try:
+                st = cur.lstat()
+            except OSError:
+                return True
+            if getattr(st, "st_file_attributes", 0) & reparse_flag:
+                return True
+        parent = cur.parent
+        if parent == cur:
+            break
+        cur = parent
+    return False
+
+
+def _collect_handoff_property_tokens(value: Any, tokens: list[str]) -> None:
+    """Collect property names and scalar strings from baselineResources[].properties[] values."""
+    if isinstance(value, str):
+        tokens.append(value)
+    elif isinstance(value, list):
+        for item in value:
+            if isinstance(item, str):
+                tokens.append(item)
+            elif isinstance(item, dict):
+                name = item.get("name")
+                if isinstance(name, str):
+                    tokens.append(name)
+                _collect_handoff_property_tokens(item.get("value"), tokens)
+
+
+def validate_greenfield_handoff(
+    data: Any,
+    label: str,
+    schema: dict[str, Any],
+    errors: list[str],
+    *,
+    handoff_path: Path | None = None,
+    repo_root: Path = REPO_ROOT,
+) -> None:
+    """Validate an m365-greenfield-handoff/v1 payload against schema and semantic rules (a)-(d)."""
+    validator = Draft202012Validator(schema)
+    for err in sorted(validator.iter_errors(data), key=lambda e: list(e.absolute_path)):
+        path = ".".join(str(p) for p in err.absolute_path) or "$"
+        errors.append(f"{label}: schema validation failed at '{path}': {err.message}")
+
+    if not isinstance(data, dict):
+        return
+
+    utcm = data.get("utcm")
+    if isinstance(utcm, dict):
+        api_version = utcm.get("apiVersion")
+        monitor = utcm.get("monitor")
+        if isinstance(monitor, dict):
+            baseline = monitor.get("baseline")
+            if isinstance(baseline, dict):
+                resources = baseline.get("baselineResources")
+                # Rule (a): capabilityTier == "beta-monitor" requires utcm.apiVersion == "beta"
+                if isinstance(resources, list):
+                    for idx, res in enumerate(resources):
+                        if (
+                            isinstance(res, dict)
+                            and res.get("capabilityTier") == "beta-monitor"
+                            and api_version != "beta"
+                        ):
+                            errors.append(
+                                f"{label}: baselineResources[{idx}] capabilityTier 'beta-monitor' requires utcm.apiVersion == 'beta'"
+                            )
+
+                # Rule (b): monitorOnly with inline baseline requires 4 * len(baselineResources) <= dailyResourceCount <= 800
+                if utcm.get("mode") == "monitorOnly" and isinstance(resources, list):
+                    daily_count = monitor.get("dailyResourceCount")
+                    if isinstance(daily_count, int) and not isinstance(daily_count, bool):
+                        min_required = 4 * len(resources)
+                        if daily_count < min_required or daily_count > 800:
+                            errors.append(
+                                f"{label}: utcm.monitor.dailyResourceCount ({daily_count}) must be between {min_required} (4 * {len(resources)} baselineResources) and 800"
+                            )
+
+                # Rule (d): every baseline.parameters[].displayName must be referenced by at least one baselineResources[].properties[]
+                parameters = baseline.get("parameters")
+                if isinstance(parameters, list) and parameters:
+                    tokens: list[str] = []
+                    if isinstance(resources, list):
+                        for res in resources:
+                            if isinstance(res, dict):
+                                for prop in res.get("properties", []):
+                                    if isinstance(prop, dict):
+                                        pname = prop.get("name")
+                                        if isinstance(pname, str):
+                                            tokens.append(pname)
+                                        _collect_handoff_property_tokens(prop.get("value"), tokens)
+                    for pidx, param in enumerate(parameters):
+                        if isinstance(param, dict):
+                            dname = param.get("displayName")
+                            if isinstance(dname, str) and dname and not any(dname in tok for tok in tokens):
+                                errors.append(
+                                    f"{label}: baseline.parameters[{pidx}] displayName '{dname}' must be referenced by at least one baselineResources property"
+                                )
+
+    # Rule (c): local-attach tenant binding, non-empty GUID, reparse-point check, and repo gitignore guard
+    if handoff_path is not None and _path_has_reparse_point(handoff_path):
+        errors.append(f"{label}: symlink or reparse point is forbidden at '{handoff_path}'")
+        return
+
+    if data.get("exportMode") == "local-attach":
+        upstream = data.get("upstreamContracts")
+        bridge = data.get("verificationBridge")
+        u_tid = upstream.get("tenantId") if isinstance(upstream, dict) else None
+        v_tid = bridge.get("tenantId") if isinstance(bridge, dict) else None
+        if isinstance(u_tid, str) and isinstance(v_tid, str):
+            if u_tid.lower() == EMPTY_GUID or v_tid.lower() == EMPTY_GUID:
+                errors.append(f"{label}: local-attach tenantId must not be all-zero '{EMPTY_GUID}'")
+            elif u_tid.lower() != v_tid.lower():
+                errors.append(
+                    f"{label}: local-attach upstreamContracts.tenantId ({u_tid}) must match verificationBridge.tenantId ({v_tid})"
+                )
+
+        if handoff_path is not None:
+            resolved_handoff = handoff_path.resolve()
+            resolved_repo = repo_root.resolve()
+            if resolved_handoff.is_relative_to(resolved_repo):
+                rel_posix = resolved_handoff.relative_to(resolved_repo).as_posix()
+                proc = subprocess.run(
+                    ["git", "-C", str(resolved_repo), "check-ignore", "-q", "--", rel_posix],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    errors.append(
+                        f"{label}: local-attach handoff inside repository ('{rel_posix}') must be gitignored (e.g. *local-attach*.json)"
+                    )
+
+
+def run_validation(
+    manifest_paths: list[Path] | None = None,
+    baseline_path: Path | None = None,
+    handoff_paths: list[Path] | None = None,
+) -> list[str]:
     """Run repository and manifest validations and return a list of error strings."""
     errors: list[str] = []
 
@@ -412,6 +565,64 @@ def run_validation(manifest_paths: list[Path] | None = None, baseline_path: Path
         for mp in manifest_paths:
             validate_m365_manifest(mp, schema_data, errors)
 
+    handoff_schema_data: dict[str, Any] | None = None
+    if HANDOFF_SCHEMA_PATH.is_file():
+        try:
+            handoff_schema_data = json.loads(HANDOFF_SCHEMA_PATH.read_text(encoding="utf-8"))
+            Draft202012Validator.check_schema(handoff_schema_data)
+        except (OSError, json.JSONDecodeError, SchemaError) as exc:
+            errors.append(f"contracts/schemas/m365-greenfield-handoff.schema.json: invalid schema: {exc}")
+            handoff_schema_data = None
+
+        if handoff_schema_data is not None:
+            examples_dir = REPO_ROOT / "contracts" / "examples"
+            if examples_dir.is_dir():
+                for example_path in sorted(examples_dir.glob("m365-greenfield-handoff.*.example.json")):
+                    rel_label = example_path.relative_to(REPO_ROOT).as_posix()
+                    try:
+                        raw = example_path.read_text(encoding="utf-8")
+                        check_text_leaks(raw, rel_label, errors)
+                        ex_data = json.loads(raw)
+                    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                        errors.append(f"{rel_label}: invalid JSON: {exc}")
+                    else:
+                        validate_greenfield_handoff(
+                            ex_data,
+                            rel_label,
+                            handoff_schema_data,
+                            errors,
+                            handoff_path=example_path,
+                            repo_root=REPO_ROOT,
+                        )
+
+    if handoff_paths:
+        if handoff_schema_data is None:
+            errors.append("contracts/schemas/m365-greenfield-handoff.schema.json: missing or invalid schema for --handoff")
+        else:
+            for hp in handoff_paths:
+                label = str(hp)
+                if _path_has_reparse_point(hp):
+                    errors.append(f"{label}: symlink or reparse point is forbidden")
+                    continue
+                if not hp.is_file():
+                    errors.append(f"{label}: handoff file does not exist")
+                    continue
+                try:
+                    raw = hp.read_text(encoding="utf-8")
+                    check_text_leaks(raw, label, errors)
+                    h_data = json.loads(raw)
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    errors.append(f"{label}: invalid JSON: {exc}")
+                else:
+                    validate_greenfield_handoff(
+                        h_data,
+                        label,
+                        handoff_schema_data,
+                        errors,
+                        handoff_path=hp,
+                        repo_root=REPO_ROOT,
+                    )
+
     return errors
 
 
@@ -427,11 +638,22 @@ def main(argv: list[str] | None = None) -> int:
         "--baseline",
         help="Optional path to a workplace baseline JSON file to validate",
     )
+    parser.add_argument(
+        "--handoff",
+        action="append",
+        default=[],
+        help="Optional path to an m365-greenfield-handoff/v1 JSON file to validate",
+    )
     args = parser.parse_args(argv)
 
     manifest_paths = [Path(p) for p in args.manifest]
     baseline_path = Path(args.baseline) if args.baseline else None
-    errors = run_validation(manifest_paths=manifest_paths, baseline_path=baseline_path)
+    handoff_paths = [Path(p) for p in args.handoff]
+    errors = run_validation(
+        manifest_paths=manifest_paths,
+        baseline_path=baseline_path,
+        handoff_paths=handoff_paths,
+    )
 
     if errors:
         for err in errors:

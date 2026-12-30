@@ -2096,3 +2096,525 @@ Describe 'Real-Run Audit Bug Regressions' {
     $bItar.State.teamsMeetingPolicy.AllowAnonymousUsersToJoinMeeting | Should -BeFalse
   }
 }
+
+# =====================================================================
+# 10. Greenfield M365 Handoff UTCM Bridge (-HandoffPath)
+# =====================================================================
+Describe 'Greenfield M365 Handoff UTCM Bridge (-HandoffPath)' {
+  BeforeAll {
+    function script:New-TestGreenfieldHandoff {
+      param(
+        [string] $ExportMode = 'public-redacted',
+        [string] $Cloud = 'commercial',
+        [string] $SovereignProfile = 'none',
+        [string] $Posture = 'standard',
+        [string] $UtcmMode = 'monitorOnly',
+        [string] $UtcmEvidenceMode = 'snapshot-compare',
+        [bool] $SnapshotEnabled = $true,
+        [string] $UpstreamTenantId = '<tenant-id>',
+        [string] $BridgeTenantId = '<tenant-id>',
+        [bool] $ExecutionEligible = $true
+      )
+      $redStatus = if ($ExportMode -eq 'local-attach') { 'local-unredacted' } else { 'public-redacted' }
+      return [ordered]@{
+        schema                    = 'm365-greenfield-handoff/v1'
+        contractVersion           = 1
+        exportMode                = $ExportMode
+        cloud                     = $Cloud
+        sovereignProfile          = $SovereignProfile
+        posture                   = $Posture
+        environment               = 'prod'
+        redactionStatus           = $redStatus
+        writtenCostEstimateDigest = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+        billingDisclosures        = @(
+          [ordered]@{
+            id            = 'entra-p1-p2-utcm-licensing'
+            area          = 'Entra ID P1/P2 (UTCM)'
+            pricingStatus = 'unknown'
+            note          = 'UTCM monitoring and snapshots require Entra ID P1 or P2 (not Entra Free).'
+          }
+        )
+        teardownDisclosures       = @(
+          [ordered]@{
+            id     = 'utcm-monitor-quota-slot'
+            item   = 'UTCM monitor quota slot'
+            detail = 'Delete unused configurationMonitors to preserve the 30-monitor tenant quota.'
+          }
+        )
+        upstreamContracts         = [ordered]@{
+          cloudEnvironmentsSchema = 'avd-cloud-environments/v1'
+          entraManifestSchema     = 'avd-ops-entra-manifest/v1'
+          tenantId                = $UpstreamTenantId
+        }
+        utcm                      = [ordered]@{
+          mode              = $UtcmMode
+          apiVersion        = 'v1.0'
+          authModel         = 'service-principal-monitoring'
+          servicePrincipals = [ordered]@{
+            tcmAppId               = '03b07b79-c5bc-4b5e-9bfa-13acf4a99998'
+            m365AdminServicesAppId = '6b91db1b-f05b-405a-a0b2-e3f60b28d645'
+          }
+          monitor           = [ordered]@{
+            displayName        = 'avdlz-prod'
+            runFrequencyHours  = 6
+            dailyResourceCount = $(if ($UtcmMode -eq 'disabled') { 0 } else { 4 })
+            quotas             = [ordered]@{ maxMonitorsPerTenant = 30; maxDailyResourcesPerTenant = 800 }
+            baseline           = [ordered]@{
+              displayName       = 'avdlz-v1'
+              description       = 'Read-only v1.0 baseline'
+              parameters        = @()
+              baselineResources = @(
+                if ($UtcmMode -ne 'disabled') {
+                  [ordered]@{
+                    displayName    = 'Entra Auth'
+                    resourceType   = 'microsoft.entra.authorizationpolicy'
+                    capabilityTier = 'v1.0-monitor'
+                    controlId      = 'ENTRA-01'
+                    properties     = @([ordered]@{ name = 'defaultUserRolePermissions'; value = @([ordered]@{ name = 'allowedToCreateApps'; value = $false }) })
+                  }
+                }
+              )
+            }
+          }
+          snapshot          = [ordered]@{
+            enabled           = $SnapshotEnabled
+            monthlyQuotaLimit = 20000
+            resources         = $(if ($SnapshotEnabled) { @('microsoft.entra.authorizationpolicy') } else { @() })
+          }
+        }
+        nativeControlPlanes       = [ordered]@{
+          entra         = [ordered]@{ baselinePath = 'planes/entra/baselines/tenant-hardening-baseline.json'; conditionalAccessDefaultState = 'enabledForReportingButNotEnforced'; breakGlassCountMin = 2 }
+          intune        = [ordered]@{ baselinePath = 'planes/intune/baselines/tenant-hardening-baseline.json'; assignmentFilterProfiles = @('avd-multisession') }
+          m365          = [ordered]@{ workplaceBaselinePath = 'planes/m365/baselines/vdi-workplace-baseline.json'; hardeningBaselinePath = 'planes/m365/baselines/tenant-hardening-baseline.json'; excludedSyncExtensions = @('pst', 'ost'); teamsVdiMode = 'WebRtc' }
+          powerPlatform = [ordered]@{ dlpBaselinePath = 'planes/power-platform/dlp/avd-dlp-baseline.json'; enterprisePoliciesModule = 'Microsoft.PowerPlatform.EnterprisePolicies' }
+        }
+        externalByoHandoffs       = [ordered]@{
+          microsoft365Dsc = [ordered]@{
+            mode                = 'external-byo-stopgap'
+            embeddedCode        = $false
+            generatorIncluded   = $false
+            applicableCases     = @('non-utcm-workloads-apply')
+            telemetryOptOutCmdlet = 'Set-M365DSCTelemetryOption -Enabled $False'
+            caveats             = @('WinPS 5.1 WMI LCM.', 'Opt out telemetry.', 'Check E5/MDO P2.')
+          }
+        }
+        verificationBridge        = [ordered]@{
+          script            = 'scripts/security/Invoke-AvdTenantHardening.ps1'
+          defaultMode       = 'audit'
+          posture           = $Posture
+          cloud             = $Cloud
+          executionEligible = $ExecutionEligible
+          utcmEvidenceMode  = $UtcmEvidenceMode
+          tenantId          = $BridgeTenantId
+          controlMapping    = @(
+            [ordered]@{ controlId = 'ENTRA-01'; nativeTier = 'TierB'; utcmMonitorSupport = 'v1.0'; fallbackPath = 'invoke-avd-tenant-hardening' }
+          )
+        }
+      }
+    }
+
+    function script:Write-TestJsonFile {
+      param(
+        [Parameter(Mandatory)][string] $Path,
+        [Parameter(Mandatory)] $Value
+      )
+      $dir = Split-Path -Parent $Path
+      if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+      }
+      $json = $Value | ConvertTo-Json -Depth 25
+      [System.IO.File]::WriteAllText($Path, $json, [System.Text.UTF8Encoding]::new($false))
+    }
+
+    $tidCtx = $script:testTenantId
+    $subCtx = $script:testSubId
+    Set-Item -Path function:global:Get-MgContext -Value ({
+      [pscustomobject]@{ TenantId = $tidCtx; Environment = 'Global'; AuthType = 'Delegated'; Account = 'operator@example.com' }
+    }.GetNewClosure())
+    Set-Item -Path function:global:Get-AzContext -Value ({
+      [pscustomobject]@{
+        Environment  = [pscustomobject]@{ Name = 'AzureCloud' }
+        Tenant       = [pscustomobject]@{ Id = $tidCtx }
+        Subscription = [pscustomobject]@{ Id = $subCtx }
+        Account      = [pscustomobject]@{ Type = 'User'; Id = 'operator@example.com' }
+      }
+    }.GetNewClosure())
+  }
+  AfterAll {
+    Remove-Item function:global:Get-MgContext, function:global:Get-AzContext -ErrorAction SilentlyContinue
+  }
+
+  It '1. bridges commercial UTCM monitors, drifts, and configurationSnapshotJobs into advisory warnings without schema changes or mutations' {
+    $b = New-StatefulMockBackend -Compliant
+    $b.State.authorizationPolicy.defaultUserRolePermissions.allowedToCreateApps = $true
+    $inner = $b.GraphInvoker
+    $utcmCalls = [System.Collections.Generic.List[object]]::new()
+    $wrappedInv = {
+      param($M, $U, $B)
+      if ($U -match '03b07b79-c5bc-4b5e-9bfa-13acf4a99998') {
+        $utcmCalls.Add([pscustomobject]@{ Method = $M; Uri = $U })
+        return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'sp-tcm-1'; appId = '03b07b79-c5bc-4b5e-9bfa-13acf4a99998' }) }
+      }
+      if ($U -match '^/?v1\.0/admin/configurationManagement/configurationMonitors') {
+        $utcmCalls.Add([pscustomobject]@{ Method = $M; Uri = $U })
+        return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'mon-1'; displayName = 'avdlz-prod'; mode = 'monitorOnly' }) }
+      }
+      if ($U -match '^/?v1\.0/admin/configurationManagement/configurationDrifts') {
+        $utcmCalls.Add([pscustomobject]@{ Method = $M; Uri = $U })
+        return [pscustomobject]@{
+          value = @(
+            [pscustomobject]@{
+              id                          = 'drift-1'
+              resourceType                = 'microsoft.entra.authorizationpolicy'
+              baselineResourceDisplayName = 'Entra Auth'
+              status                      = 'active'
+              driftedProperties           = @(
+                [pscustomobject]@{ propertyName = 'defaultUserRolePermissions.allowedToCreateApps'; currentValue = $true; desiredValue = $false }
+              )
+            }
+          )
+        }
+      }
+      if ($U -match '^/?v1\.0/admin/configurationManagement/configurationSnapshotJobs') {
+        $utcmCalls.Add([pscustomobject]@{ Method = $M; Uri = $U })
+        return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'job-1'; status = 'succeeded' }) }
+      }
+      if ($U -match 'configurationManagement/configurationSnapshots') {
+        throw 'Must query configurationSnapshotJobs, not configurationSnapshots!'
+      }
+      return (& $inner $M $U $B)
+    }.GetNewClosure()
+
+    $handoffPath = Join-Path $TestDrive 'handoff-comm.json'
+    Write-TestJsonFile -Path $handoffPath -Value (New-TestGreenfieldHandoff)
+
+    $outDir = Join-Path $TestDrive 'utcm-comm-out'
+    $snapDir = Join-Path $TestDrive 'utcm-comm-snap'
+    $res = & $script:hardeningScript `
+      -Domains @('entra') -ControlIds @('ENTRA-01') `
+      -HandoffPath $handoffPath `
+      -OutputDir $outDir -SnapshotPath $snapDir `
+      -GraphInvoker $wrappedInv
+
+    $entra01 = $res.Report.controls | Where-Object controlId -eq 'ENTRA-01'
+    $entra01.status | Should -Be 'Drift'
+    ($entra01.details -join ' ') | Should -Match 'UTCM advisory drift'
+    ($entra01.warnings -join ' ') | Should -Match 'allowedToCreateApps'
+    ($res.Capabilities.warnings -join ' ') | Should -Match 'UTCM advisory: Read 1 monitor\(s\), 1 drift\(s\), 1 snapshot job\(s\)'
+    @($utcmCalls | Where-Object { $_.Uri -match 'configurationSnapshotJobs' }).Count | Should -Be 1
+    @($b.Calls | Where-Object { $_.Method -ne 'GET' }).Count | Should -Be 0
+    Assert-MatchesJsonSchema -JsonPath (Join-Path $outDir 'scorecard.json') -SchemaPath $script:reportSchemaPath
+  }
+
+  It '2. sanitizes bidi chars, Markdown injection, secrets, and tenant identifiers in UTCM drift strings before export' {
+    $b = New-StatefulMockBackend -Compliant
+    $inner = $b.GraphInvoker
+    $dirtyDriftValue = "Evil`u{202E} [link](https://bad.example) client_secret=SuperSecret123 corp.private-tenant.example 11111111-1111-1111-1111-111111111111"
+    $wrappedInv = {
+      param($M, $U, $B)
+      if ($U -match '03b07b79-c5bc-4b5e-9bfa-13acf4a99998') {
+        return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'sp-tcm-1'; appId = '03b07b79-c5bc-4b5e-9bfa-13acf4a99998' }) }
+      }
+      if ($U -match '^/?v1\.0/admin/configurationManagement/configurationMonitors') {
+        return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'mon-1' }) }
+      }
+      if ($U -match '^/?v1\.0/admin/configurationManagement/configurationDrifts') {
+        return [pscustomobject]@{
+          value = @(
+            [pscustomobject]@{
+              id                          = 'drift-inj'
+              resourceType                = 'microsoft.entra.authorizationpolicy'
+              baselineResourceDisplayName = "Auth`u{202E}Policy"
+              status                      = 'active'
+              driftedProperties           = @(
+                [pscustomobject]@{ propertyName = 'testProp'; currentValue = $dirtyDriftValue; desiredValue = 'safe' }
+              )
+            }
+          )
+        }
+      }
+      return (& $inner $M $U $B)
+    }.GetNewClosure()
+
+    $handoffPath = Join-Path $TestDrive 'handoff-inj.json'
+    Write-TestJsonFile -Path $handoffPath -Value (New-TestGreenfieldHandoff -UtcmEvidenceMode 'read-only-monitor-drift' -SnapshotEnabled $false)
+
+    $outDir = Join-Path $TestDrive 'utcm-inj-out'
+    $snapDir = Join-Path $TestDrive 'utcm-inj-snap'
+    $res = & $script:hardeningScript `
+      -Domains @('entra') -ControlIds @('ENTRA-01') `
+      -HandoffPath $handoffPath `
+      -OutputDir $outDir -SnapshotPath $snapDir `
+      -GraphInvoker $wrappedInv
+
+    $entra01 = $res.Report.controls | Where-Object controlId -eq 'ENTRA-01'
+    $entra01.status | Should -Be 'Compliant'
+    $jsonRaw = Get-Content -LiteralPath (Join-Path $outDir 'scorecard.json') -Raw
+    $mdRaw = Get-Content -LiteralPath (Join-Path $outDir 'scorecard.md') -Raw
+    foreach ($content in @($jsonRaw, $mdRaw)) {
+      $content | Should -Not -Match '[\u202E]'
+      $content | Should -Not -Match 'SuperSecret123'
+      $content | Should -Not -Match 'corp\.private-tenant\.example'
+      $content | Should -Not -Match 'bad\.example'
+      $content | Should -Not -Match '11111111-1111-1111-1111-111111111111'
+      $content | Should -Not -Match '(?<!\\)\[link\]'
+    }
+    $jsonRaw | Should -Match '<secret>'
+    Assert-MatchesJsonSchema -JsonPath (Join-Path $outDir 'scorecard.json') -SchemaPath $script:reportSchemaPath
+  }
+
+  It '3. fails open with advisory warnings on missing TCM SPN and HTTP 403 on UTCM endpoints' {
+    $handoffPath = Join-Path $TestDrive 'handoff-failopen.json'
+    Write-TestJsonFile -Path $handoffPath -Value (New-TestGreenfieldHandoff)
+
+    # Case A: TCM SPN missing (servicePrincipals returns empty).
+    $bMissing = New-StatefulMockBackend -Compliant
+    $innerMissing = $bMissing.GraphInvoker
+    $invMissing = {
+      param($M, $U, $B)
+      if ($U -match '03b07b79-c5bc-4b5e-9bfa-13acf4a99998') { return [pscustomobject]@{ value = @() } }
+      if ($U -match 'configurationManagement') { throw 'Must not call UTCM endpoints when TCM SPN is absent!' }
+      return (& $innerMissing $M $U $B)
+    }.GetNewClosure()
+    $resMissing = & $script:hardeningScript `
+      -Domains @('entra') -ControlIds @('ENTRA-01') `
+      -HandoffPath $handoffPath `
+      -OutputDir (Join-Path $TestDrive 'utcm-no-spn-out') -SnapshotPath (Join-Path $TestDrive 'utcm-no-spn-snap') `
+      -GraphInvoker $invMissing
+    ($resMissing.Report.controls | Where-Object controlId -eq 'ENTRA-01').status | Should -Be 'Compliant'
+    ($resMissing.Capabilities.warnings -join ' ') | Should -Match '03b07b79-c5bc-4b5e-9bfa-13acf4a99998.*not provisioned'
+
+    # Case B: HTTP 403 Forbidden on UTCM endpoints.
+    $b403 = New-StatefulMockBackend -Compliant
+    $inner403 = $b403.GraphInvoker
+    $inv403 = {
+      param($M, $U, $B)
+      if ($U -match '03b07b79-c5bc-4b5e-9bfa-13acf4a99998') {
+        return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'sp-tcm-1'; appId = '03b07b79-c5bc-4b5e-9bfa-13acf4a99998' }) }
+      }
+      if ($U -match 'configurationManagement') {
+        throw '403 Forbidden: Authorization_RequestDenied'
+      }
+      return (& $inner403 $M $U $B)
+    }.GetNewClosure()
+    $res403 = & $script:hardeningScript `
+      -Domains @('entra') -ControlIds @('ENTRA-01') `
+      -HandoffPath $handoffPath `
+      -OutputDir (Join-Path $TestDrive 'utcm-403-out') -SnapshotPath (Join-Path $TestDrive 'utcm-403-snap') `
+      -GraphInvoker $inv403
+    ($res403.Report.controls | Where-Object controlId -eq 'ENTRA-01').status | Should -Be 'Compliant'
+    ($res403.Capabilities.warnings -join ' ') | Should -Match '403 Forbidden'
+  }
+
+  It '4. skips UTCM endpoints cleanly with advisory warning when -EntraTier free' {
+    $b = New-StatefulMockBackend -Compliant
+    $inner = $b.GraphInvoker
+    $inv = {
+      param($M, $U, $B)
+      if ($U -match 'configurationManagement|03b07b79-c5bc-4b5e-9bfa-13acf4a99998') {
+        throw 'UTCM endpoints must not be queried on Entra Free!'
+      }
+      return (& $inner $M $U $B)
+    }.GetNewClosure()
+
+    $handoffPath = Join-Path $TestDrive 'handoff-free.json'
+    Write-TestJsonFile -Path $handoffPath -Value (New-TestGreenfieldHandoff)
+
+    $res = & $script:hardeningScript `
+      -Domains @('entra') -ControlIds @('ENTRA-01') -EntraTier 'free' `
+      -HandoffPath $handoffPath `
+      -OutputDir (Join-Path $TestDrive 'utcm-free-out') -SnapshotPath (Join-Path $TestDrive 'utcm-free-snap') `
+      -GraphInvoker $inv
+
+    ($res.Report.controls | Where-Object controlId -eq 'ENTRA-01').status | Should -Be 'Compliant'
+    ($res.Capabilities.warnings -join ' ') | Should -Match 'Entra ID P1/P2'
+  }
+
+  It '5. skips UTCM endpoints cleanly in usgov cloud' {
+    $b = New-StatefulMockBackend -Compliant -Cloud 'usgov'
+    $inner = $b.GraphInvoker
+    $inv = {
+      param($M, $U, $B)
+      if ($U -match 'configurationManagement|03b07b79-c5bc-4b5e-9bfa-13acf4a99998') {
+        throw 'UTCM endpoints must not be queried in usgov!'
+      }
+      return (& $inner $M $U $B)
+    }.GetNewClosure()
+
+    $handoffPath = Join-Path $TestDrive 'handoff-usgov.json'
+    Write-TestJsonFile -Path $handoffPath -Value (New-TestGreenfieldHandoff -Cloud 'usgov' -SovereignProfile 'gcch-l4' -Posture 'itar-cui' -UtcmMode 'disabled' -UtcmEvidenceMode 'none' -SnapshotEnabled $false)
+
+    $tidGov = $script:testTenantId
+    Set-Item -Path function:global:Get-MgContext -Value ({
+      [pscustomobject]@{ TenantId = $tidGov; Environment = 'USGov'; AuthType = 'Delegated'; Account = 'operator@example.com' }
+    }.GetNewClosure())
+    try {
+      $res = & $script:hardeningScript `
+        -Cloud 'usgov' -Posture 'itar-cui' -Domains @('entra') -ControlIds @('ENTRA-01') `
+        -HandoffPath $handoffPath `
+        -OutputDir (Join-Path $TestDrive 'utcm-gov-out') -SnapshotPath (Join-Path $TestDrive 'utcm-gov-snap') `
+        -GraphInvoker $inv
+      ($res.Report.controls | Where-Object controlId -eq 'ENTRA-01').status | Should -Be 'Compliant'
+      ($res.Capabilities.warnings -join ' ') | Should -Match "Skipping UTCM probes.*cloud='usgov'"
+    }
+    finally {
+      $tidReset = $script:testTenantId
+      Set-Item -Path function:global:Get-MgContext -Value ({
+        [pscustomobject]@{ TenantId = $tidReset; Environment = 'Global'; AuthType = 'Delegated'; Account = 'operator@example.com' }
+      }.GetNewClosure())
+    }
+  }
+
+  It '6. fails closed on -Apply and -Apply -WhatIf when handoff is public-redacted' {
+    $b = New-StatefulMockBackend
+    $handoffPath = Join-Path $TestDrive 'handoff-pub-apply.json'
+    Write-TestJsonFile -Path $handoffPath -Value (New-TestGreenfieldHandoff)
+
+    {
+      & $script:hardeningScript `
+        -Apply -ExpectedTenantId $script:testTenantId `
+        -Domains @('entra') -ControlIds @('ENTRA-08') `
+        -HandoffPath $handoffPath `
+        -OutputDir (Join-Path $TestDrive 'utcm-pub-apply-out') -SnapshotPath (Join-Path $TestDrive 'utcm-pub-apply-snap') `
+        -GraphInvoker $b.GraphInvoker -Confirm:$false
+    } | Should -Throw "*public-redacted*"
+
+    {
+      & $script:hardeningScript `
+        -Apply -WhatIf -ExpectedTenantId $script:testTenantId `
+        -Domains @('entra') -ControlIds @('ENTRA-08') `
+        -HandoffPath $handoffPath `
+        -OutputDir (Join-Path $TestDrive 'utcm-pub-wi-out') -SnapshotPath (Join-Path $TestDrive 'utcm-pub-wi-snap') `
+        -GraphInvoker $b.GraphInvoker
+    } | Should -Throw "*public-redacted*"
+
+    @($b.Calls | Where-Object { $_.Method -ne 'GET' }).Count | Should -Be 0
+  }
+
+  It '7. fails closed on tenant ID mismatch and all-zero tenantId' {
+    $zeroGuid = '00000000-0000-0000-0000-000000000000'
+    $laMismatchPath = Join-Path $TestDrive 'ext-mismatch-local-attach.json'
+    Write-TestJsonFile -Path $laMismatchPath -Value (New-TestGreenfieldHandoff -ExportMode 'local-attach' -UpstreamTenantId '11111111-1111-1111-1111-111111111111' -BridgeTenantId '22222222-2222-2222-2222-222222222222')
+    { Import-AvdGreenfieldHandoff -HandoffPath $laMismatchPath -GraphTenantId '11111111-1111-1111-1111-111111111111' } | Should -Throw '*tenant mismatch*'
+
+    $laGoodPath = Join-Path $TestDrive 'ext-good-local-attach.json'
+    Write-TestJsonFile -Path $laGoodPath -Value (New-TestGreenfieldHandoff -ExportMode 'local-attach' -UpstreamTenantId '11111111-1111-1111-1111-111111111111' -BridgeTenantId '11111111-1111-1111-1111-111111111111')
+    { Import-AvdGreenfieldHandoff -HandoffPath $laGoodPath -GraphTenantId '22222222-2222-2222-2222-222222222222' } | Should -Throw '*signed-in Graph tenant*'
+    { Import-AvdGreenfieldHandoff -HandoffPath $laGoodPath -GraphTenantId '11111111-1111-1111-1111-111111111111' -ExpectedTenantId '22222222-2222-2222-2222-222222222222' } | Should -Throw '*-ExpectedTenantId*'
+
+    $laZeroPath = Join-Path $TestDrive 'ext-zero-local-attach.json'
+    Write-TestJsonFile -Path $laZeroPath -Value (New-TestGreenfieldHandoff -ExportMode 'local-attach' -UpstreamTenantId $zeroGuid -BridgeTenantId $zeroGuid)
+    { Import-AvdGreenfieldHandoff -HandoffPath $laZeroPath } | Should -Throw '*all-zero*'
+    { Import-AvdGreenfieldHandoff -HandoffPath $laGoodPath -GraphTenantId $zeroGuid } | Should -Throw '*all-zero*'
+    { Import-AvdGreenfieldHandoff -HandoffPath $laGoodPath -ExpectedTenantId $zeroGuid } | Should -Throw '*all-zero*'
+  }
+
+  It '8. fails closed on reparse-point path and unignored git tree for local-attach' {
+    # Reparse-point check (NTFS Junction on Windows, SymbolicLink on POSIX).
+    $realDir = Join-Path $TestDrive 'reparse-real'
+    $linkDir = Join-Path $TestDrive 'reparse-link'
+    New-Item -ItemType Directory -Path $realDir -Force | Out-Null
+    $realFile = Join-Path $realDir 'ext-local-attach.json'
+    Write-TestJsonFile -Path $realFile -Value (New-TestGreenfieldHandoff -ExportMode 'local-attach' -UpstreamTenantId '11111111-1111-1111-1111-111111111111' -BridgeTenantId '11111111-1111-1111-1111-111111111111')
+    $linkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+    New-Item -ItemType $linkType -Path $linkDir -Target $realDir | Out-Null
+    $linkFile = Join-Path $linkDir 'ext-local-attach.json'
+    { Import-AvdGreenfieldHandoff -HandoffPath $linkFile -GraphTenantId '11111111-1111-1111-1111-111111111111' } | Should -Throw '*symlink or reparse point*'
+
+    # Unignored git tree check in an isolated temp git repo inside $TestDrive.
+    $gitRepo = Join-Path $TestDrive 'temp-git-repo'
+    New-Item -ItemType Directory -Path $gitRepo -Force | Out-Null
+    $null = & git init $gitRepo 2>$null
+    $global:LASTEXITCODE = 0
+    $trackedHandoff = Join-Path $gitRepo 'tenant-local-attach.json'
+    Write-TestJsonFile -Path $trackedHandoff -Value (New-TestGreenfieldHandoff -ExportMode 'local-attach' -UpstreamTenantId '11111111-1111-1111-1111-111111111111' -BridgeTenantId '11111111-1111-1111-1111-111111111111')
+    { Import-AvdGreenfieldHandoff -HandoffPath $trackedHandoff -GraphTenantId '11111111-1111-1111-1111-111111111111' } | Should -Throw '*inside unignored git repository path*'
+
+    # Once gitignored via *local-attach*.json, import succeeds cleanly.
+    [System.IO.File]::WriteAllText((Join-Path $gitRepo '.gitignore'), "*local-attach*.json`n", [System.Text.UTF8Encoding]::new($false))
+    $imported = Import-AvdGreenfieldHandoff -HandoffPath $trackedHandoff -GraphTenantId '11111111-1111-1111-1111-111111111111'
+    $imported.exportMode | Should -Be 'local-attach'
+  }
+
+  It '9. redacts 11111111-1111-1111-1111-111111111111 to an id placeholder while preserving UTCM first-party App IDs in local-attach scorecard' {
+    $redTenantId = '11111111-1111-1111-1111-111111111111'
+    $b = New-StatefulMockBackend -Compliant
+    $inner = $b.GraphInvoker
+    $wrappedInv = {
+      param($M, $U, $B)
+      if ($U -match '03b07b79-c5bc-4b5e-9bfa-13acf4a99998') {
+        return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'sp-tcm-1'; appId = '03b07b79-c5bc-4b5e-9bfa-13acf4a99998' }) }
+      }
+      if ($U -match '^/?v1\.0/admin/configurationManagement/configurationMonitors') {
+        return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'mon-1' }) }
+      }
+      if ($U -match '^/?v1\.0/admin/configurationManagement/configurationDrifts') {
+        return [pscustomobject]@{
+          value = @(
+            [pscustomobject]@{
+              id                          = 'drift-ids'
+              resourceType                = 'microsoft.entra.authorizationpolicy'
+              baselineResourceDisplayName = 'UTCM App Check'
+              status                      = 'active'
+              driftedProperties           = @(
+                [pscustomobject]@{
+                  propertyName = 'utcmApps'
+                  currentValue = 'tcm=03b07b79-c5bc-4b5e-9bfa-13acf4a99998 admin=6b91db1b-f05b-405a-a0b2-e3f60b28d645 tenant=11111111-1111-1111-1111-111111111111'
+                  desiredValue = '03b07b79-c5bc-4b5e-9bfa-13acf4a99998'
+                }
+              )
+            }
+          )
+        }
+      }
+      return (& $inner $M $U $B)
+    }.GetNewClosure()
+
+    $laPath = Join-Path $TestDrive 'ext-redaction-local-attach.json'
+    Write-TestJsonFile -Path $laPath -Value (New-TestGreenfieldHandoff -ExportMode 'local-attach' -UpstreamTenantId $redTenantId -BridgeTenantId $redTenantId -UtcmEvidenceMode 'read-only-monitor-drift' -SnapshotEnabled $false)
+
+    Set-Item -Path function:global:Get-MgContext -Value ({
+      [pscustomobject]@{ TenantId = $redTenantId; Environment = 'Global'; AuthType = 'Delegated'; Account = 'operator@example.com' }
+    }.GetNewClosure())
+    try {
+      $outDir = Join-Path $TestDrive 'utcm-la-red-out'
+      $snapDir = Join-Path $TestDrive 'utcm-la-red-snap'
+      $null = & $script:hardeningScript `
+        -Domains @('entra') -ControlIds @('ENTRA-01') `
+        -HandoffPath $laPath `
+        -OutputDir $outDir -SnapshotPath $snapDir `
+        -GraphInvoker $wrappedInv
+
+      $jsonRaw = Get-Content -LiteralPath (Join-Path $outDir 'scorecard.json') -Raw
+      $jsonRaw | Should -Not -Match '11111111-1111-1111-1111-111111111111'
+      $jsonRaw | Should -Match '<id-\d+>'
+      $jsonRaw | Should -Match '03b07b79-c5bc-4b5e-9bfa-13acf4a99998'
+      $jsonRaw | Should -Match '6b91db1b-f05b-405a-a0b2-e3f60b28d645'
+      Assert-MatchesJsonSchema -JsonPath (Join-Path $outDir 'scorecard.json') -SchemaPath $script:reportSchemaPath
+    }
+    finally {
+      $tidReset = $script:testTenantId
+      Set-Item -Path function:global:Get-MgContext -Value ({
+        [pscustomobject]@{ TenantId = $tidReset; Environment = 'Global'; AuthType = 'Delegated'; Account = 'operator@example.com' }
+      }.GetNewClosure())
+    }
+  }
+
+  It '10. resolves relative -HandoffPath against PowerShell FileSystem location when Environment.CurrentDirectory differs' {
+    $origEnvDir = [System.Environment]::CurrentDirectory
+    Push-Location -LiteralPath $script:root
+    try {
+      [System.Environment]::CurrentDirectory = [System.IO.Path]::GetTempPath()
+      $res = Import-AvdGreenfieldHandoff `
+        -HandoffPath './contracts/examples/m365-greenfield-handoff.commercial.example.json' `
+        -Cloud 'commercial' `
+        -Posture 'standard' `
+        -Mode 'audit'
+      $res.schema | Should -Be 'm365-greenfield-handoff/v1'
+    }
+    finally {
+      [System.Environment]::CurrentDirectory = $origEnvDir
+      Pop-Location
+    }
+  }
+}

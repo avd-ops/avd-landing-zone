@@ -1,0 +1,50 @@
+{
+ "schema":"m365-greenfield-handoff/v1",
+ "contractVersion":1,
+ "exportMode":"public-redacted",
+ "cloud":"commercial",
+ "sovereignProfile":"none",
+ "posture":"standard",
+ "environment":"prod",
+ "redactionStatus":"public-redacted",
+ "writtenCostEstimateDigest":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+ "billingDisclosures":[
+  {"id":"entra-p1-p2-utcm-licensing","area":"Entra ID P1/P2 (UTCM)","pricingStatus":"unknown","note":"UTCM monitoring and snapshots require Entra ID P1 or P2 (not Entra Free). Verify tenant SKU prices via azure-mcp or Microsoft agreement."},
+  {"id":"win365-cloudpc-licensing","area":"Windows 365 Cloud PC","pricingStatus":"unknown","note":"Enabling includeWin365 requires paid Windows 365 Cloud PC user licenses. Confirm approved written-cost-estimate/v2 before apply."}
+ ],
+ "teardownDisclosures":[
+  {"id":"utcm-monitor-quota-slot","item":"UTCM monitor quota slot","detail":"Delete unused configurationMonitors so they do not consume the 30-monitor tenant cap or 800-resource daily budget."},
+  {"id":"m365-run-manifest-ledger","item":"M365 run manifest ledger","detail":"Preserve Deploy #1 run manifest with created=true entries across idempotency checks so Remove-AvdM365 can delete created policies."}
+ ],
+ "upstreamContracts":{"cloudEnvironmentsSchema":"avd-cloud-environments/v1","entraManifestSchema":"avd-ops-entra-manifest/v1","azureOutputsSchema":"avd-ops-azure-outputs/v1","win365HandoffSchema":"win365-handoff/v1","tenantId":"<tenant-id>"},
+ "utcm":{
+  "mode":"monitorOnly",
+  "apiVersion":"v1.0",
+  "authModel":"service-principal-monitoring",
+  "servicePrincipals":{"tcmAppId":"03b07b79-c5bc-4b5e-9bfa-13acf4a99998","m365AdminServicesAppId":"6b91db1b-f05b-405a-a0b2-e3f60b28d645"},
+  "monitor":{
+   "displayName":"avdlz-prod",
+   "runFrequencyHours":6,
+   "dailyResourceCount":4,
+   "quotas":{"maxMonitorsPerTenant":30,"maxDailyResourcesPerTenant":800},
+   "baseline":{
+    "displayName":"avdlz-v1",
+    "description":"Read-only v1.0 baseline",
+    "parameters":[],
+    "baselineResources":[{"displayName":"Entra Auth","resourceType":"microsoft.entra.authorizationpolicy","capabilityTier":"v1.0-monitor","controlId":"ENTRA-01","properties":[{"name":"defaultUserRolePermissions","value":[{"name":"allowedToCreateApps","value":false}]}]}]
+   }
+  },
+  "snapshot":{"enabled":true,"monthlyQuotaLimit":20000,"resources":["microsoft.entra.authorizationpolicy"]}
+ },
+ "nativeControlPlanes":{
+  "entra":{"baselinePath":"planes/entra/baselines/tenant-hardening-baseline.json","conditionalAccessDefaultState":"enabledForReportingButNotEnforced","breakGlassCountMin":2,"breakGlassGroupId":"<id-1>"},
+  "intune":{"baselinePath":"planes/intune/baselines/tenant-hardening-baseline.json","includeWin365":true,"assignmentFilterProfiles":["avd-multisession","win365-cloudpc"]},
+  "m365":{"workplaceBaselinePath":"planes/m365/baselines/vdi-workplace-baseline.json","hardeningBaselinePath":"planes/m365/baselines/tenant-hardening-baseline.json","excludedSyncExtensions":["pst","ost"],"teamsVdiMode":"SlimCoreAndWebRtc","allowedDomainRef":"contoso.com"},
+  "powerPlatform":{"dlpBaselinePath":"planes/power-platform/dlp/avd-dlp-baseline.json","enterprisePoliciesModule":"Microsoft.PowerPlatform.EnterprisePolicies","subnetInjectionEnabled":false}
+ },
+ "externalByoHandoffs":{
+  "microsoft365Dsc":{"mode":"external-byo-stopgap","embeddedCode":false,"generatorIncluded":false,"applicableCases":["non-utcm-workloads-apply"],"telemetryOptOutCmdlet":"Set-M365DSCTelemetryOption -Enabled $False","caveats":["WinPS 5.1 WMI LCM.","Opt out telemetry.","Check E5/MDO P2."]},
+  "terraformPowerPlatform":{"mode":"external-reference-only","hclAllowedInRepo":false,"upstreamRepo":"https://github.com/microsoft/terraform-provider-power-platform"}
+ },
+ "verificationBridge":{"script":"scripts/security/Invoke-AvdTenantHardening.ps1","defaultMode":"audit","posture":"standard","cloud":"commercial","executionEligible":true,"utcmEvidenceMode":"read-only-monitor-drift","tenantId":"<tenant-id>","controlMapping":[{"controlId":"ENTRA-01","nativeTier":"TierB","utcmMonitorSupport":"v1.0","fallbackPath":"invoke-avd-tenant-hardening"}]}
+}

@@ -184,3 +184,16 @@ test('redact: US Gov .onmicrosoft.us tenants, .core.usgovcloudapi.net storage, a
   assert.ok(r.text.includes('rdweb.wvd.azure.us'), 'preserves rdweb.wvd.azure.us');
   assert.ok(r.text.includes('graph.microsoft.us'), 'preserves graph.microsoft.us');
 });
+
+test('redact: preserves Microsoft first-party UTCM App IDs while redacting tenant IDs', () => {
+  const sample = [
+    'TCM SPN: 03b07b79-c5bc-4b5e-9bfa-13acf4a99998',
+    'M365 Admin Services: 6b91db1b-f05b-405a-a0b2-e3f60b28d645',
+    'Tenant: 11111111-1111-1111-1111-111111111111'
+  ].join('\n');
+  const r = R.redact(sample);
+  assert.ok(r.text.includes('03b07b79-c5bc-4b5e-9bfa-13acf4a99998'), 'preserves TCM App ID');
+  assert.ok(r.text.includes('6b91db1b-f05b-405a-a0b2-e3f60b28d645'), 'preserves M365 Admin Services App ID');
+  assert.ok(!r.text.includes('11111111-1111-1111-1111-111111111111'), 'redacts tenant GUID');
+  assert.ok(r.text.includes('<id-1>'), 'replaces tenant GUID with <id-1>');
+});

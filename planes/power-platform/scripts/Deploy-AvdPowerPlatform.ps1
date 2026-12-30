@@ -10,7 +10,7 @@
     with Bicep fallback, while skipping unsupported US Gov regions fail-closed),
     provisions the BAP environment with async Operation-Location and
     provisioningState polling, applies the strict DLP baseline, runs a Dataverse
-    Database capacity preflight before pac solution import, and emits
+    Database capacity preflight before environment creation and pac solution import, and emits
     power-platform-manifest.json and power-platform-run-manifest.json.
 .PARAMETER Cloud
     Target cloud environment profile (commercial or usgov) resolved via C26.
@@ -33,12 +33,12 @@
     Seconds between async BAP environment provisioning polls.
 .PARAMETER MinDataverseCapacityMb
     Minimum available tenant Dataverse Database capacity (MB) required before
-    running pac solution import.
+    creating an environment or running pac solution import.
 .PARAMETER SecondaryDelegatedSubnetId
     Optional second delegated subnet ARM resource ID for paired-region Power
     Platform VNet subnet injection policies.
 .PARAMETER SkipCapacityPreflight
-    Skip the tenant Dataverse Database capacity preflight before solution import.
+    Skip the tenant Dataverse Database capacity preflight before environment creation and solution import.
 .PARAMETER DryRun
     Simulate Azure, BAP, and pac CLI calls without mutating tenant resources.
 .EXAMPLE
@@ -122,13 +122,21 @@ function Resolve-AvdCloudEnvironment {
     $powerPlatformSuffix = [string]$entry.powerPlatform.powerPlatformSuffix
 
     $vnetRegions = @()
+    $hasVnetProp = $false
     if ($null -ne $entry.PSObject.Properties['capabilities'] -and $null -ne $entry.capabilities) {
         $vnetProp = $entry.capabilities.PSObject.Properties['powerPlatformVnetInjectionRegions']
         if ($null -ne $vnetProp -and $null -ne $vnetProp.Value) {
             $vnetRegions = @($vnetProp.Value | ForEach-Object { [string]$_ })
+            $hasVnetProp = $true
         }
-        elseif ($CloudProfile -eq 'commercial') {
+    }
+    if (-not $hasVnetProp) {
+        if ($CloudProfile -eq 'commercial') {
             $vnetRegions = @($entry.allowedRegions | ForEach-Object { [string]$_ })
+        }
+        elseif ($CloudProfile -eq 'usgov') {
+            # Fallback until upstream avd-assess C26 publishes capabilities.powerPlatformVnetInjectionRegions
+            $vnetRegions = @('usgovtexas', 'usgovvirginia')
         }
     }
 
@@ -903,6 +911,14 @@ else {
     $allEnvs = @($envList.value)
     $matchedEnv = @($allEnvs | Where-Object { $_.properties.displayName -eq $environmentDisplayName }) | Select-Object -First 1
 
+    # Preflight tenant Dataverse Database capacity before creating an environment or importing solutions
+    $capacityPreflight = Test-DataverseCapacityPreflight `
+        -CloudEnv $cloudEnv `
+        -Environments $allEnvs `
+        -MinRequiredMb $MinDataverseCapacityMb `
+        -IsDryRun $false `
+        -SkipCheck $SkipCapacityPreflight.IsPresent
+
     if ($null -ne $matchedEnv) {
         $environmentRecord.id = [string]$matchedEnv.name
         $environmentRecord.created = $false
@@ -1025,14 +1041,6 @@ else {
         $dlpPolicyRecord.id = $policyNameGuid
         $dlpPolicyRecord.created = $true
     }
-
-    # Preflight tenant Dataverse Database capacity before pac solution import
-    $capacityPreflight = Test-DataverseCapacityPreflight `
-        -CloudEnv $cloudEnv `
-        -Environments $allEnvs `
-        -MinRequiredMb $MinDataverseCapacityMb `
-        -IsDryRun $false `
-        -SkipCheck $SkipCapacityPreflight.IsPresent
 }
 
 # Step 4: Pack Solution .zip, Inject Environment Variables, and Import

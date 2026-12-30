@@ -77,6 +77,9 @@
 .PARAMETER AllowedDomainGuidsForSyncApp
   Allowed domain GUIDs required before enabling SharePoint OneDrive sync app domain restriction in M365-01.
 
+.PARAMETER HandoffPath
+  Optional path to a m365-greenfield-handoff/v1 JSON contract file. Strictly read-only across audit, -WhatIf, and -Apply; surfaces UTCM monitor, drift, and snapshot job evidence into capabilities and control warnings without changing report schema or mutating tenant state.
+
 .PARAMETER ExemptHoneyKeyVaultResourceIds
   Exact ARM resource IDs of canary/deception Key Vaults exempt from AZURE-05 drift findings.
 
@@ -154,6 +157,7 @@ param(
   [string[]] $ExcludedAvdKerberosAppIds = @(),
   [switch] $NoEntraKerberosShares,
   [string[]] $AllowedDomainGuidsForSyncApp = @(),
+  [string] $HandoffPath = '',
   [string[]] $ExemptHoneyKeyVaultResourceIds = @(),
   [string] $ExpectedTenantId = '',
   [ValidateSet('', 'free', 'p1', 'p2')][string] $EntraTier = '',
@@ -206,6 +210,17 @@ $preflight = Test-TenantHardeningPreflight `
   -ExoInvoker $ExoInvoker `
   -TeamsInvoker $TeamsInvoker
 
+$handoff = $null
+if (-not [string]::IsNullOrWhiteSpace($HandoffPath)) {
+  $handoff = Import-AvdGreenfieldHandoff `
+    -HandoffPath $HandoffPath `
+    -Cloud $Cloud `
+    -Posture $Posture `
+    -Mode $mode `
+    -ExpectedTenantId $ExpectedTenantId `
+    -GraphTenantId $preflight.TenantId
+}
+
 if ($mode -eq 'rollback') {
   if (-not $WhatIfPreference -and -not $PSCmdlet.ShouldProcess("Tenant '$ExpectedTenantId' snapshot '$RollbackFromSnapshot'", 'Roll back tenant hardening changes')) {
     Write-Host 'Rollback canceled by user confirmation.' -ForegroundColor Yellow
@@ -257,7 +272,8 @@ $audit = Invoke-TenantHardeningAudit `
   -ArmInvoker $ArmInvoker `
   -ExoInvoker $ExoInvoker `
   -TeamsInvoker $TeamsInvoker `
-  -DnsInvoker $DnsInvoker
+  -DnsInvoker $DnsInvoker `
+  -Handoff $handoff
 
 $applyResult = $null
 if ($Apply) {
