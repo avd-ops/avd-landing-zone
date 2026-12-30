@@ -14,10 +14,16 @@ param namePrefix string = 'avd-sec'
 @description('Authoritative kill switch stored as an Automation Variable (defaults false = safe off).')
 param containmentEnabled bool = false
 
-@description('Minutes before automatic NSG revert (session host stays drained until L3 operator re-admission).')
+@description('Minutes for the drain/clearing evaluation window; by default (retainQuarantineNsgOnAutoRevert = true), the quarantine NSG stays attached until human release or verified clearing.')
 @minValue(5)
 @maxValue(60)
 param autoRevertMinutes int = 15
+
+@description('Retain the quarantine NSG on timed auto-revert expiry unless explicit human release or verified false-positive clearing criteria are supplied (Wave 3 ADR 0047 amendment).')
+param retainQuarantineNsgOnAutoRevert bool = true
+
+@description('Explicit flag indicating IMDS NSG blocking (AzurePlatformIMDS vs literal 169.254.169.254/32) has completed Class B lab verification (AVD-T11).')
+param imdsBlockLabVerified bool = false
 
 @description('Minimum healthy available session hosts required before isolating one host.')
 @minValue(1)
@@ -147,9 +153,29 @@ resource varAutoRevertMinutes 'Microsoft.Automation/automationAccounts/variables
   parent: containmentAutomation
   name: 'QuarantineAutoRevertMinutes'
   properties: {
-    description: 'Minutes before automatic NSG revert (host stays drained until L3 re-admission).'
+    description: 'Minutes for the drain/clearing evaluation window (host stays drained until L3 re-admission; NSG retained by default when RetainQuarantineNsgOnAutoRevert is true).'
     isEncrypted: false
     value: string(autoRevertMinutes)
+  }
+}
+
+resource varRetainQuarantineNsgOnAutoRevert 'Microsoft.Automation/automationAccounts/variables@2023-11-01' = {
+  parent: containmentAutomation
+  name: 'RetainQuarantineNsgOnAutoRevert'
+  properties: {
+    description: 'When true (Wave 3 default), timed auto-revert expiry retains the quarantine NSG until explicit human release or verified false-positive clearing.'
+    isEncrypted: false
+    value: retainQuarantineNsgOnAutoRevert ? 'true' : 'false'
+  }
+}
+
+resource varImdsBlockLabVerified 'Microsoft.Automation/automationAccounts/variables@2023-11-01' = {
+  parent: containmentAutomation
+  name: 'ImdsBlockLabVerified'
+  properties: {
+    description: 'Whether IMDS NSG blocking (AzurePlatformIMDS vs literal 169.254.169.254/32) has completed Class B lab verification (AVD-T11).'
+    isEncrypted: false
+    value: imdsBlockLabVerified ? 'true' : 'false'
   }
 }
 
@@ -373,3 +399,5 @@ output roleDefinitionIds array = [
   containmentScheduleRole.id
   containmentStateRole.id
 ]
+output retainQuarantineNsgOnAutoRevert bool = retainQuarantineNsgOnAutoRevert
+output imdsBlockLabVerified bool = imdsBlockLabVerified

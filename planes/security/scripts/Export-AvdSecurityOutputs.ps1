@@ -88,7 +88,8 @@ if ($null -ne $DefensibleArchitecture) {
     $daKeys = @(
         'egressDefaultDenyEnabled', 'eastWestIsolationEnabled', 'canaryEnabled',
         'preauthorizedContainmentEnabled', 'containmentAutoRevertMinutes',
-        'honeyHostPoolEnabled', 'inSessionCanaryLureEnabled', 'ghostTrapEnabled'
+        'honeyHostPoolEnabled', 'inSessionCanaryLureEnabled', 'ghostTrapEnabled',
+        'imdsBlockLabVerified', 'quarantineHoldDefaultRetained'
     )
     $daOut = [ordered]@{}
     foreach ($k in $daKeys) {

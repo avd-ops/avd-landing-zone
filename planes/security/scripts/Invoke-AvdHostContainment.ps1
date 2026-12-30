@@ -13,9 +13,14 @@
     NSG to a quarantine NSG blocking Internet, VirtualNetwork, and IMDS (169.254.169.254/32).
 
     Separate pre-check chains prevent -Action Revert from deadlocking on kill-switch state,
-    missing signals, or concurrency caps. Auto-revert restores the validated prior NSG while
-    keeping allowNewSession = false until an operator passes -ReadmitHost after completing the
-    L3 Cloud Shell checklist (Entra session revocation, registration-token rotation, VM re-image).
+    missing signals, or concurrency caps. Under Wave 3 (ADR 0079 / ADR 0047 amendment),
+    -RetainQuarantineNsgOnAutoRevert defaults to $true so timed expiry retains the quarantine
+    NSG and allowNewSession = false until explicit human release (-ForceRevert) or verified
+    false-positive clearing (-VerifiedFalsePositiveClear), followed by -ReadmitHost after
+    completing the pure read-only P4 L3 DART 4582026 checklist. IMDS NSG blocking (AVD-T11:
+    AzurePlatformIMDS vs literal 169.254.169.254/32) is flagged -ImdsBlockLabVerified $false
+    until Class B lab verification, paired with a WireServer-safe (168.63.129.16) guest Windows
+    Firewall Run Command fallback generator.
 
     Compatible with Windows PowerShell 5.1 and PowerShell 7+. Pure ARM REST with Managed Identity
     endpoint or Get-AzAccessToken (no external Az modules required inside Azure Automation).
@@ -64,7 +69,16 @@
     An Automation Account variable returning false always overrides this parameter.
 
 .PARAMETER AutoRevertMinutes
-    Minutes before automatic NSG revert eligibility (bounded 5..60, default 15).
+    Minutes for the drain/clearing evaluation window (bounded 5..60, default 15).
+
+.PARAMETER RetainQuarantineNsgOnAutoRevert
+    When $true (Wave 3 default), timed expiry retains the quarantine NSG until -ForceRevert or -VerifiedFalsePositiveClear.
+
+.PARAMETER ImdsBlockLabVerified
+    Explicit flag indicating IMDS NSG blocking (AzurePlatformIMDS vs literal 169.254.169.254/32) completed Class B lab verification (default $false).
+
+.PARAMETER VerifiedFalsePositiveClear
+    Operator or verified false-positive clearing gate permitting -Action Revert to release the quarantine NSG without -ForceRevert.
 
 .PARAMETER MinAvailableHosts
     Minimum healthy available session hosts required to remain after isolating one host (default 1).
@@ -132,6 +146,10 @@ param(
     [ValidateRange(5, 60)]
     [int] $AutoRevertMinutes = 15,
 
+    [bool] $RetainQuarantineNsgOnAutoRevert = $true,
+
+    [bool] $ImdsBlockLabVerified = $false,
+
     [ValidateRange(1, 100)]
     [int] $MinAvailableHosts = 1,
 
@@ -147,6 +165,8 @@ param(
     [int] $MonthlyJobMinutesBudget = 400,
 
     [switch] $ForceRevert,
+
+    [switch] $VerifiedFalsePositiveClear,
 
     [switch] $ReadmitHost,
 
@@ -199,6 +219,8 @@ $script:AllowedArmEndpoints = @(
     'https://management.chinacloudapi.cn'
 )
 $script:LocalContainmentEnabled = [bool]$ContainmentEnabled
+$script:LocalRetainQuarantineNsg = [bool]$RetainQuarantineNsgOnAutoRevert
+$script:LocalImdsBlockLabVerified = [bool]$ImdsBlockLabVerified
 $script:ResolvedArmEndpoint = $ArmEndpoint.TrimEnd('/')
 $script:CachedToken = $null
 $script:MaxHoldDays = 7
@@ -240,9 +262,16 @@ function Test-ValidArmResourceId {
     return $m
 }
 
+function Get-SanitizedControlText {
+    param([string] $Value)
+    if ($null -eq $Value) { return '' }
+    return ($Value -replace '[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFE00-\uFE0F\uFEFF\uFFF9-\uFFFB\uFFFD]', '')
+}
+
 function ConvertTo-PsSingleQuoted {
     param([string] $Value)
-    return "'" + ($Value -replace "'", "''") + "'"
+    $clean = Get-SanitizedControlText -Value $Value
+    return "'" + ($clean -replace "'", "''") + "'"
 }
 
 function Get-NormalizedUtc {
@@ -343,6 +372,59 @@ function Get-EffectiveKillSwitch {
         return ([string]$val).Trim().ToLowerInvariant() -eq 'true'
     }
     return $script:LocalContainmentEnabled
+}
+
+function Get-EffectiveRetainQuarantineNsg {
+    if (Get-Command -Name 'Get-AutomationVariable' -ErrorAction SilentlyContinue) {
+        try {
+            $val = Get-AutomationVariable -Name 'RetainQuarantineNsgOnAutoRevert'
+            if ($null -ne $val) {
+                if ($val -is [bool]) { return $val }
+                return ([string]$val).Trim().ToLowerInvariant() -eq 'true'
+            }
+        }
+        catch {
+            return $script:LocalRetainQuarantineNsg
+        }
+    }
+    return $script:LocalRetainQuarantineNsg
+}
+
+function Get-EffectiveImdsBlockLabVerified {
+    if (Get-Command -Name 'Get-AutomationVariable' -ErrorAction SilentlyContinue) {
+        try {
+            $val = Get-AutomationVariable -Name 'ImdsBlockLabVerified'
+            if ($null -ne $val) {
+                if ($val -is [bool]) { return $val }
+                return ([string]$val).Trim().ToLowerInvariant() -eq 'true'
+            }
+        }
+        catch {
+            return $script:LocalImdsBlockLabVerified
+        }
+    }
+    return $script:LocalImdsBlockLabVerified
+}
+
+function Get-ImdsGuestFirewallFallbackCommand {
+    param(
+        [string] $VmId
+    )
+    $vmMatch = Test-ValidArmResourceId -ResourceId $VmId -Pattern $script:VmIdRegex
+    $vmRg = if ($null -ne $vmMatch) { $vmMatch.Groups[2].Value } else { '<session-host-rg>' }
+    $vmName = if ($null -ne $vmMatch) { $vmMatch.Groups[3].Value } else { '<session-host-vm>' }
+    $qRg = ConvertTo-PsSingleQuoted $vmRg
+    $qVm = ConvertTo-PsSingleQuoted $vmName
+    $wireServerIp = '168.63.129.16'
+    $imdsIp = '169.254.169.254'
+
+    $guestScript = @(
+        "New-NetFirewallRule -DisplayName 'AVD-Allow-WireServer-TCP-80-32526' -Direction Outbound -Action Allow -Protocol TCP -RemoteAddress '$wireServerIp' -RemotePort 80,32526 -Profile Any -ErrorAction Stop | Out-Null",
+        "New-NetFirewallRule -DisplayName 'AVD-Block-IMDS-Outbound' -Direction Outbound -Action Block -Protocol Any -RemoteAddress '$imdsIp' -Profile Any -ErrorAction Stop | Out-Null"
+    ) -join '; '
+
+    $qGuest = ConvertTo-PsSingleQuoted $guestScript
+    return "az vm run-command invoke --resource-group $qRg --name $qVm --command-id RunPowerShellScript --scripts $qGuest"
 }
 
 function Get-StateVariableName {
@@ -464,7 +546,8 @@ function Get-L3HandoffBlock {
     param(
         [string] $HostPoolId,
         [string] $VmId,
-        [string] $SessionHostName
+        [string] $SessionHostName,
+        [bool] $ImdsVerified = $false
     )
     $hpMatch = Test-ValidArmResourceId -ResourceId $HostPoolId -Pattern $script:HostPoolIdRegex
     $hpRg = if ($null -ne $hpMatch) { $hpMatch.Groups[2].Value } else { '<hostpool-rg>' }
@@ -473,37 +556,52 @@ function Get-L3HandoffBlock {
     $qHp = ConvertTo-PsSingleQuoted $hpName
     $qVm = ConvertTo-PsSingleQuoted $VmId
     $qSh = ConvertTo-PsSingleQuoted $SessionHostName
+    $imdsFallbackCmd = Get-ImdsGuestFirewallFallbackCommand -VmId $VmId
+    $imdsStatusNote = if ($ImdsVerified) {
+        '# NOTE: IMDS NSG blocking (AVD-T11) marked Class B lab-verified.'
+    }
+    else {
+        "# NOTE: IMDS NSG blocking (AVD-T11: AzurePlatformIMDS vs literal 169.254.169.254/32) is NOT yet Class B lab-verified (imdsBlockLabVerified=false). WireServer-safe (168.63.129.16) guest firewall fallback:`n#   $imdsFallbackCmd"
+    }
 
     $cmd = @(
-        "# L3 Person-Only Re-Admission Checklist (ADR 0047, DART 4582026) for session host $qSh",
-        "# NOTE: Blocking IMDS stops NEW Managed Identity tokens; pre-minted SP bearer tokens stay valid ~60 min (CAE bypassable via omitted cp1).",
-        "# 1. Revoke affected Entra ID sessions (replace <user-id> with verified objectId):",
+        "# P4 L3 Person-Only Re-Admission Checklist (ADR 0047, DART 4582026, pure read-only) for session host $qSh",
+        '# NOTE: Blocking IMDS stops NEW Managed Identity tokens; pre-minted SP bearer tokens stay valid ~60 min (CAE bypassable via omitted cp1).',
+        $imdsStatusNote,
+        '# 1. Revoke affected Entra ID sessions (Revoke-MgUserSignInSession / Graph revokeSignInSessions; replace <user-id> with verified objectId):',
         "Connect-MgGraph -Scopes 'User.RevokeSessions.All'",
         "Revoke-MgUserSignInSession -UserId '<user-id>'",
-        "# 2. Rotate host-pool registration token:",
+        '# 2. Rotate host-pool registration token:',
         "`$exp = (Get-Date).ToUniversalTime().AddHours(2).ToString('o')",
         "New-AzWvdRegistrationInfo -ResourceGroupName $qRg -HostPoolName $qHp -ExpirationTime `$exp | Out-Null",
-        "# 3. DART App/SP containment (if any SP/app credential may be exposed):",
-        "#    Disable Enterprise App sign-in, deactivate App Registration + remove all owners, delete/rotate secrets (prefer certs/federated creds),",
-        "#    hold disabled 90 min for bearer-token expiry, and remove SPs from Key Vault Administrator / Key Vault Secrets User at Tenant Root.",
-        "# 4. DART Control-phase persistence audit:",
-        "#    Audit Azure Automation accounts/runbooks/webhooks (incl. Gap A & Ghost Trap), Azure Bastion (C2), Storage access keys,",
-        "#    Azure Arc remote access/extensions, Intune platform/compliance scripts, unsigned MDE scripts, and Billing Scope / Tenant Root RBAC.",
-        "# 5. Entra CAP escalation check (DART 4582026):",
-        "#    Verify CAP 6 (high-risk user Block), CAP 7 (Device Code Flow Block), CAP 8 (MS Graph utilities Block by App ID), and Workload ID CAPs.",
-        "# 6. Re-image or replace VM $qVm before clearing avd-quarantine-hold or re-admitting.",
-        "# 7. Re-admit only after steps 1-6 finish: invoke Invoke-AvdHostContainment.ps1 -Action Revert -ReadmitHost"
+        '# 3. DART App/SP containment (if any SP/app credential may be exposed):',
+        '#    Disable Enterprise App sign-in, deactivate App Registration + remove all owners, delete/rotate secrets (prefer certs/federated creds),',
+        '#    hold disabled 90 min for bearer-token expiry, and remove SPs from Key Vault Administrator / Key Vault Secrets User at Tenant Root.',
+        '# 4. Preserve separate human FSLogix snapshot BEFORE disk/share cleanup or deletion:',
+        '#    Take an explicit out-of-band File Share / Azure Files snapshot (or immutable copy) for forensics before modifying or deleting user profiles.',
+        '# 5. Rotate Storage account access keys and SAS tokens (distinct from host-pool registration token rotation):',
+        '#    Rotate Storage Account key1/key2 and invalidate exposed SAS tokens on FSLogix/cold-lake accounts if host or control-plane access occurred.',
+        '# 6. DART Control-phase persistence audit:',
+        '#    Audit Billing Scope, Tenant Root RBAC, Azure Automation accounts/runbooks/webhooks (incl. Gap A & Ghost Trap), Azure Bastion (C2),',
+        '#    Azure Arc remote access/extensions, Intune platform/compliance scripts, and unsigned MDE scripts.',
+        '# 7. Entra CAP escalation check (DART 4582026):',
+        '#    Verify CAP 6 (high-risk user Block), CAP 7 (Device Code Flow Block), CAP 8 (MS Graph utilities Block by App ID), and Workload ID CAPs.',
+        "# 8. Tier 0 clean-room rebuild: re-image or replace compromised VM $qVm (never reuse a compromised VM) before clearing avd-quarantine-hold.",
+        '# 9. Re-admit only after steps 1-8 finish: release quarantine NSG (-ForceRevert or -VerifiedFalsePositiveClear) and pass -ReadmitHost.'
     ) -join "`n"
 
     return [ordered]@{
         requiresHumanL3 = $true
+        readOnlyP4      = $true
         checklist       = @(
-            'Revoke affected Entra ID sign-in sessions (Revoke-MgUserSignInSession)',
+            'Revoke affected Entra ID sign-in sessions (Revoke-MgUserSignInSession / revokeSignInSessions)',
             'Rotate AVD host-pool registration token (New-AzWvdRegistrationInfo)',
             'If any SP/app credential may be exposed, run DART 4582026 App/SP containment: disable Enterprise App sign-in, deactivate App Registration and remove owners, rotate secrets (prefer certs/federated credentials), hold 90 minutes for ~60-minute bearer token expiry (CAE bypassable via omitted cp1), and remove SPs from Key Vault Administrator / Key Vault Secrets User at Tenant Root',
-            'Run DART 4582026 Control-phase persistence audit: Azure Automation (incl. Gap A & Ghost Trap accounts), Azure Bastion (C2), Storage access keys, Azure Arc remote access/extensions, Intune platform/compliance scripts, unsigned MDE scripts, and Billing Scope / Tenant Root RBAC',
+            'Preserve a separate human FSLogix snapshot before any disk or profile share cleanup',
+            'Rotate Storage account access keys and SAS tokens (distinct from host-pool registration token rotation)',
+            'Run DART 4582026 Control-phase persistence audit: Billing Scope, Tenant Root RBAC, Azure Automation (incl. Gap A & Ghost Trap accounts), Azure Bastion (C2), Azure Arc remote access/extensions, Intune platform/compliance scripts, and unsigned MDE scripts',
             'Verify DART 4582026 Entra CAP escalation: CAP 6 (block high-risk users outright), CAP 7 (block Device Code Flows), CAP 8 (block MS Graph utilities by authoritative App ID), and Workload ID CAPs',
-            'Re-image or replace compromised session host before clearing avd-quarantine-hold'
+            'Execute Tier 0 clean-room rebuild (re-image or replace compromised session host; never reuse a compromised VM) before clearing avd-quarantine-hold'
         )
         cloudShellBlock = $cmd
     }
@@ -584,14 +682,22 @@ $targetSessionHost = @($sessionHosts | Where-Object {
         $rid.ToLowerInvariant() -eq $TargetVmResourceId.ToLowerInvariant()
     })
 
+$effectiveImdsVerified = Get-EffectiveImdsBlockLabVerified
+$effectiveRetainNsg = Get-EffectiveRetainQuarantineNsg
+$imdsFallbackCmd = Get-ImdsGuestFirewallFallbackCommand -VmId $TargetVmResourceId
+
 if ($Action -eq 'Status') {
     $state = if ($stateMap.ContainsKey($script:TagState)) { $stateMap[$script:TagState] } else { 'normal' }
     return (Get-ContainmentResult -Status 'ok' -Reason 'status-read' -Details @{
-            quarantineState = $state
-            holdActive      = ($stateMap.ContainsKey($script:TagHold) -and $stateMap[$script:TagHold].ToLowerInvariant() -eq 'true')
-            expiresUtc      = if ($stateMap.ContainsKey($script:TagExpires)) { $stateMap[$script:TagExpires] } else { '' }
-            inHostPool      = ($targetSessionHost.Count -eq 1)
-            stateSource     = if ($null -ne $externalState) { 'state-automation-account' } else { 'vm-tags' }
+            quarantineState               = $state
+            holdActive                    = ($stateMap.ContainsKey($script:TagHold) -and $stateMap[$script:TagHold].ToLowerInvariant() -eq 'true')
+            expiresUtc                    = if ($stateMap.ContainsKey($script:TagExpires)) { $stateMap[$script:TagExpires] } else { '' }
+            inHostPool                    = ($targetSessionHost.Count -eq 1)
+            stateSource                   = if ($null -ne $externalState) { 'state-automation-account' } else { 'vm-tags' }
+            retainQuarantineNsgOnAutoRevert = $effectiveRetainNsg
+            imdsBlockLabVerified          = $effectiveImdsVerified
+            imdsFallbackRequired          = (-not $effectiveImdsVerified)
+            imdsGuestFirewallFallback     = $imdsFallbackCmd
         })
 }
 
@@ -675,11 +781,22 @@ if ($Action -eq 'Revert') {
         return (Get-ContainmentResult -Status 'held' -Reason 'quarantine-hold-active' -Warnings @($warnings))
     }
 
-    if ($stateMap.ContainsKey($script:TagExpires) -and -not $ForceRevert) {
+    if ($stateMap.ContainsKey($script:TagExpires) -and -not $ForceRevert -and -not $VerifiedFalsePositiveClear) {
         $expUtc = Get-NormalizedUtc -Value $stateMap[$script:TagExpires]
         if ($null -ne $expUtc -and $now -lt $expUtc) {
             return (Get-ContainmentResult -Status 'refused' -Reason 'not-expired')
         }
+    }
+
+    if ($effectiveRetainNsg -and -not $ForceRevert -and -not $VerifiedFalsePositiveClear) {
+        $warnings.Add('Quarantine NSG retained after drain/auto-revert expiry (Wave 3 ADR 0047 default). Pass -ForceRevert (human release) or -VerifiedFalsePositiveClear to release the quarantine NSG; host remains drained (allowNewSession=false) until -ReadmitHost. Monitor VM billing during hold.')
+        return (Get-ContainmentResult -Status 'held' -Reason 'quarantine-nsg-retained-awaiting-release' -Warnings @($warnings) -Details @{
+                quarantineNsgRetained         = $true
+                allowNewSessionRestored       = $false
+                retainQuarantineNsgOnAutoRevert = $effectiveRetainNsg
+                imdsBlockLabVerified          = $effectiveImdsVerified
+                imdsFallbackRequired          = (-not $effectiveImdsVerified)
+            })
     }
 
     $prevNsg = if ($stateMap.ContainsKey($script:TagPrevNsg)) { $stateMap[$script:TagPrevNsg].Trim() } else { '' }
@@ -808,9 +925,11 @@ if ($Action -eq 'Revert') {
         }
     }
 
+    $releaseMechanism = if ($ForceRevert) { 'force-revert' } elseif ($VerifiedFalsePositiveClear) { 'verified-false-positive-clear' } else { 'timed-auto-revert' }
     return (Get-ContainmentResult -Status 'reverted' -Reason 'quarantine-reverted' -Warnings @($warnings) -Details @{
             allowNewSessionRestored = $readmitted
             restoredNsg             = $prevNsg
+            releaseMechanism        = $releaseMechanism
         })
 }
 
@@ -963,7 +1082,8 @@ if ($remainingAvailable -lt $MinAvailableHosts) {
 }
 
 $shName = ([string](Get-ObjValue -Obj $targetSessionHost[0] -Name 'name') -split '/')[-1]
-$handoff = Get-L3HandoffBlock -HostPoolId $HostPoolResourceId -VmId $TargetVmResourceId -SessionHostName $shName
+$safeShName = Get-SanitizedControlText -Value $shName
+$handoff = Get-L3HandoffBlock -HostPoolId $HostPoolResourceId -VmId $TargetVmResourceId -SessionHostName $safeShName -ImdsVerified $effectiveImdsVerified
 
 if (-not $PSCmdlet.ShouldProcess($TargetVmResourceId, 'Drain session host and attach quarantine NSG')) {
     return (Get-ContainmentResult -Status 'whatif' -Reason 'whatif-isolate' -L3Handoff $handoff)
@@ -1164,11 +1284,20 @@ catch {
     return (Get-ContainmentResult -Status 'rolled-back-on-error' -Reason 'isolate-step-failed' -Warnings @("Isolation aborted and rolled back: $isolateErr"))
 }
 
-return (Get-ContainmentResult -Status 'isolated' -Reason 'dual-signal-quarantine-applied' -L3Handoff $handoff -Details @{
-        vmName            = $targetVmName
-        quarantineNsgId   = $QuarantineNsgId
-        expiresUtc         = $expiresUtc.ToString('o')
-        autoRevertMinutes  = $AutoRevertMinutes
-        revertScheduleName = $revertScheduleName
-        stateSource        = if (-not [string]::IsNullOrWhiteSpace($StateAutomationAccountId)) { 'state-automation-account' } else { 'vm-tags' }
+$isolateWarnings = [System.Collections.Generic.List[string]]::new()
+if (-not $effectiveImdsVerified) {
+    $isolateWarnings.Add('IMDS NSG blocking (AVD-T11: AzurePlatformIMDS vs literal 169.254.169.254/32) is not yet Class B lab-verified (imdsBlockLabVerified=false). Apply the WireServer-safe (168.63.129.16) guest Windows Firewall Run Command fallback in details.imdsGuestFirewallFallback if guest IMDS blocking is required immediately.')
+}
+
+return (Get-ContainmentResult -Status 'isolated' -Reason 'dual-signal-quarantine-applied' -Warnings @($isolateWarnings) -L3Handoff $handoff -Details @{
+        vmName                          = $targetVmName
+        quarantineNsgId                 = $QuarantineNsgId
+        expiresUtc                      = $expiresUtc.ToString('o')
+        autoRevertMinutes               = $AutoRevertMinutes
+        retainQuarantineNsgOnAutoRevert = $effectiveRetainNsg
+        imdsBlockLabVerified            = $effectiveImdsVerified
+        imdsFallbackRequired            = (-not $effectiveImdsVerified)
+        imdsGuestFirewallFallback       = $imdsFallbackCmd
+        revertScheduleName              = $revertScheduleName
+        stateSource                     = if (-not [string]::IsNullOrWhiteSpace($StateAutomationAccountId)) { 'state-automation-account' } else { 'vm-tags' }
     })

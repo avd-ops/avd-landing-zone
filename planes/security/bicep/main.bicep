@@ -180,10 +180,16 @@ param containmentResourceGroupName string = ''
 @description('Authoritative kill switch for L1 containment stored in Automation Variable (safe-off false).')
 param containmentEnabled bool = false
 
-@description('Minutes before automatic NSG revert (host stays drained until L3 operator re-admission).')
+@description('Minutes for the drain/clearing evaluation window (by default, retainQuarantineNsgOnAutoRevert = true keeps the quarantine NSG attached until human release or verified clearing).')
 @minValue(5)
 @maxValue(60)
 param containmentAutoRevertMinutes int = 15
+
+@description('Retain the quarantine NSG on timed auto-revert expiry unless explicit human release or verified false-positive clearing criteria are supplied (Wave 3 ADR 0047 amendment).')
+param retainQuarantineNsgOnAutoRevert bool = true
+
+@description('Explicit flag indicating IMDS NSG blocking (AzurePlatformIMDS vs literal 169.254.169.254/32) has completed Class B lab verification (AVD-T11).')
+param imdsBlockLabVerified bool = false
 
 @description('Minimum healthy available session hosts required before isolating one host.')
 @minValue(1)
@@ -337,6 +343,8 @@ module preauthorizedContainment 'modules/preauthorized-containment.bicep' = if (
     namePrefix: namePrefix
     containmentEnabled: containmentEnabled
     autoRevertMinutes: containmentAutoRevertMinutes
+    retainQuarantineNsgOnAutoRevert: retainQuarantineNsgOnAutoRevert
+    imdsBlockLabVerified: imdsBlockLabVerified
     minAvailableHosts: containmentMinAvailableHosts
     allowedResourceGroupNames: containmentAllowedResourceGroups
     hostPoolResourceId: containmentHostPoolResourceId
@@ -381,6 +389,8 @@ output honeyHostPoolId string = deployCanaryDeception ? canaryDeception!.outputs
 output inSessionCanaryDcrId string = deployCanaryDeception ? canaryDeception!.outputs.inSessionCanaryDcrId : ''
 output preauthorizedContainmentEnabled bool = deployPreauthorizedContainment
 output eastWestIsolationEnabled bool = denySessionHostEastWest
+output retainQuarantineNsgOnAutoRevert bool = retainQuarantineNsgOnAutoRevert
+output imdsBlockLabVerified bool = imdsBlockLabVerified
 output quarantineNsgId string = deployPreauthorizedContainment ? preauthorizedContainment!.outputs.quarantineNsgId : ''
 output canaryGhostTrapEnabled bool = deployCanaryGhostTrap
 output ghostTrapHostPoolId string = deployCanaryGhostTrap ? canaryGhostTrap!.outputs.ghostTrapHostPoolId : ''
