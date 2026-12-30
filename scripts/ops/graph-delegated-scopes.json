@@ -9,7 +9,7 @@
   ],
   "roAllowlistPatterns": [
     "^User\\.Read$",
-    "^([A-Za-z]+\\.)*Read(Basic)?\\.(All|Directory)$"
+    "^([A-Za-z0-9-]+\\.)*Read(Basic)?\\.(All|Directory)$"
   ],
   "roDenyPatterns": [
     "Directory.AccessAsUser.All",
@@ -41,7 +41,8 @@
     "DeviceManagementManagedDevices.Read.All",
     "DeviceManagementServiceConfig.Read.All",
     "CloudPC.Read.All",
-    "SharePointTenantSettings.Read.All"
+    "SharePointTenantSettings.Read.All",
+    "OrgSettings-Microsoft365Install.Read.All"
   ],
   "baseRw": [
     "User.Read",

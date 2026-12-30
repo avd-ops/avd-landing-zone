@@ -1658,6 +1658,121 @@ Describe 'Real-Run Audit Bug Regressions' {
     }.GetNewClosure()
     $auditDrift = Invoke-TenantHardeningAudit -Domains @('m365') -ControlIds @('M365-03') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $driftInv
     ($auditDrift.Controls | Where-Object controlId -eq 'M365-03').status | Should -Be 'Drift'
+
+    $blockedInv = {
+      param($M, $U, $B)
+      if ($U -match 'microsoft365Apps/installationOptions') { throw '403 Forbidden: Authorization_RequestDenied' }
+      return (& $inner $M $U $B)
+    }.GetNewClosure()
+    $auditBlocked = Invoke-TenantHardeningAudit -Domains @('m365') -ControlIds @('M365-03') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $blockedInv
+    $m36503Blocked = $auditBlocked.Controls | Where-Object controlId -eq 'M365-03'
+    $m36503Blocked.status | Should -Be 'BlockedPermission'
+    $m36503Blocked.remediation | Should -Match 'OrgSettings-Microsoft365Install\.Read\.All'
+
+    $errInv = {
+      param($M, $U, $B)
+      if ($U -match 'microsoft365Apps/installationOptions') { throw '500 InternalServerError: Transient failure' }
+      return (& $inner $M $U $B)
+    }.GetNewClosure()
+    $auditErr = Invoke-TenantHardeningAudit -Domains @('m365') -ControlIds @('M365-03') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $errInv
+    ($auditErr.Controls | Where-Object controlId -eq 'M365-03').status | Should -Be 'Unknown'
+
+    $usgovCalls = [System.Collections.Generic.List[string]]::new()
+    $usgovInv = {
+      param($M, $U, $B)
+      $usgovCalls.Add($U)
+      return (& $inner $M $U $B)
+    }.GetNewClosure()
+    $preflightGov = Test-TenantHardeningPreflight -Cloud 'usgov' -Domains @('m365') -MgContext (New-MockMgContext -Environment 'USGov') -GraphInvoker $usgovInv -OutputDir (Join-Path $TestDrive 'm36503-gov-out') -SnapshotPath (Join-Path $TestDrive 'm36503-gov-snap')
+    $auditGov = Invoke-TenantHardeningAudit -Domains @('m365') -Cloud 'usgov' -ControlIds @('M365-03') -Preflight $preflightGov -Capabilities $caps -Baselines $base -GraphInvoker $usgovInv
+    ($auditGov.Controls | Where-Object controlId -eq 'M365-03').status | Should -Be 'Compliant'
+    ($auditGov.Controls | Where-Object controlId -eq 'M365-03').details | Should -Match 'Commercial-only'
+    @($usgovCalls | Where-Object { $_ -match 'microsoft365Apps/installationOptions' }).Count | Should -Be 0
+  }
+
+  It 'redacts Azure Storage, Key Vault, and diagnostic setting names by default and preserves them with -IncludeRawIdentifiers' {
+    $b = New-StatefulMockBackend
+    $armRed = {
+      param($M, $P, $B)
+      $null = $M, $B
+      if ($P -match 'diagnosticSettings') {
+        return [pscustomobject]@{
+          value = @(
+            [pscustomobject]@{
+              name       = 'diag-demo-activity'
+              properties = [pscustomobject]@{
+                logs = @(
+                  [pscustomobject]@{ category = 'Administrative'; enabled = $true; retentionPolicy = [pscustomobject]@{ enabled = $false; days = 0 } }
+                )
+              }
+            }
+          )
+        }
+      }
+      if ($P -match 'storageAccounts') {
+        return [pscustomobject]@{
+          value = @(
+            [pscustomobject]@{
+              name       = 'stdemostorage01'
+              properties = [pscustomobject]@{ minimumTlsVersion = 'TLS1_0'; supportsHttpsTrafficOnly = $true; allowBlobPublicAccess = $false }
+            }
+          )
+        }
+      }
+      if ($P -match 'KeyVault/vaults') {
+        return [pscustomobject]@{
+          value = @(
+            [pscustomobject]@{
+              id         = "/subscriptions/$($script:testSubId)/resourceGroups/rg-demo/providers/Microsoft.KeyVault/vaults/kv-demo-vault"
+              name       = 'kv-demo-vault'
+              properties = [pscustomobject]@{ enableSoftDelete = $true; enablePurgeProtection = $false; enableRbacAuthorization = $true; networkAcls = [pscustomobject]@{ defaultAction = 'Allow' } }
+            }
+          )
+        }
+      }
+      return [pscustomobject]@{ value = @() }
+    }
+    $outRed = Join-Path $TestDrive 'az-red-out'
+    $outRaw = Join-Path $TestDrive 'az-raw-out'
+    $snapDir = Join-Path $TestDrive 'az-red-snap'
+    $preflight = Test-TenantHardeningPreflight -Domains @('azure') -MgContext (New-MockMgContext) -AzContext (New-MockAzContext) -GraphInvoker $b.GraphInvoker -OutputDir $outRed -SnapshotPath $snapDir
+    $caps = Resolve-TenantLicenseCapabilities -GraphInvoker $b.GraphInvoker
+    $audit = Invoke-TenantHardeningAudit -Domains @('azure') -ControlIds @('AZURE-04', 'AZURE-05') -Preflight $preflight -Capabilities $caps -Baselines (Get-TenantHardeningBaseline) -GraphInvoker $b.GraphInvoker -ArmInvoker $armRed
+    $artRed = Export-TenantHardeningArtifacts -OutputDir $outRed -ExecutionId 'exec-az-red' -Mode 'audit' -Cloud 'commercial' -Posture 'standard' -Preflight $preflight -Capabilities $caps -Controls $audit.Controls -ExtraTerms $audit.ExtraTerms
+    $redJson = Get-Content -LiteralPath $artRed.ScorecardJsonPath -Raw
+    $redJson | Should -Not -Match 'diag-demo-activity'
+    $redJson | Should -Not -Match 'stdemostorage01'
+    $redJson | Should -Not -Match 'kv-demo-vault'
+    $redJson | Should -Match '<name-\d+>'
+
+    $artRaw = Export-TenantHardeningArtifacts -OutputDir $outRaw -ExecutionId 'exec-az-raw' -Mode 'audit' -Cloud 'commercial' -Posture 'standard' -Preflight $preflight -Capabilities $caps -Controls $audit.Controls -ExtraTerms $audit.ExtraTerms -IncludeRawIdentifiers
+    $rawJson = Get-Content -LiteralPath $artRaw.ScorecardJsonPath -Raw
+    $rawJson | Should -Match 'diag-demo-activity'
+    $rawJson | Should -Match 'stdemostorage01'
+    $rawJson | Should -Match 'kv-demo-vault'
+  }
+
+  It 'preserves _domainkey selector labels and shares domain tokens during redaction (M365-07)' {
+    $dkimLine = "DKIM selector CNAMEs (selector1._domainkey.fabrikam-test.example / selector2._domainkey.fabrikam-test.example) are not verified for 'fabrikam-test.example'."
+    $red = Format-TenantHardeningRedaction -Text $dkimLine
+    $red | Should -Be "DKIM selector CNAMEs (selector1._domainkey.<domain-1> / selector2._domainkey.<domain-1>) are not verified for '<domain-1>'."
+  }
+
+  It 'keeps prose hyphens and parentheses readable in ConvertTo-SafeMarkdownText while escaping injection syntax' {
+    (ConvertTo-SafeMarkdownText -Text 'Restrict non-admin (default)') | Should -Be 'Restrict non-admin (default)'
+    $listLine = ConvertTo-SafeMarkdownText -Text '- injected item' -AllowNewlines
+    $listLine | Should -Be '\- injected item'
+    $plusLine = ConvertTo-SafeMarkdownText -Text '+ injected item' -AllowNewlines
+    $plusLine | Should -Be '\+ injected item'
+    $multi = ConvertTo-SafeMarkdownText -Text "Line 1`n- item 2" -AllowNewlines
+    $multi | Should -Match 'Line 1\n\\- item 2'
+    $dirty = "Evil`u{202E} [link](https://bad.example) | <tag> ``code``"
+    $safe = ConvertTo-SafeMarkdownText -Text $dirty
+    $safe | Should -Not -Match '[\u202E]'
+    $safe | Should -Match '\\\[link\\\]'
+    $safe | Should -Match '\\\|'
+    $safe | Should -Match '\\<tag\\>'
+    $safe | Should -Match '\\`code\\`'
   }
 
   It 'surfaces apply failure warnings and details when a write operation throws (ENTRA-10)' {
