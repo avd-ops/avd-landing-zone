@@ -122,13 +122,21 @@ function Resolve-AvdCloudEnvironment {
     $powerPlatformSuffix = [string]$entry.powerPlatform.powerPlatformSuffix
 
     $vnetRegions = @()
+    $hasVnetProp = $false
     if ($null -ne $entry.PSObject.Properties['capabilities'] -and $null -ne $entry.capabilities) {
         $vnetProp = $entry.capabilities.PSObject.Properties['powerPlatformVnetInjectionRegions']
         if ($null -ne $vnetProp -and $null -ne $vnetProp.Value) {
             $vnetRegions = @($vnetProp.Value | ForEach-Object { [string]$_ })
+            $hasVnetProp = $true
         }
-        elseif ($CloudProfile -eq 'commercial') {
+    }
+    if (-not $hasVnetProp) {
+        if ($CloudProfile -eq 'commercial') {
             $vnetRegions = @($entry.allowedRegions | ForEach-Object { [string]$_ })
+        }
+        elseif ($CloudProfile -eq 'usgov') {
+            # Fallback until upstream avd-assess C26 publishes capabilities.powerPlatformVnetInjectionRegions
+            $vnetRegions = @('usgovtexas', 'usgovvirginia')
         }
     }
 

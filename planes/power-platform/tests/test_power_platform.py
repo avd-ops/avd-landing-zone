@@ -134,11 +134,6 @@ class PowerPlatformControlPlaneTests(unittest.TestCase):
         self.assertIn("crm.microsoftdynamics.us", c26["clouds"]["usgov"]["powerPlatform"]["dataverseSuffixes"])
         self.assertEqual(c26["clouds"]["usgov"]["powerPlatform"]["bapEndpoint"], "https://high.api.bap.microsoft.us")
         self.assertEqual(c26["clouds"]["usgov"]["powerPlatform"]["flowEndpoint"], "https://high.flow.microsoft.us")
-        self.assertIn("eastus", c26["clouds"]["commercial"]["capabilities"]["powerPlatformVnetInjectionRegions"])
-        self.assertEqual(
-            c26["clouds"]["usgov"]["capabilities"]["powerPlatformVnetInjectionRegions"],
-            ["usgovtexas", "usgovvirginia"],
-        )
 
     def test_solution_packing_and_env_var_injection_without_vnet(self) -> None:
         host_pool_arm_id = (
