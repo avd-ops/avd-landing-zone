@@ -3129,38 +3129,49 @@ function Invoke-TenantHardeningApply {
   }
 
   # 12. M365-05 (Teams federation + meeting policy; snapshot AllowAllKnownDomains + AllowedDomains together; never AllowPublicUsers).
-  if ($IncludeTeamsChecks -and $tierBAllowed -and (& $wantControl 'M365-05') -and $auditMap.ContainsKey('M365-05') -and $auditMap['M365-05'].status -eq 'Drift' -and $null -ne $cache.teamsFederation) {
+  if ($IncludeTeamsChecks -and $tierBAllowed -and (& $wantControl 'M365-05') -and $auditMap.ContainsKey('M365-05') -and $auditMap['M365-05'].status -eq 'Drift') {
     $fed = $cache.teamsFederation
-    $fedBag = [ordered]@{
-      AllowTeamsConsumer             = $fed.AllowTeamsConsumer
-      AllowTeamsConsumerInbound      = $fed.AllowTeamsConsumerInbound
-      ExternalAccessWithTrialTenants = $fed.ExternalAccessWithTrialTenants
-      AllowAllKnownDomains           = (Get-PropValue $fed 'AllowAllKnownDomains' $null)
-      AllowedDomains                 = (Get-PropValue $fed 'AllowedDomains' $null)
+    $fedDrifted = $null -ne $fed -and (
+      (Get-PropValue $fed 'AllowTeamsConsumer' $true) -ne $false -or
+      (Get-PropValue $fed 'AllowTeamsConsumerInbound' $true) -ne $false -or
+      ([string](Get-PropValue $fed 'ExternalAccessWithTrialTenants' '')) -ne 'Blocked'
+    )
+    if ($fedDrifted) {
+      $fedBag = [ordered]@{
+        AllowTeamsConsumer             = $fed.AllowTeamsConsumer
+        AllowTeamsConsumerInbound      = $fed.AllowTeamsConsumerInbound
+        ExternalAccessWithTrialTenants = $fed.ExternalAccessWithTrialTenants
+        AllowAllKnownDomains           = (Get-PropValue $fed 'AllowAllKnownDomains' $null)
+        AllowedDomains                 = (Get-PropValue $fed 'AllowedDomains' $null)
+      }
+      $snapshotResources.Add([ordered]@{
+          controlId = 'M365-05'; plane = 'm365'; resourceType = 'teamsFederationConfiguration'; resourceId = 'Global'
+          endpoint = 'Set-CsTenantFederationConfiguration'; apiVersion = 'teams'; state = $fed
+          parameterBag = $fedBag; prioritySnapshot = $null; assignmentsSnapshot = $null
+        })
+      $fedParams = @{
+        AllowTeamsConsumer             = $false
+        AllowTeamsConsumerInbound      = $false
+        ExternalAccessWithTrialTenants = 'Blocked'
+      }
+      if ($fed.PSObject.Properties['AllowedDomainsAsAList'] -and $fed.AllowedDomainsAsAList) {
+        $fedParams['AllowedDomainsAsAList'] = $fed.AllowedDomainsAsAList
+      }
+      $ops.Add([pscustomobject]@{
+          OperationId = 'm365-05-teams-fed'; ControlId = 'M365-05'; ControlIds = @('M365-05'); Plane = 'm365'
+          ResourceType = 'teamsFederationConfiguration'; ResourceId = 'Global'; Action = 'Set-CsTenantFederationConfiguration'; Endpoint = 'Set-CsTenantFederationConfiguration'
+          Payload = $fedParams; BeforeState = $fed; Reversibility = 'reversible'; IsCreate = $false
+        })
     }
-    $snapshotResources.Add([ordered]@{
-        controlId = 'M365-05'; plane = 'm365'; resourceType = 'teamsFederationConfiguration'; resourceId = 'Global'
-        endpoint = 'Set-CsTenantFederationConfiguration'; apiVersion = 'teams'; state = $fed
-        parameterBag = $fedBag; prioritySnapshot = $null; assignmentsSnapshot = $null
-      })
-    $fedParams = @{
-      AllowTeamsConsumer             = $false
-      AllowTeamsConsumerInbound      = $false
-      ExternalAccessWithTrialTenants = 'Blocked'
-    }
-    if ($fed.PSObject.Properties['AllowedDomainsAsAList'] -and $fed.AllowedDomainsAsAList) {
-      $fedParams['AllowedDomainsAsAList'] = $fed.AllowedDomainsAsAList
-    }
-    $ops.Add([pscustomobject]@{
-        OperationId = 'm365-05-teams-fed'; ControlId = 'M365-05'; ControlIds = @('M365-05'); Plane = 'm365'
-        ResourceType = 'teamsFederationConfiguration'; ResourceId = 'Global'; Action = 'Set-CsTenantFederationConfiguration'; Endpoint = 'Set-CsTenantFederationConfiguration'
-        Payload = $fedParams; BeforeState = $fed; Reversibility = 'reversible'; IsCreate = $false
-      })
 
     $mtg = $cache.teamsMeetingPolicy
-    if ($mtg) {
+    $mtgDrifted = $null -ne $mtg -and (
+      (Get-PropValue $mtg 'AllowExternalParticipantGiveRequestControl' $true) -ne $false -or
+      ($Posture -eq 'itar-cui' -and (Get-PropValue $mtg 'AllowAnonymousUsersToJoinMeeting' $true) -ne $false)
+    )
+    if ($mtgDrifted) {
       $mtgBag = [ordered]@{
-        AllowAnonymousUsersToJoinMeeting         = $mtg.AllowAnonymousUsersToJoinMeeting
+        AllowAnonymousUsersToJoinMeeting           = $mtg.AllowAnonymousUsersToJoinMeeting
         AllowExternalParticipantGiveRequestControl = $mtg.AllowExternalParticipantGiveRequestControl
       }
       $mtgParams = @{ Identity = 'Global'; AllowExternalParticipantGiveRequestControl = $false }

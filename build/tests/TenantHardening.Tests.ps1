@@ -2041,4 +2041,58 @@ Describe 'Real-Run Audit Bug Regressions' {
     $audit = Invoke-TenantHardeningAudit -Domains @('intune') -ControlIds @('INTUNE-02') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker
     ($audit.Controls | Where-Object controlId -eq 'INTUNE-02').status | Should -Be 'Compliant'
   }
+
+  It 'plans only drifted Teams resources in M365-05 without emitting redundant no-op mutations' {
+    # Case 1: Federation-only drift (standard) plans only Set-CsTenantFederationConfiguration.
+    $bFed = New-StatefulMockBackend -Compliant
+    $bFed.State.teamsFederation.AllowTeamsConsumer = $true
+    $bFed.State.teamsFederation.AllowTeamsConsumerInbound = $true
+    $pfFed = Test-TenantHardeningPreflight -Domains @('m365') -Mode 'apply' -ExpectedTenantId $script:testTenantId -IncludeTeamsChecks -MgContext (New-MockMgContext) -GraphInvoker $bFed.GraphInvoker -TeamsInvoker $bFed.TeamsInvoker -OutputDir (Join-Path $TestDrive 'm365-05-fed-out') -SnapshotPath (Join-Path $TestDrive 'm365-05-fed-snap')
+    $capsFed = Resolve-TenantLicenseCapabilities -GraphInvoker $bFed.GraphInvoker
+    $baseFed = Get-TenantHardeningBaseline
+    $auditFed = Invoke-TenantHardeningAudit -Domains @('m365') -ControlIds @('M365-05') -IncludeTeamsChecks -Posture 'standard' -Preflight $pfFed -Capabilities $capsFed -Baselines $baseFed -GraphInvoker $bFed.GraphInvoker -TeamsInvoker $bFed.TeamsInvoker
+    ($auditFed.Controls | Where-Object controlId -eq 'M365-05').status | Should -Be 'Drift'
+    $resFed = Invoke-TenantHardeningApply -Domains @('m365') -ControlIds @('M365-05') -IncludeTeamsChecks -IncludeDisruptiveChanges -Posture 'standard' -ExecutionId 'exec-m365-05-fed' -Preflight $pfFed -Capabilities $capsFed -Baselines $baseFed -AuditResult $auditFed -GraphInvoker $bFed.GraphInvoker -TeamsInvoker $bFed.TeamsInvoker -Confirm:$false
+    $resFed.Succeeded | Should -Be 1
+    $resFed.Failed | Should -Be 0
+    @($resFed.Operations | ForEach-Object OperationId) | Should -Be @('m365-05-teams-fed')
+    @($bFed.Calls | Where-Object { $_.Plane -eq 'teams' -and $_.Command -eq 'Set-CsTenantFederationConfiguration' }).Count | Should -Be 1
+    @($bFed.Calls | Where-Object { $_.Plane -eq 'teams' -and $_.Command -eq 'Set-CsTeamsMeetingPolicy' }).Count | Should -Be 0
+    $snapFed = Get-Content -LiteralPath $resFed.SnapshotPath -Raw | ConvertFrom-Json -Depth 20
+    @($snapFed.resources | ForEach-Object resourceType) | Should -Contain 'teamsFederationConfiguration'
+    @($snapFed.resources | ForEach-Object resourceType) | Should -Not -Contain 'teamsMeetingPolicy'
+
+    # Case 2: Meeting-only drift (standard) plans only Set-CsTeamsMeetingPolicy.
+    $bMtg = New-StatefulMockBackend -Compliant
+    $bMtg.State.teamsMeetingPolicy.AllowExternalParticipantGiveRequestControl = $true
+    $pfMtg = Test-TenantHardeningPreflight -Domains @('m365') -Mode 'apply' -ExpectedTenantId $script:testTenantId -IncludeTeamsChecks -MgContext (New-MockMgContext) -GraphInvoker $bMtg.GraphInvoker -TeamsInvoker $bMtg.TeamsInvoker -OutputDir (Join-Path $TestDrive 'm365-05-mtg-out') -SnapshotPath (Join-Path $TestDrive 'm365-05-mtg-snap')
+    $capsMtg = Resolve-TenantLicenseCapabilities -GraphInvoker $bMtg.GraphInvoker
+    $baseMtg = Get-TenantHardeningBaseline
+    $auditMtg = Invoke-TenantHardeningAudit -Domains @('m365') -ControlIds @('M365-05') -IncludeTeamsChecks -Posture 'standard' -Preflight $pfMtg -Capabilities $capsMtg -Baselines $baseMtg -GraphInvoker $bMtg.GraphInvoker -TeamsInvoker $bMtg.TeamsInvoker
+    ($auditMtg.Controls | Where-Object controlId -eq 'M365-05').status | Should -Be 'Drift'
+    $resMtg = Invoke-TenantHardeningApply -Domains @('m365') -ControlIds @('M365-05') -IncludeTeamsChecks -IncludeDisruptiveChanges -Posture 'standard' -ExecutionId 'exec-m365-05-mtg' -Preflight $pfMtg -Capabilities $capsMtg -Baselines $baseMtg -AuditResult $auditMtg -GraphInvoker $bMtg.GraphInvoker -TeamsInvoker $bMtg.TeamsInvoker -Confirm:$false
+    $resMtg.Succeeded | Should -Be 1
+    $resMtg.Failed | Should -Be 0
+    @($resMtg.Operations | ForEach-Object OperationId) | Should -Be @('m365-05-teams-mtg')
+    @($bMtg.Calls | Where-Object { $_.Plane -eq 'teams' -and $_.Command -eq 'Set-CsTeamsMeetingPolicy' }).Count | Should -Be 1
+    @($bMtg.Calls | Where-Object { $_.Plane -eq 'teams' -and $_.Command -eq 'Set-CsTenantFederationConfiguration' }).Count | Should -Be 0
+    $snapMtg = Get-Content -LiteralPath $resMtg.SnapshotPath -Raw | ConvertFrom-Json -Depth 20
+    @($snapMtg.resources | ForEach-Object resourceType) | Should -Contain 'teamsMeetingPolicy'
+    @($snapMtg.resources | ForEach-Object resourceType) | Should -Not -Contain 'teamsFederationConfiguration'
+
+    # Case 3: Meeting-only drift (itar-cui anonymous join) plans only Set-CsTeamsMeetingPolicy.
+    $bItar = New-StatefulMockBackend -Compliant
+    $bItar.State.teamsMeetingPolicy.AllowAnonymousUsersToJoinMeeting = $true
+    $pfItar = Test-TenantHardeningPreflight -Domains @('m365') -Mode 'apply' -ExpectedTenantId $script:testTenantId -IncludeTeamsChecks -MgContext (New-MockMgContext) -GraphInvoker $bItar.GraphInvoker -TeamsInvoker $bItar.TeamsInvoker -OutputDir (Join-Path $TestDrive 'm365-05-itar-out') -SnapshotPath (Join-Path $TestDrive 'm365-05-itar-snap')
+    $capsItar = Resolve-TenantLicenseCapabilities -GraphInvoker $bItar.GraphInvoker
+    $baseItar = Get-TenantHardeningBaseline
+    $auditItar = Invoke-TenantHardeningAudit -Domains @('m365') -ControlIds @('M365-05') -IncludeTeamsChecks -Posture 'itar-cui' -Preflight $pfItar -Capabilities $capsItar -Baselines $baseItar -GraphInvoker $bItar.GraphInvoker -TeamsInvoker $bItar.TeamsInvoker
+    ($auditItar.Controls | Where-Object controlId -eq 'M365-05').status | Should -Be 'Drift'
+    $resItar = Invoke-TenantHardeningApply -Domains @('m365') -ControlIds @('M365-05') -IncludeTeamsChecks -IncludeDisruptiveChanges -Posture 'itar-cui' -ExecutionId 'exec-m365-05-itar' -Preflight $pfItar -Capabilities $capsItar -Baselines $baseItar -AuditResult $auditItar -GraphInvoker $bItar.GraphInvoker -TeamsInvoker $bItar.TeamsInvoker -Confirm:$false
+    $resItar.Succeeded | Should -Be 1
+    $resItar.Failed | Should -Be 0
+    @($resItar.Operations | ForEach-Object OperationId) | Should -Be @('m365-05-teams-mtg')
+    @($bItar.Calls | Where-Object { $_.Plane -eq 'teams' -and $_.Command -eq 'Set-CsTenantFederationConfiguration' }).Count | Should -Be 0
+    $bItar.State.teamsMeetingPolicy.AllowAnonymousUsersToJoinMeeting | Should -BeFalse
+  }
 }
