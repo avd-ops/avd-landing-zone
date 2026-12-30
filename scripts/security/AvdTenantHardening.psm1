@@ -1717,7 +1717,9 @@ function Invoke-TenantHardeningAudit {
           $winSingle = @($singlePlatCandidates | Where-Object { (Get-PropValue $_ 'platformType' '') -eq 'windows' -and -not (Test-IsDefaultEnrollmentConfig -Id (Get-PropValue $_ 'id' '') -ConfigurationType (Get-PropValue $_ 'deviceEnrollmentConfigurationType' '')) } | Sort-Object { [int](Get-PropValue $_ 'priority' 0) } | Select-Object -First 1) | Select-Object -First 1
           if ($winSingle) {
             $winSingleRest = Get-PropValue $winSingle 'platformRestriction' $null
-            if ((Get-PropValue $winSingleRest 'personalDeviceEnrollmentBlocked' $false) -ne $true) {
+            $winPlatBlocked = (Get-PropValue $winSingleRest 'platformBlocked' $false) -eq $true
+            $winPersonalBlocked = (Get-PropValue $winSingleRest 'personalDeviceEnrollmentBlocked' $false) -eq $true
+            if (-not $winPlatBlocked -and -not $winPersonalBlocked) {
               $fList.Add("Per-platform enrollment restriction for 'windows' does not block personal device enrollment.")
             }
             foreach ($bp in $baselinePlatPolicies) {
@@ -1731,8 +1733,10 @@ function Invoke-TenantHardeningAudit {
               $wantPlatBlocked = (Get-PropValue $wantRest 'platformBlocked' $false) -eq $true
               $wantPersonalBlocked = (Get-PropValue $wantRest 'personalDeviceEnrollmentBlocked' $false) -eq $true
               $liveRest = Get-PropValue $livePlat 'platformRestriction' $null
-              $okPlat = (-not $wantPlatBlocked) -or ((Get-PropValue $liveRest 'platformBlocked' $false) -eq $true)
-              $okPersonal = (-not $wantPersonalBlocked) -or ((Get-PropValue $liveRest 'personalDeviceEnrollmentBlocked' $false) -eq $true)
+              $livePlatBlocked = (Get-PropValue $liveRest 'platformBlocked' $false) -eq $true
+              $livePersonalBlocked = (Get-PropValue $liveRest 'personalDeviceEnrollmentBlocked' $false) -eq $true
+              $okPlat = (-not $wantPlatBlocked) -or $livePlatBlocked
+              $okPersonal = (-not $wantPersonalBlocked) -or $livePlatBlocked -or $livePersonalBlocked
               if (-not $livePlat -or -not $okPlat -or -not $okPersonal) {
                 $fList.Add("Per-platform enrollment restriction for '$pt' is missing or does not enforce baseline.")
               }
@@ -2871,7 +2875,11 @@ function Invoke-TenantHardeningApply {
         $liveRest = Get-PropValue $existingPlat 'platformRestriction' $null
         $livePlatBlocked = [bool](Get-PropValue $liveRest 'platformBlocked' $false)
         $livePersonalBlocked = [bool](Get-PropValue $liveRest 'personalDeviceEnrollmentBlocked' $false)
-        if (($wantPlatBlocked -and -not $livePlatBlocked) -or ($wantPersonalBlocked -and -not $livePersonalBlocked)) {
+        $needPlatBlock = $wantPlatBlocked -and -not $livePlatBlocked
+        $needPersonalBlock = $wantPersonalBlocked -and -not ($livePlatBlocked -or $livePersonalBlocked)
+        if ($needPlatBlock -or $needPersonalBlock) {
+          $mergedPlatBlocked = ($wantPlatBlocked -or $livePlatBlocked)
+          $mergedPersonalBlocked = if ($mergedPlatBlocked) { $false } else { ($wantPersonalBlocked -or $livePersonalBlocked) }
           $patchPayload = [ordered]@{
             '@odata.type'       = '#microsoft.graph.deviceEnrollmentPlatformRestrictionConfiguration'
             displayName         = $polDisplayName
@@ -2879,8 +2887,8 @@ function Invoke-TenantHardeningApply {
             platformType        = $pt
             platformRestriction = [ordered]@{
               '@odata.type'                   = '#microsoft.graph.deviceEnrollmentPlatformRestriction'
-              platformBlocked                 = ($wantPlatBlocked -or $livePlatBlocked)
-              personalDeviceEnrollmentBlocked = ($wantPersonalBlocked -or $livePersonalBlocked)
+              platformBlocked                 = $mergedPlatBlocked
+              personalDeviceEnrollmentBlocked = $mergedPersonalBlocked
             }
           }
           $snapshotResources.Add([ordered]@{
@@ -2908,6 +2916,7 @@ function Invoke-TenantHardeningApply {
             })
           $prioritySnapshotRecorded = $true
         }
+        $postPersonalBlocked = if ($wantPlatBlocked) { $false } else { $wantPersonalBlocked }
         $platPayload = [ordered]@{
           '@odata.type'       = '#microsoft.graph.deviceEnrollmentPlatformRestrictionConfiguration'
           displayName         = $polDisplayName
@@ -2916,7 +2925,7 @@ function Invoke-TenantHardeningApply {
           platformRestriction = [ordered]@{
             '@odata.type'                   = '#microsoft.graph.deviceEnrollmentPlatformRestriction'
             platformBlocked                 = $wantPlatBlocked
-            personalDeviceEnrollmentBlocked = $wantPersonalBlocked
+            personalDeviceEnrollmentBlocked = $postPersonalBlocked
           }
         }
         $ops.Add([pscustomobject]@{
