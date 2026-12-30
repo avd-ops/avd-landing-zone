@@ -386,6 +386,9 @@ BeforeAll {
           if (-not $created.PSObject.Properties['priority']) {
             $created | Add-Member -NotePropertyName 'priority' -NotePropertyValue $state.enrollmentConfigs.Count -Force
           }
+          if ($created.'@odata.type' -eq '#microsoft.graph.deviceEnrollmentPlatformRestrictionConfiguration' -and $created.platformRestriction -and $created.platformRestriction.platformBlocked -eq $true) {
+            $created.platformRestriction.personalDeviceEnrollmentBlocked = $false
+          }
           $state.enrollmentConfigs += $created
           return $created
         }
@@ -1996,9 +1999,30 @@ Describe 'Real-Run Audit Bug Regressions' {
     (Get-Content -LiteralPath $appRes.JournalPath | Select-Object -First 1) | Set-Content -LiteralPath $jLineFile -Encoding utf8
     Assert-MatchesJsonSchema -JsonPath $jLineFile -SchemaPath $script:snapshotSchemaPath
 
-    # Re-audit returns Compliant.
+    # Verify live Intune normalization persisted for each platform.
+    $createdPlats = @($b.State.enrollmentConfigs | Where-Object { $_.'@odata.type' -eq '#microsoft.graph.deviceEnrollmentPlatformRestrictionConfiguration' })
+    foreach ($blockedPt in @('ios', 'android', 'mac')) {
+      $cfg = $createdPlats | Where-Object platformType -eq $blockedPt | Select-Object -First 1
+      $cfg.platformRestriction.platformBlocked | Should -BeTrue
+      $cfg.platformRestriction.personalDeviceEnrollmentBlocked | Should -BeFalse
+    }
+    foreach ($allowedPt in @('windows', 'androidForWork')) {
+      $cfg = $createdPlats | Where-Object platformType -eq $allowedPt | Select-Object -First 1
+      $cfg.platformRestriction.platformBlocked | Should -BeFalse
+      $cfg.platformRestriction.personalDeviceEnrollmentBlocked | Should -BeTrue
+    }
+
+    # Re-audit returns Compliant with zero findings.
     $auditAfter = Invoke-TenantHardeningAudit -Domains @('intune') -ControlIds @('INTUNE-02') -Preflight $preflight -Capabilities $caps -Baselines $base -GraphInvoker $b.GraphInvoker
-    ($auditAfter.Controls | Where-Object controlId -eq 'INTUNE-02').status | Should -Be 'Compliant'
+    $cAfter = $auditAfter.Controls | Where-Object controlId -eq 'INTUNE-02'
+    $cAfter.status | Should -Be 'Compliant'
+    @($cAfter.findings).Count | Should -Be 0
+
+    # Idempotent re-apply emits zero additional POST/PATCH calls.
+    $callsBeforeReapply = $b.Calls.Count
+    $reapply = Invoke-TenantHardeningApply -Domains @('intune') -IncludeDisruptiveChanges -ControlIds @('INTUNE-02') -ExecutionId 'exec-in2-pp-2' -Preflight $preflight -Capabilities $caps -Baselines $base -AuditResult $auditAfter -GraphInvoker $b.GraphInvoker -Confirm:$false
+    $reapply.Succeeded | Should -Be 0
+    @($b.Calls | Select-Object -Skip $callsBeforeReapply | Where-Object { $_.Plane -eq 'graph' -and $_.Method -in @('POST', 'PATCH') }).Count | Should -Be 0
 
     # Rollback deletes all 5 created policies and never calls setPriority or DELETE on real-shape defaults.
     $rb = Invoke-TenantHardeningRollback -SnapshotFile $appRes.SnapshotPath -ExpectedSnapshotSha256 $appRes.SnapshotSha256 -Preflight $preflight -GraphInvoker $b.GraphInvoker -Confirm:$false
