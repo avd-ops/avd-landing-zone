@@ -36,7 +36,7 @@
   "cloudProfiles": {
     "commercial": {
       "sharePointSuffix": ".sharepoint.com",
-      "teamsVdiDefaultMode": "SlimCore"
+      "teamsVdiDefaultMode": "SlimCoreAndWebRtc"
     },
     "usgov": {
       "sharePointSuffix": ".sharepoint.us",

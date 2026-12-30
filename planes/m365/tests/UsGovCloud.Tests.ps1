@@ -181,7 +181,7 @@ Describe 'Contract C26 (contracts/cloud-environments.json) & Parameter Declarati
 
         $comm['graphEndpoint'] | Should -Be 'https://graph.microsoft.com'
         $comm['m365']['sharePointSuffix'] | Should -Be '.sharepoint.com'
-        $comm['capabilities']['teamsVdiDefaultMode'] | Should -Be 'SlimCore'
+        $comm['capabilities']['teamsVdiDefaultMode'] | Should -Be 'SlimCoreAndWebRtc'
 
         $usgov['graphEndpoint'] | Should -Be 'https://graph.microsoft.us'
         $usgov['m365']['sharePointSuffix'] | Should -Be '.sharepoint.us'

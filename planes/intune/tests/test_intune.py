@@ -579,7 +579,7 @@ $summary = & '{SCRIPTS_DIR / "Remove-AvdIntune.ps1"}' `
         raw_bytes = c26_path.read_bytes()
         self.assertEqual(
             hashlib.sha256(raw_bytes).hexdigest(),
-            "0228685c84a8ae85c886c7f14a0698deefca3bf9c7215c246e090e5f738a269c",
+            "4d1c7eb82fbe44295da88b2ff0021ce10c0a06cfdd3b10238af77ceab228c34c",
         )
         c26 = json.loads(raw_bytes.decode("utf-8"))
         self.assertEqual(c26["schema"], "avd-cloud-environments/v1")
@@ -1006,6 +1006,8 @@ $resolver = {{
 
         phys = json.loads((ROOT / "profiles" / "filters" / "physical-desktop.json").read_text(encoding="utf-8"))
         self.assertNotIn("not (device.model", phys["rule"])
+        self.assertIn('device.model -notContains "Cloud PC"', phys["rule"])
+        self.assertIn('device.deviceName -notContains "avd-"', phys["rule"])
 
         defender = json.loads(
             (ROOT / "profiles" / "settings-catalog" / "avd-defender-antivirus-baseline.json").read_text(encoding="utf-8")

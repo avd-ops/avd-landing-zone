@@ -59,7 +59,7 @@ function Resolve-AvdCloudEnvironment {
         $cloudDef['capabilities'] = @{}
     }
     if (-not $cloudDef['capabilities'].ContainsKey('teamsVdiDefaultMode') -or [string]::IsNullOrWhiteSpace([string]$cloudDef['capabilities']['teamsVdiDefaultMode'])) {
-        $cloudDef['capabilities']['teamsVdiDefaultMode'] = if ($Cloud -eq 'usgov') { 'WebRtc' } else { 'SlimCore' }
+        $cloudDef['capabilities']['teamsVdiDefaultMode'] = if ($Cloud -eq 'usgov') { 'WebRtc' } else { 'SlimCoreAndWebRtc' }
     }
     if (-not $cloudDef['capabilities'].ContainsKey('teamsVdiOptimizationModes')) {
         $cloudDef['capabilities']['teamsVdiOptimizationModes'] = if ($Cloud -eq 'usgov') {
