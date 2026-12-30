@@ -42,7 +42,8 @@
     "DeviceManagementServiceConfig.Read.All",
     "CloudPC.Read.All",
     "SharePointTenantSettings.Read.All",
-    "OrgSettings-Microsoft365Install.Read.All"
+    "OrgSettings-Microsoft365Install.Read.All",
+    "ConfigurationMonitoring.Read.All"
   ],
   "baseRw": [
     "User.Read",
@@ -54,7 +55,8 @@
     "Application.Read.All",
     "DeviceManagementConfiguration.ReadWrite.All",
     "DeviceManagementManagedDevices.ReadWrite.All",
-    "DeviceManagementServiceConfig.ReadWrite.All"
+    "DeviceManagementServiceConfig.ReadWrite.All",
+    "ConfigurationMonitoring.Read.All"
   ],
   "optIn": {
     "win365": {

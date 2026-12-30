@@ -83,7 +83,43 @@
         "screenCaptureProtection": true,
         "watermarking": true,
         "udpShortpathPublicStun": true,
-        "confidentialVms": true
+        "confidentialVms": true,
+        "powerPlatformVnetInjectionRegions": [
+          "eastus",
+          "westus",
+          "canadacentral",
+          "canadaeast",
+          "northeurope",
+          "westeurope",
+          "uksouth",
+          "ukwest",
+          "australiaeast",
+          "australiasoutheast",
+          "japaneast",
+          "japanwest",
+          "eastasia",
+          "southeastasia",
+          "francecentral",
+          "francesouth",
+          "germanywestcentral",
+          "germanynorth",
+          "switzerlandnorth",
+          "switzerlandwest",
+          "swedencentral",
+          "italynorth",
+          "norwayeast",
+          "norwaywest",
+          "centralindia",
+          "southindia",
+          "brazilsouth",
+          "brazilsoutheast",
+          "southafricanorth",
+          "southafricawest",
+          "koreacentral",
+          "koreasouth",
+          "uaenorth",
+          "uaecentral"
+        ]
       },
       "policyBuiltIns": {
         "desktopVirtualization": [
@@ -195,7 +231,11 @@
         "screenCaptureProtection": true,
         "watermarking": true,
         "udpShortpathPublicStun": true,
-        "confidentialVms": false
+        "confidentialVms": false,
+        "powerPlatformVnetInjectionRegions": [
+          "usgovtexas",
+          "usgovvirginia"
+        ]
       },
       "policyBuiltIns": {
         "desktopVirtualization": [
@@ -307,7 +347,43 @@
         "screenCaptureProtection": true,
         "watermarking": true,
         "udpShortpathPublicStun": true,
-        "confidentialVms": true
+        "confidentialVms": true,
+        "powerPlatformVnetInjectionRegions": [
+          "eastus",
+          "westus",
+          "canadacentral",
+          "canadaeast",
+          "northeurope",
+          "westeurope",
+          "uksouth",
+          "ukwest",
+          "australiaeast",
+          "australiasoutheast",
+          "japaneast",
+          "japanwest",
+          "eastasia",
+          "southeastasia",
+          "francecentral",
+          "francesouth",
+          "germanywestcentral",
+          "germanynorth",
+          "switzerlandnorth",
+          "switzerlandwest",
+          "swedencentral",
+          "italynorth",
+          "norwayeast",
+          "norwaywest",
+          "centralindia",
+          "southindia",
+          "brazilsouth",
+          "brazilsoutheast",
+          "southafricanorth",
+          "southafricawest",
+          "koreacentral",
+          "koreasouth",
+          "uaenorth",
+          "uaecentral"
+        ]
       },
       "policyBuiltIns": {
         "desktopVirtualization": [
@@ -418,7 +494,11 @@
         "screenCaptureProtection": true,
         "watermarking": true,
         "udpShortpathPublicStun": true,
-        "confidentialVms": false
+        "confidentialVms": false,
+        "powerPlatformVnetInjectionRegions": [
+          "usgovtexas",
+          "usgovvirginia"
+        ]
       },
       "policyBuiltIns": {
         "desktopVirtualization": [

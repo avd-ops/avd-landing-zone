@@ -220,7 +220,11 @@ Describe 'US Government (GCC High) Deployment, VNet Parity Fallback, and Live CL
         } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:azurePath -Encoding UTF8
     }
 
-    It 'skips Bicep VNet enterprise policy in usgovvirginia and stamps skipped: unsupported-in-usgov in manifest' {
+    It 'skips Bicep VNet enterprise policy in usgovarizona and stamps skipped: unsupported-in-usgov in manifest' {
+        $azCfg = Get-Content -LiteralPath $script:azurePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $azCfg.location = 'usgovarizona'
+        $azCfg | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:azurePath -Encoding UTF8
+
         & $script:deployScript `
             -Cloud 'usgov' `
             -EntraManifestPath $script:entraPath `
@@ -252,6 +256,10 @@ Describe 'US Government (GCC High) Deployment, VNet Parity Fallback, and Live CL
     }
 
     It 'routes live az rest calls to high.api.bap.microsoft.us with --resource and graph.microsoft.us and authenticates pac with --cloud UsGovHigh' {
+        $azCfg = Get-Content -LiteralPath $script:azurePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $azCfg.location = 'usgovarizona'
+        $azCfg | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:azurePath -Encoding UTF8
+
         $global:capturedAzCalls = [System.Collections.Generic.List[string]]::new()
         $global:capturedPacCalls = [System.Collections.Generic.List[string]]::new()
 
@@ -453,6 +461,7 @@ Describe 'US Government (GCC High) Deployment, VNet Parity Fallback, and Live CL
         $commAzure.powerPlatformDelegatedSubnetId = ''
         $commAzure | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $script:azurePath -Encoding UTF8
 
+        $global:envCreateCalled = $false
         $global:pacImportCalled = $false
         function global:Get-AzContext {
             return [pscustomobject]@{
@@ -470,7 +479,10 @@ Describe 'US Government (GCC High) Deployment, VNet Parity Fallback, and Live CL
             if ($joined -like '*scopes/admin/environments*') {
                 return '{"value":[{"name":"existing-1","properties":{"displayName":"Other Env","capacity":[{"capacityType":"Database","actualConsumption":3500}]}}]}'
             }
-            if ($joined -like '*POST*Microsoft.BusinessAppPlatform/environments*') { return '{"name":"env-low-cap"}' }
+            if ($joined -like '*POST*Microsoft.BusinessAppPlatform/environments*') {
+                $global:envCreateCalled = $true
+                return '{"name":"env-low-cap"}'
+            }
             if ($joined -like '*licensing/tenantCapacity*') { return '{"tenantCapacities":[{"capacityType":"Database","capacityUnits":"MB","totalCapacity":4096}]}' }
             if ($joined -like '*apiPolicies*' -and $joined -like '*GET*') { return '{"value":[]}' }
             if ($joined -like '*apiPolicies*' -and $joined -like '*PUT*') { return '{"name":"dlp-low-cap"}' }
@@ -495,13 +507,14 @@ Describe 'US Government (GCC High) Deployment, VNet Parity Fallback, and Live CL
                     -Confirm:$false
             } | Should -Throw '*Dataverse capacity preflight failed*'
 
+            $global:envCreateCalled | Should -BeFalse
             $global:pacImportCalled | Should -BeFalse
         }
         finally {
             Remove-Item -Path Function:\Get-AzContext -Force -ErrorAction SilentlyContinue
             Remove-Item -Path Function:\az -Force -ErrorAction SilentlyContinue
             Remove-Item -Path Function:\pac -Force -ErrorAction SilentlyContinue
-            Remove-Variable -Name pacImportCalled -Scope Global -ErrorAction SilentlyContinue
+            Remove-Variable -Name envCreateCalled, pacImportCalled -Scope Global -ErrorAction SilentlyContinue
         }
     }
 
@@ -585,6 +598,102 @@ Describe 'US Government (GCC High) Deployment, VNet Parity Fallback, and Live CL
             Remove-Item -Path Function:\az -Force -ErrorAction SilentlyContinue
             Remove-Item -Path Function:\pac -Force -ErrorAction SilentlyContinue
             Remove-Variable -Name epNewCalled, epEnableCalled, bicepFallbackUsed -Scope Global -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'deploys VNet subnet injection in usgovvirginia with -SecondaryDelegatedSubnetId in usgovtexas' {
+        $secondarySubnetId = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-avd-net-prod/providers/Microsoft.Network/virtualNetworks/vnet-avd-texas-prod/subnets/snet-powerplatform-2'
+        $global:capturedVnet2 = $null
+        $global:capturedSubnet2 = $null
+        $global:capturedPolicyLoc = $null
+        $global:capturedAzEnv = $null
+        $global:epEnableEndpoint = $null
+
+        function global:New-SubnetInjectionEnterprisePolicy {
+            param(
+                [string]$SubscriptionId,
+                [string]$ResourceGroupName,
+                [string]$PolicyName,
+                [string]$PolicyLocation,
+                [string]$VirtualNetworkId,
+                [string]$SubnetName,
+                [string]$VirtualNetworkId2,
+                [string]$SubnetName2,
+                [string]$TenantId,
+                [string]$AzureEnvironment
+            )
+            $global:capturedVnet2 = $VirtualNetworkId2
+            $global:capturedSubnet2 = $SubnetName2
+            $global:capturedPolicyLoc = $PolicyLocation
+            $global:capturedAzEnv = $AzureEnvironment
+            return [pscustomobject]@{ Id = "/subscriptions/$SubscriptionId/resourceGroups/$ResourceGroupName/providers/Microsoft.PowerPlatform/enterprisePolicies/$PolicyName" }
+        }
+        function global:Enable-SubnetInjection {
+            param([string]$EnvironmentId, [string]$PolicyArmId, [string]$Endpoint, [string]$AzureEnvironment)
+            $global:epEnableEndpoint = $Endpoint
+            return $true
+        }
+        function global:Get-AzContext {
+            return [pscustomobject]@{
+                Environment = [pscustomobject]@{
+                    Name = 'AzureUSGovernment'
+                }
+                Tenant      = [pscustomobject]@{
+                    Id = '00000000-0000-0000-0000-000000000088'
+                }
+            }
+        }
+        function global:az {
+            $joined = ($args -join ' ')
+            $global:LASTEXITCODE = 0
+            if ($joined -like 'cloud show*') { return 'AzureUSGovernment' }
+            if ($joined -like '*resource show*') { $global:LASTEXITCODE = 1; return '' }
+            if ($joined -like '*subscribedSkus*') { return '{"value":[{"capabilityStatus":"Enabled","servicePlans":[{"servicePlanName":"FLOW_P2"}]}]}' }
+            if ($joined -like '*scopes/admin/environments*') { return '{"value":[]}' }
+            if ($joined -like '*POST*Microsoft.BusinessAppPlatform/environments*') { return '{"name":"env-usgov-vnet-001"}' }
+            if ($joined -like '*licensing/tenantCapacity*') { return '{"tenantCapacities":[{"capacityType":"Database","capacityUnits":"MB","totalCapacity":4096}]}' }
+            if ($joined -like '*apiPolicies*' -and $joined -like '*GET*') { return '{"value":[]}' }
+            if ($joined -like '*apiPolicies*' -and $joined -like '*PUT*') { return '{"name":"dlp-usgov-vnet-001"}' }
+            return '{}'
+        }
+        function global:pac {
+            $global:LASTEXITCODE = 0
+            return 'OK'
+        }
+
+        try {
+            & $script:deployScript `
+                -Cloud 'usgov' `
+                -EntraManifestPath $script:entraPath `
+                -AzureOutputsPath $script:azurePath `
+                -SecondaryDelegatedSubnetId $secondarySubnetId `
+                -OutputPath $script:outManifest `
+                -RunManifestPath $script:runManifest `
+                -PackedSolutionZipPath $script:zipPath `
+                -ProvisioningPollIntervalSeconds 0 `
+                -Confirm:$false
+
+            $global:capturedVnet2 | Should -Be '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-avd-net-prod/providers/Microsoft.Network/virtualNetworks/vnet-avd-texas-prod'
+            $global:capturedSubnet2 | Should -Be 'snet-powerplatform-2'
+            $global:capturedPolicyLoc | Should -Be 'usgov'
+            $global:capturedAzEnv | Should -Be 'AzureUSGovernment'
+            $global:epEnableEndpoint | Should -Be 'usgovhigh'
+
+            $manifest = Get-Content -LiteralPath $script:outManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+            $manifest.enterprisePolicyStatus | Should -Be 'deployed'
+            $run = Get-Content -LiteralPath $script:runManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+            $run.enterprisePolicy.deployed | Should -BeTrue
+            $run.enterprisePolicy.provider | Should -Be 'Microsoft.PowerPlatform.EnterprisePolicies'
+            $run.enterprisePolicy.linkedToEnvironment | Should -BeTrue
+            $run.enterprisePolicy.linkStatus | Should -Be 'linked'
+        }
+        finally {
+            Remove-Item -Path Function:\Get-AzContext -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\New-SubnetInjectionEnterprisePolicy -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\Enable-SubnetInjection -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\az -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path Function:\pac -Force -ErrorAction SilentlyContinue
+            Remove-Variable -Name capturedVnet2, capturedSubnet2, capturedPolicyLoc, capturedAzEnv, epEnableEndpoint -Scope Global -ErrorAction SilentlyContinue
         }
     }
 }

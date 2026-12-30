@@ -1,0 +1,42 @@
+{
+ "schema":"m365-greenfield-handoff/v1",
+ "contractVersion":1,
+ "exportMode":"public-redacted",
+ "cloud":"usgov",
+ "sovereignProfile":"gcch-l4",
+ "posture":"itar-cui",
+ "environment":"prod",
+ "redactionStatus":"public-redacted",
+ "sovereignNotice":"UTCM disabled in usgov (gcch-l4); uses C26 graph.microsoft.us, O365USGovGCCHigh, TeamsGCCH.",
+ "billingDisclosures":[
+  {"id":"byo-dsc-runner-vm-meter","area":"BYO Microsoft365DSC runner","pricingStatus":"unknown","note":"External BYO Microsoft365DSC execution requires a Windows PowerShell 5.1 host; stop or remove temporary runner VMs after use."}
+ ],
+ "teardownDisclosures":[
+  {"id":"byo-dsc-runner-vm-cleanup","item":"BYO runner VM cleanup","detail":"Deallocate or delete any temporary Windows host used to run external Microsoft365DSC stopgap tooling."},
+  {"id":"m365-run-manifest-ledger","item":"M365 run manifest ledger","detail":"Preserve Deploy #1 run manifest with created=true entries across idempotency checks so Remove-AvdM365 can delete created policies."}
+ ],
+ "upstreamContracts":{"cloudEnvironmentsSchema":"avd-cloud-environments/v1","entraManifestSchema":"avd-ops-entra-manifest/v1","tenantId":"<tenant-id>"},
+ "utcm":{
+  "mode":"disabled",
+  "apiVersion":"v1.0",
+  "authModel":"service-principal-monitoring",
+  "servicePrincipals":{"tcmAppId":"03b07b79-c5bc-4b5e-9bfa-13acf4a99998","m365AdminServicesAppId":"6b91db1b-f05b-405a-a0b2-e3f60b28d645"},
+  "monitor":{
+   "displayName":"avdlz-gcch",
+   "dailyResourceCount":0,
+   "quotas":{"maxMonitorsPerTenant":30,"maxDailyResourcesPerTenant":800},
+   "baseline":{"displayName":"disabled","description":"No TCM in national clouds","parameters":[],"baselineResources":[]}
+  },
+  "snapshot":{"enabled":false,"monthlyQuotaLimit":20000,"resources":[]}
+ },
+ "nativeControlPlanes":{
+  "entra":{"baselinePath":"planes/entra/baselines/tenant-hardening-baseline.json","conditionalAccessDefaultState":"enabledForReportingButNotEnforced","breakGlassCountMin":2},
+  "intune":{"baselinePath":"planes/intune/baselines/tenant-hardening-baseline.json","assignmentFilterProfiles":["avd-multisession","avd-isolated"]},
+  "m365":{"workplaceBaselinePath":"planes/m365/baselines/vdi-workplace-baseline.json","hardeningBaselinePath":"planes/m365/baselines/tenant-hardening-baseline.json","excludedSyncExtensions":["pst","ost"],"teamsVdiMode":"WebRtc"},
+  "powerPlatform":{"dlpBaselinePath":"planes/power-platform/dlp/avd-dlp-baseline.json","enterprisePoliciesModule":"Microsoft.PowerPlatform.EnterprisePolicies"}
+ },
+ "externalByoHandoffs":{
+  "microsoft365Dsc":{"mode":"external-byo-stopgap","embeddedCode":false,"generatorIncluded":false,"applicableCases":["non-utcm-workloads-apply","usgov-parity"],"telemetryOptOutCmdlet":"Set-M365DSCTelemetryOption -Enabled $False","caveats":["WinPS 5.1 WMI LCM.","Opt out telemetry.","Set US Gov env."]}
+ },
+ "verificationBridge":{"script":"scripts/security/Invoke-AvdTenantHardening.ps1","defaultMode":"audit","posture":"itar-cui","cloud":"usgov","executionEligible":true,"utcmEvidenceMode":"none","tenantId":"<tenant-id>","controlMapping":[{"controlId":"M365-05","nativeTier":"TierB","utcmMonitorSupport":"none","fallbackPath":"invoke-avd-tenant-hardening"}]}
+}

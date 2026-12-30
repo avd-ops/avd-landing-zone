@@ -74,6 +74,7 @@ Add a lesson whenever a real run fails for a reason the tests didn't catch. The 
 | 0066 | [Windows 365 Cloud PC compliance targeting and secure-by-default redirection policies](0066-win365-cloudpc-compliance-and-default-redirection.md) | `planes/intune`, Win365 | — | `test_intune.py` (`test_win365_compliance_policy_rejects_cloudpc_incompatible_settings`) + Pester (`Deploy-AvdIntune.Tests.ps1`: Win365 compliance targeting & PATCH stripping) |
 | 0067 | [Live Graph, Intune, SharePoint, DNS, and Teams API quirks in tenant hardening](0067-tenant-hardening-live-graph-intune-teams-quirks.md) | Tenant hardening | #316 #318 #321 #322 #324 #327 | Pester (`TenantHardening.Tests.ps1`, `AvdLandingZone.Tests.ps1`) + `test_intune.py` |
 | 0068 | [M365 service plan names, Settings Catalog `PATCH`, and deployment ledger quirks](0068-m365-service-plans-and-settings-catalog-patch-quirks.md) | `planes/m365`, `planes/power-platform` | #330 #331 | `test_m365.py` + Pester (`UsGovCloud.Tests.ps1`) |
+| 0069 | [M365 greenfield handoff Phase 2 schema, redaction, C26, and skill-safety guards](0069-m365-greenfield-handoff-phase2.md) | `contracts/schemas`, `scripts/security`, `planes/power-platform`, CI | Phase 2 | `test_tenant_hardening_schemas.py`, `TenantHardening.Tests.ps1`, `UsGovCloud.Tests.ps1`, `check_skill_safety.py` |
 
 ## Template
 
