@@ -92,7 +92,9 @@
         "containmentAutoRevertMinutes": { "type": "integer", "minimum": 5, "maximum": 60 },
         "honeyHostPoolEnabled": { "type": "boolean" },
         "inSessionCanaryLureEnabled": { "type": "boolean" },
-        "ghostTrapEnabled": { "type": "boolean" }
+        "ghostTrapEnabled": { "type": "boolean" },
+        "imdsBlockLabVerified": { "type": "boolean" },
+        "quarantineHoldDefaultRetained": { "type": "boolean" }
       }
     }
   }

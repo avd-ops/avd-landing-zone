@@ -135,10 +135,22 @@ function Format-SnapShutResult {
     }
 }
 
+function Get-SanitizedControlText {
+    param([string]$Value)
+    if ($null -eq $Value) { return '' }
+    return ($Value -replace '[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFE00-\uFE0F\uFEFF\uFFF9-\uFFFB\uFFFD]', '')
+}
+
+function ConvertTo-PsSingleQuoted {
+    param([string]$Value)
+    $clean = Get-SanitizedControlText -Value $Value
+    return "'" + ($clean -replace "'", "''") + "'"
+}
+
 function Test-StrictIdentifier {
     param([string]$Value, [string]$Pattern)
     if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
-    if ($Value -match '[\r\n]') { return $false }
+    if ($Value -match '[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFE00-\uFE0F\uFEFF\uFFF9-\uFFFB\uFFFD]') { return $false }
     if ($Value -notmatch $Pattern) { return $false }
     $segments = $Value -split '/'
     foreach ($seg in $segments) {
@@ -297,18 +309,28 @@ if ([string]::IsNullOrWhiteSpace($primaryNicId)) {
     return Format-SnapShutResult -Status 'failed' -Reason 'primary-nic-missing'
 }
 
-# Build safe, injection-escaped L3 operator checklist.
-$safeUserRef = if (-not [string]::IsNullOrEmpty($CanaryUserObjectId)) { $CanaryUserObjectId } else { '<canary-user-object-id>' }
+# Build pure read-only, injection-escaped P4 L3 DART 4582026 operator checklist (zero Azure/Graph writes).
+$rawUserRef = if (-not [string]::IsNullOrEmpty($CanaryUserObjectId)) { $CanaryUserObjectId } else { '<canary-user-object-id>' }
+$qUserRef = ConvertTo-PsSingleQuoted $rawUserRef
+$qVmRef = ConvertTo-PsSingleQuoted $TargetVmResourceId
+$qRgRef = ConvertTo-PsSingleQuoted $AllowedResourceGroupName
+$qHpRef = ConvertTo-PsSingleQuoted $HostPoolResourceId
 $checklist = New-Object 'System.Collections.Generic.List[string]'
 if ($TrapMode -eq 'ModeA') {
-    $checklist.Add("Revoke-MgUserSignInSession -UserId '$safeUserRef'")
-    $checklist.Add("Update-MgUser -UserId '$safeUserRef' -AccountEnabled:`$false")
+    $checklist.Add("Revoke-MgUserSignInSession -UserId $qUserRef (Graph revokeSignInSessions)")
+    $checklist.Add("Update-MgUser -UserId $qUserRef -AccountEnabled:`$false")
 }
+else {
+    $checklist.Add("If any interactive or decoy user session entered the trap, run Revoke-MgUserSignInSession -UserId $qUserRef (Graph revokeSignInSessions) and disable the account.")
+}
+$checklist.Add("Rotate any non-trap AVD host-pool registration tokens in scope if shared identity paths exist (New-AzWvdRegistrationInfo; target trap hostPool=$qHpRef).")
 $checklist.Add('If any app/SP credential was touched or observed, execute DART 4582026 App/SP containment: disable Enterprise App sign-in, deactivate App Registration and remove owners, rotate secrets (prefer certificates or federated credentials), hold 90 minutes for ~60-minute bearer token expiry (CAE bypassable via omitted cp1), and remove SPs from Key Vault Administrator / Key Vault Secrets User at Tenant Root.')
-$checklist.Add('Audit control-plane persistence per DART 4582026: Azure Automation (incl. Gap A & Ghost Trap accounts), Azure Bastion (C2), Storage access keys, Azure Arc remote access/extensions, Intune scripts, unsigned MDE scripts, and Billing Scope / Tenant Root RBAC.')
+$checklist.Add("Preserve a separate human FSLogix snapshot out-of-band before any disk, share, or resource-group ($qRgRef) cleanup or deletion.")
+$checklist.Add('Rotate Storage account access keys and SAS tokens (distinct from host-pool registration token rotation) on any touched or adjacent storage accounts.')
+$checklist.Add('Audit control-plane persistence per DART 4582026: Billing Scope, Tenant Root RBAC, Azure Automation (incl. Gap A & Ghost Trap accounts), Azure Bastion (C2), Azure Arc remote access/extensions, Intune scripts, and unsigned MDE scripts.')
 $checklist.Add('Verify active-attack Entra CAP posture per DART 4582026: CAP 6 (block high-risk users), CAP 7 (block Device Code Flows), CAP 8 (block MS Graph utilities by authoritative App ID), and Workload ID CAPs.')
 $checklist.Add('Inspect captured logs and optional OS-disk snapshot out-of-band as a human analyst only; never pass raw trap telemetry to LLMs, avd-swarm, or Foundry.')
-$checklist.Add('After forensic preservation (or explicit -DiscardLastCopy), destroy and rebuild the Ghost Trap clean; never reuse a dirty trap VM.')
+$checklist.Add("Execute Tier 0 clean-room rebuild after forensic preservation (or explicit -DiscardLastCopy): destroy and rebuild $qVmRef clean; never reuse a dirty or compromised VM.")
 
 if (-not $PSCmdlet.ShouldProcess($TargetVmResourceId, 'Execute Ghost Trap Stage 3 Snap-Shut')) {
     return Format-SnapShutResult -Status 'whatif' -Reason 'whatif' -Checklist @($checklist)

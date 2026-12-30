@@ -288,6 +288,8 @@ Describe 'Export-AvdSecurityOutputs.ps1' {
             honeyHostPoolEnabled            = $true
             inSessionCanaryLureEnabled      = $true
             ghostTrapEnabled                = $false
+            imdsBlockLabVerified            = $false
+            quarantineHoldDefaultRetained   = $true
         }
         $result = & $scriptPath -DefensibleArchitecture $da
         $json = $result | ConvertTo-Json -Depth 6
@@ -297,6 +299,8 @@ Describe 'Export-AvdSecurityOutputs.ps1' {
         $result.defensibleArchitecture.honeyHostPoolEnabled | Should -BeTrue
         $result.defensibleArchitecture.inSessionCanaryLureEnabled | Should -BeTrue
         $result.defensibleArchitecture.ghostTrapEnabled | Should -BeFalse
+        $result.defensibleArchitecture.imdsBlockLabVerified | Should -BeFalse
+        $result.defensibleArchitecture.quarantineHoldDefaultRetained | Should -BeTrue
     }
 
     It 'rejects invalid NamePrefix values' {
@@ -698,7 +702,11 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
 
     BeforeEach {
         Mock Get-AzAccessToken { return @{ Token = 'fake-token' } }
-        Mock Get-AutomationVariable { return $true }
+        Mock Get-AutomationVariable {
+            param([string] $Name)
+            if ($Name -eq 'ImdsBlockLabVerified') { return $false }
+            return $true
+        }
         Mock Invoke-RestMethod { Invoke-FakeRestHandler -Uri $Uri -Method $Method -Headers $Headers -ContentType $ContentType -Body $Body }
     }
 
@@ -737,10 +745,18 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
             $pRaw | Should -Match 'MonthlyJobMinutesBudget'
             $pRaw | Should -Match 'ContainmentEnabled'
             $pRaw | Should -Match 'ContainmentRunbookName'
+            $pRaw | Should -Match 'ImdsBlockLabVerified'
+            $pRaw | Should -Match 'RetainQuarantineNsgOnAutoRevert'
             $pRaw | Should -Match 'Microsoft\.Automation/automationAccounts/runbooks'
             $pRaw | Should -Match 'networkSecurityGroups/join/action'
             $pRaw | Should -Match 'containment-state'
             $pDoc = Get-Content -Path $tmpContain -Raw | ConvertFrom-Json
+            $pDoc.parameters.imdsBlockLabVerified.type | Should -Be 'bool'
+            $pDoc.parameters.imdsBlockLabVerified.defaultValue | Should -BeFalse
+            $pDoc.parameters.retainQuarantineNsgOnAutoRevert.type | Should -Be 'bool'
+            $pDoc.parameters.retainQuarantineNsgOnAutoRevert.defaultValue | Should -BeTrue
+            $pDoc.outputs.imdsBlockLabVerified.value | Should -Be "[parameters('imdsBlockLabVerified')]"
+            $pDoc.outputs.retainQuarantineNsgOnAutoRevert.value | Should -Be "[parameters('retainQuarantineNsgOnAutoRevert')]"
             $roles = @($pDoc.resources | Where-Object { $_.type -eq 'Microsoft.Authorization/roleDefinitions' })
             $roles.Count | Should -Be 3
             foreach ($role in $roles) {
@@ -920,10 +936,23 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
         $fake.nic1NsgId | Should -Be $script:qNsgId
         $fake.vm1Tags['avd-quarantine-prev-nsg'] | Should -Be $script:origNsgId
         $iso.l3Handoff.requiresHumanL3 | Should -BeTrue
+        $iso.l3Handoff.readOnlyP4 | Should -BeTrue
+        $iso.details.imdsBlockLabVerified | Should -BeFalse
+        $iso.details.imdsFallbackRequired | Should -BeTrue
+        $iso.details.retainQuarantineNsgOnAutoRevert | Should -BeTrue
+        $wireServerIp = @('168', '63', '129', '16') -join '.'
+        $imdsIp = @('169', '254', '169', '254') -join '.'
+        $iso.details.imdsGuestFirewallFallback | Should -Match ([regex]::Escape($wireServerIp))
+        $iso.details.imdsGuestFirewallFallback | Should -Match ([regex]::Escape($imdsIp))
+        ($iso.warnings -join ' ') | Should -Match 'imdsBlockLabVerified=false'
         $iso.l3Handoff.cloudShellBlock | Should -Match 'Revoke-MgUserSignInSession'
+        $iso.l3Handoff.cloudShellBlock | Should -Match 'revokeSignInSessions'
         $iso.l3Handoff.cloudShellBlock | Should -Match 'New-AzWvdRegistrationInfo'
         $iso.l3Handoff.cloudShellBlock | Should -Match '90 min'
         $iso.l3Handoff.cloudShellBlock | Should -Match 'cp1'
+        $iso.l3Handoff.cloudShellBlock | Should -Match 'FSLogix snapshot'
+        $iso.l3Handoff.cloudShellBlock | Should -Match 'Storage account access keys'
+        $iso.l3Handoff.cloudShellBlock | Should -Match 'Billing Scope'
         $iso.l3Handoff.cloudShellBlock | Should -Match 'Key Vault Administrator'
         $iso.l3Handoff.cloudShellBlock | Should -Match 'Azure Automation'
         $iso.l3Handoff.cloudShellBlock | Should -Match 'Azure Bastion'
@@ -931,10 +960,16 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
         $iso.l3Handoff.cloudShellBlock | Should -Match 'CAP 6'
         $iso.l3Handoff.cloudShellBlock | Should -Match 'CAP 7'
         $iso.l3Handoff.cloudShellBlock | Should -Match 'CAP 8'
+        $iso.l3Handoff.cloudShellBlock | Should -Match 'Tier 0 clean-room rebuild'
         $checklistText = ($iso.l3Handoff.checklist -join "`n")
+        $checklistText | Should -Match 'revokeSignInSessions'
         $checklistText | Should -Match '90 minutes'
+        $checklistText | Should -Match 'FSLogix snapshot'
+        $checklistText | Should -Match 'Storage account access keys'
+        $checklistText | Should -Match 'Billing Scope'
         $checklistText | Should -Match 'Tenant Root'
         $checklistText | Should -Match 'CAP 8'
+        $checklistText | Should -Match 'Tier 0 clean-room rebuild'
 
         # SSRF ArmEndpoint refused
         $rSsrf = & $script:containmentScript -Action Status -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
@@ -994,14 +1029,26 @@ Describe 'AOF defensible architecture modules and deterministic L1 containment (
             -ContainmentEnabled $false -NowUtc ($script:now.AddMinutes(20))
         $rHoldExpired.status | Should -Be 'hold-expired'
 
-        # Revert succeeds AFTER expiry even with kill switch FALSE, keeping allowNewSession = false, warning about Autoscale, and reading prev-nsg from state store
+        # Wave 3 default retains quarantine NSG and allowNewSession = false after AutoRevertMinutes expiry unless -VerifiedFalsePositiveClear or -ForceRevert is supplied
         $fake.vm1Tags.Remove('avd-quarantine-hold')
         $fake.vm1Tags.Remove('avd-quarantine-hold-expires-utc')
         $fake.vm1Tags.Remove('avd-quarantine-prev-nsg')
-        $rRev = & $script:containmentScript -Action Revert -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
+        $rHeldDefault = & $script:containmentScript -Action Revert -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
             -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
             -StateAutomationAccountId $script:stateAaId -ContainmentEnabled $false -NowUtc ($script:now.AddMinutes(20))
+        $rHeldDefault.status | Should -Be 'held'
+        $rHeldDefault.reason | Should -Be 'quarantine-nsg-retained-awaiting-release'
+        $rHeldDefault.details.quarantineNsgRetained | Should -BeTrue
+        $rHeldDefault.details.allowNewSessionRestored | Should -BeFalse
+        $fake.nic1NsgId | Should -Be $script:qNsgId
+        $fake.vm1Allow | Should -BeFalse
+
+        # Revert succeeds AFTER expiry with -VerifiedFalsePositiveClear even with kill switch FALSE, keeping allowNewSession = false, warning about Autoscale, and reading prev-nsg from state store
+        $rRev = & $script:containmentScript -Action Revert -HostPoolResourceId $script:hpId -TargetVmResourceId $script:vm1Id `
+            -QuarantineNsgId $script:qNsgId -AllowedResourceGroupNames @('rg-avd-hosts') `
+            -StateAutomationAccountId $script:stateAaId -ContainmentEnabled $false -VerifiedFalsePositiveClear -NowUtc ($script:now.AddMinutes(20))
         $rRev.status | Should -Be 'reverted'
+        $rRev.details.releaseMechanism | Should -Be 'verified-false-positive-clear'
         $fake.nic1NsgId | Should -Be $script:origNsgId
         $fake.vm1Allow | Should -BeFalse
         $rRev.details.allowNewSessionRestored | Should -BeFalse
@@ -1758,6 +1805,303 @@ Describe 'Ghost Trap canary fixture and Stage 3 Snap-Shut (ADR 0047 Track C)' {
         }
         finally {
             Remove-Variable -Name AvdIdempCalls -Scope Global -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+Describe 'Wave 3 IMDS lab-verify flag, WireServer fallback, separated hold, and P4 checklist escaping (ADR 0079)' {
+    BeforeAll {
+        $script:w3Sub = '00000000-0000-0000-0000-000000000001'
+        $script:w3Rg = 'rg-avd-hosts'
+        $script:w3HpId = "/subscriptions/$($script:w3Sub)/resourceGroups/$($script:w3Rg)/providers/Microsoft.DesktopVirtualization/hostPools/hp-w3"
+        $script:w3VmId = "/subscriptions/$($script:w3Sub)/resourceGroups/$($script:w3Rg)/providers/Microsoft.Compute/virtualMachines/vm-w3-01"
+        $script:w3NicId = "/subscriptions/$($script:w3Sub)/resourceGroups/$($script:w3Rg)/providers/Microsoft.Network/networkInterfaces/nic-w3-01"
+        $script:w3OrigNsgId = "/subscriptions/$($script:w3Sub)/resourceGroups/$($script:w3Rg)/providers/Microsoft.Network/networkSecurityGroups/nsg-orig"
+        $script:w3QNsgId = "/subscriptions/$($script:w3Sub)/resourceGroups/$($script:w3Rg)/providers/Microsoft.Network/networkSecurityGroups/nsg-q"
+        $script:w3Script = Join-Path $repoRoot 'scripts/Invoke-AvdHostContainment.ps1'
+        $script:w3GtScript = Join-Path $repoRoot 'scripts/Invoke-AvdGhostTrapSnapShut.ps1'
+        $script:w3Now = [datetime]::Parse('2026-12-29T12:00:00Z').ToUniversalTime()
+    }
+
+    It 'exposes imdsBlockLabVerified=false and retainQuarantineNsgOnAutoRevert=true defaults in compiled main.bicep' {
+        $tmpMain = Join-Path ([System.IO.Path]::GetTempPath()) "avd-w3-main-$([guid]::NewGuid()).json"
+        try {
+            $out = az bicep build --file (Join-Path $repoRoot 'bicep/main.bicep') --outfile $tmpMain 2>&1
+            $LASTEXITCODE | Should -Be 0 -Because ($out -join "`n")
+            $doc = Get-Content -Path $tmpMain -Raw | ConvertFrom-Json
+            $doc.parameters.imdsBlockLabVerified.type | Should -Be 'bool'
+            $doc.parameters.imdsBlockLabVerified.defaultValue | Should -BeFalse
+            $doc.parameters.retainQuarantineNsgOnAutoRevert.type | Should -Be 'bool'
+            $doc.parameters.retainQuarantineNsgOnAutoRevert.defaultValue | Should -BeTrue
+            $doc.outputs.imdsBlockLabVerified.value | Should -Be "[parameters('imdsBlockLabVerified')]"
+            $doc.outputs.retainQuarantineNsgOnAutoRevert.value | Should -Be "[parameters('retainQuarantineNsgOnAutoRevert')]"
+        }
+        finally {
+            if (Test-Path $tmpMain) { Remove-Item $tmpMain -Force }
+        }
+    }
+
+    It 'emits WireServer-safe IMDS guest firewall fallback, supports explicit legacy auto-revert opt-out, and escapes single quotes in P4 checklists' {
+        $wireServerIp = @('168', '63', '129', '16') -join '.'
+        $imdsIp = @('169', '254', '169', '254') -join '.'
+
+        $global:AvdW3State = @{
+            vmId        = $script:w3VmId
+            healthyVmId = "/subscriptions/$($script:w3Sub)/resourceGroups/$($script:w3Rg)/providers/Microsoft.Compute/virtualMachines/vm-healthy-02"
+            hpId        = $script:w3HpId
+            nicId       = $script:w3NicId
+            origNsgId   = $script:w3OrigNsgId
+            qNsgId      = $script:w3QNsgId
+            nicNsgId    = $script:w3OrigNsgId
+            vmAllow     = $true
+            vmTags      = @{}
+        }
+
+        function Get-AutomationVariable {
+            param([string] $Name)
+            if ($Name -eq 'ContainmentEnabled') { return $true }
+            if ($Name -eq 'ImdsBlockLabVerified') { return $false }
+            if ($Name -eq 'RetainQuarantineNsgOnAutoRevert') { return $null }
+            return $null
+        }
+        function Get-AzAccessToken {
+            param([string] $ResourceUrl)
+            $null = $ResourceUrl
+            return [pscustomobject]@{ Token = 'fake-token' }
+        }
+        function Invoke-RestMethod {
+            param($Uri, $Method, $Headers, $ContentType, $Body)
+            $null = $Headers; $null = $ContentType
+            $st = $global:AvdW3State
+            $pq = ([uri]$Uri).PathAndQuery
+            $obj = if ($Body) { $Body | ConvertFrom-Json } else { $null }
+            if ($Method -eq 'GET' -and $pq -like "*$($st.healthyVmId)*") {
+                return @{ id = $st.healthyVmId; tags = @{}; properties = @{ networkProfile = @{ networkInterfaces = @() } } }
+            }
+            if ($Method -eq 'GET' -and $pq -like '*/virtualMachines/*') {
+                return @{ id = $st.vmId; tags = $st.vmTags; properties = @{ networkProfile = @{ networkInterfaces = @(@{ id = $st.nicId; properties = @{ primary = $true } }) } } }
+            }
+            if ($Method -eq 'GET' -and $pq -like '*/sessionHosts`?*') {
+                return @{
+                    value = @(
+                        @{ name = "hp-w3/vm';whoami;'.contoso.com"; properties = @{ resourceId = $st.vmId; status = 'Available'; allowNewSession = $st.vmAllow } },
+                        @{ name = 'hp-w3/vm-healthy-02.contoso.com'; properties = @{ resourceId = $st.healthyVmId; status = 'Available'; allowNewSession = $true } }
+                    )
+                }
+            }
+            if ($Method -eq 'GET' -and $pq -like '*/networkInterfaces/*') {
+                return @{ id = $st.nicId; properties = @{ networkSecurityGroup = @{ id = $st.nicNsgId } } }
+            }
+            if ($Method -eq 'PUT' -and $pq -like '*/tags/default*') {
+                $nm = @{}; foreach ($p in $obj.properties.tags.PSObject.Properties) { $nm[$p.Name] = [string]$p.Value }
+                $st.vmTags = $nm; return @{}
+            }
+            if ($Method -eq 'PATCH' -and $pq -like '*/sessionHosts/*') {
+                $st.vmAllow = [bool]$obj.properties.allowNewSession; return @{}
+            }
+            if ($Method -eq 'PUT' -and $pq -like '*/networkInterfaces/*') {
+                $st.nicNsgId = [string]$obj.properties.networkSecurityGroup.id; return @{}
+            }
+            throw "Unexpected ARM call: $Method $pq"
+        }
+
+        try {
+            $sigs = @{
+                Primary   = @{ SourceCategory = 'Host'; ResourceId = $script:w3VmId; TimestampUtc = $script:w3Now.AddMinutes(-2).ToString('o'); TriggeredBy = 'DeterministicAlert' }
+                Secondary = @{ SourceCategory = 'Network'; ResourceId = $script:w3VmId; TimestampUtc = $script:w3Now.AddMinutes(-1).ToString('o'); TriggeredBy = 'DeterministicAlert' }
+            }
+
+            $iso = & $script:w3Script -Action Isolate -HostPoolResourceId $script:w3HpId -TargetVmResourceId $script:w3VmId `
+                -QuarantineNsgId $script:w3QNsgId -AllowedResourceGroupNames @($script:w3Rg) `
+                -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true -NowUtc $script:w3Now
+            $iso.status | Should -Be 'isolated'
+            $iso.details.imdsBlockLabVerified | Should -BeFalse
+            $iso.details.imdsFallbackRequired | Should -BeTrue
+            $fb = $iso.details.imdsGuestFirewallFallback
+            $fb | Should -Match ([regex]::Escape('AVD-Allow-WireServer-TCP-80-32526'))
+            $fb | Should -Match ([regex]::Escape($wireServerIp))
+            $fb | Should -Match ([regex]::Escape($imdsIp))
+            $fb.IndexOf($wireServerIp) | Should -BeLessThan ($fb.IndexOf($imdsIp))
+            $fb | Should -Match ([regex]::Escape("--resource-group '$($script:w3Rg)' --name 'vm-w3-01'"))
+            $iso.l3Handoff.cloudShellBlock | Should -Match ([regex]::Escape("vm'';whoami;''.contoso.com"))
+
+            # Verify Get-SanitizedControlText + ConvertTo-PsSingleQuoted directly via script AST for injected VM/RG names
+            $tokens = $null; $parseErrs = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:w3Script, [ref]$tokens, [ref]$parseErrs)
+            $rmNode = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-SanitizedControlText' }, $true) | Select-Object -First 1
+            $fnNode = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'ConvertTo-PsSingleQuoted' }, $true) | Select-Object -First 1
+            $rmNode | Should -Not -BeNullOrEmpty
+            $fnNode | Should -Not -BeNullOrEmpty
+            $quotedVal = & ([scriptblock]::Create("$($rmNode.Extent.Text)`n$($fnNode.Extent.Text)`nConvertTo-PsSingleQuoted -Value `$args[0]")) "vm';whoami;'"
+            $quotedVal | Should -Be "'vm'';whoami;'''"
+
+            # Explicit legacy opt-out (-RetainQuarantineNsgOnAutoRevert $false) permits timed revert after expiry while still keeping allowNewSession = false
+            $revLegacy = & $script:w3Script -Action Revert -HostPoolResourceId $script:w3HpId -TargetVmResourceId $script:w3VmId `
+                -QuarantineNsgId $script:w3QNsgId -AllowedResourceGroupNames @($script:w3Rg) `
+                -RetainQuarantineNsgOnAutoRevert $false -NowUtc ($script:w3Now.AddMinutes(20))
+            $revLegacy.status | Should -Be 'reverted'
+            $revLegacy.details.releaseMechanism | Should -Be 'timed-auto-revert'
+            $global:AvdW3State.nicNsgId | Should -Be $script:w3OrigNsgId
+            $global:AvdW3State.vmAllow | Should -BeFalse
+        }
+        finally {
+            Remove-Variable -Name AvdW3State -Scope Global -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'emits full P4 DART 4582026 checklist with single-quote escaping in Invoke-AvdGhostTrapSnapShut.ps1' {
+        $gtSub = '00000000-0000-0000-0000-000000000001'
+        $gtRg = 'rg-avd-gt'
+        $gtHpId = "/subscriptions/$gtSub/resourceGroups/$gtRg/providers/Microsoft.DesktopVirtualization/hostPools/hp';evil;'"
+        $gtAgId = "/subscriptions/$gtSub/resourceGroups/$gtRg/providers/Microsoft.DesktopVirtualization/applicationGroups/ag-gt"
+        $gtVmId = "/subscriptions/$gtSub/resourceGroups/$gtRg/providers/Microsoft.Compute/virtualMachines/vm';trap;'"
+        $gtSealNsgId = "/subscriptions/$gtSub/resourceGroups/$gtRg/providers/Microsoft.Network/networkSecurityGroups/nsg-seal"
+
+        function Get-AutomationVariable {
+            param([string] $Name)
+            if ($Name -eq 'SnapShutEnabled') { return $true }
+            return $null
+        }
+        function Invoke-AzRestMethod {
+            param([string] $Method, [string] $Path, [string] $Payload = '', [hashtable] $Headers = $null)
+            $null = $Payload; $null = $Headers
+            if ($Method -eq 'GET' -and $Path -like '*virtualMachines/*') {
+                $body = @{
+                    id         = $gtVmId
+                    tags       = @{ 'avd-security-canary' = 'true'; 'avd-containment-exclude' = 'true' }
+                    properties = @{ networkProfile = @{ networkInterfaces = @(@{ id = "/subscriptions/$gtSub/resourceGroups/$gtRg/providers/Microsoft.Network/networkInterfaces/nic-gt"; properties = @{ primary = $true } }) } }
+                } | ConvertTo-Json -Depth 6 -Compress
+                return @{ StatusCode = 200; Content = $body }
+            }
+            return @{ StatusCode = 404; Content = '{}' }
+        }
+
+        $res = & $script:w3GtScript -HostPoolResourceId $gtHpId -ApplicationGroupResourceId $gtAgId `
+            -TargetVmResourceId $gtVmId -SealNsgId $gtSealNsgId -AllowedResourceGroupName $gtRg `
+            -TrapMode ModeB -SnapShutEnabled $true -WhatIf
+        $res.status | Should -Be 'whatif'
+        $cl = ($res.l3OperatorChecklist -join "`n")
+        $cl | Should -Match 'Revoke-MgUserSignInSession'
+        $cl | Should -Match 'revokeSignInSessions'
+        $cl | Should -Match 'New-AzWvdRegistrationInfo'
+        $cl | Should -Match '90 minutes'
+        $cl | Should -Match 'cp1'
+        $cl | Should -Match 'FSLogix snapshot'
+        $cl | Should -Match 'Storage account access keys'
+        $cl | Should -Match 'Billing Scope'
+        $cl | Should -Match 'Tenant Root'
+        $cl | Should -Match 'Azure Automation'
+        $cl | Should -Match 'Azure Bastion'
+        $cl | Should -Match 'Azure Arc'
+        $cl | Should -Match 'CAP 6'
+        $cl | Should -Match 'CAP 7'
+        $cl | Should -Match 'CAP 8'
+        $cl | Should -Match 'Tier 0 clean-room rebuild'
+        $cl | Should -Match "hp'';evil;''"
+        $cl | Should -Match "vm'';trap;''"
+    }
+
+    It 'strips LF/CR/Unicode line-separators/bidi chars in P4 checklists and prevents comment-breakout CommandAst injection' {
+        $lf = [char]0x0A
+        $cr = [char]0x0D
+        $lsep = [char]0x2028
+        $psep = [char]0x2029
+        $rlo = [char]0x202E
+        $zwsp = [char]0x200B
+        $bom = [char]0xFEFF
+        $c0 = [char]0x07
+        $c1 = [char]0x85
+
+        $poisonedSh = "hp-w3/host01${lf}Write-Output 'INJECTED_VIA_LF'${cr}Invoke-Expression 'pwn'${lsep}Write-Host 'LSEP'${psep}${rlo}${zwsp}${bom}${c0}${c1}#"
+
+        $global:AvdW3InjState = @{
+            vmId        = $script:w3VmId
+            healthyVmId = "/subscriptions/$($script:w3Sub)/resourceGroups/$($script:w3Rg)/providers/Microsoft.Compute/virtualMachines/vm-healthy-02"
+            hpId        = $script:w3HpId
+            nicId       = $script:w3NicId
+            origNsgId   = $script:w3OrigNsgId
+            qNsgId      = $script:w3QNsgId
+            nicNsgId    = $script:w3OrigNsgId
+            shName      = $poisonedSh
+        }
+
+        function Get-AutomationVariable {
+            param([string] $Name)
+            if ($Name -eq 'ContainmentEnabled') { return $true }
+            if ($Name -eq 'ImdsBlockLabVerified') { return $false }
+            return $true
+        }
+        function Get-AzAccessToken {
+            param([string] $ResourceUrl)
+            $null = $ResourceUrl
+            return [pscustomobject]@{ Token = 'fake-token' }
+        }
+        function Invoke-RestMethod {
+            param($Uri, $Method, $Headers, $ContentType, $Body)
+            $null = $Headers; $null = $ContentType; $null = $Body
+            $st = $global:AvdW3InjState
+            $pq = ([uri]$Uri).PathAndQuery
+            if ($Method -eq 'GET' -and $pq -like "*$($st.healthyVmId)*") {
+                return @{ id = $st.healthyVmId; tags = @{}; properties = @{ networkProfile = @{ networkInterfaces = @() } } }
+            }
+            if ($Method -eq 'GET' -and $pq -like '*/virtualMachines/*') {
+                return @{ id = $st.vmId; tags = @{}; properties = @{ networkProfile = @{ networkInterfaces = @(@{ id = $st.nicId; properties = @{ primary = $true } }) } } }
+            }
+            if ($Method -eq 'GET' -and $pq -like '*/sessionHosts`?*') {
+                return @{
+                    value = @(
+                        @{ name = $st.shName; properties = @{ resourceId = $st.vmId; status = 'Available'; allowNewSession = $true } },
+                        @{ name = 'hp-w3/vm-healthy-02.contoso.com'; properties = @{ resourceId = $st.healthyVmId; status = 'Available'; allowNewSession = $true } }
+                    )
+                }
+            }
+            throw "Unexpected ARM call: $Method $pq"
+        }
+
+        try {
+            $sigs = @{
+                Primary   = @{ SourceCategory = 'Host'; ResourceId = $script:w3VmId; TimestampUtc = $script:w3Now.AddMinutes(-2).ToString('o'); TriggeredBy = 'DeterministicAlert' }
+                Secondary = @{ SourceCategory = 'Network'; ResourceId = $script:w3VmId; TimestampUtc = $script:w3Now.AddMinutes(-1).ToString('o'); TriggeredBy = 'DeterministicAlert' }
+            }
+
+            $res = & $script:w3Script -Action Isolate -HostPoolResourceId $script:w3HpId -TargetVmResourceId $script:w3VmId `
+                -QuarantineNsgId $script:w3QNsgId -AllowedResourceGroupNames @($script:w3Rg) `
+                -PrimarySignal $sigs.Primary -SecondarySignal $sigs.Secondary -ContainmentEnabled $true -NowUtc $script:w3Now -WhatIf
+            $res.status | Should -Be 'whatif'
+            $block = $res.l3Handoff.cloudShellBlock
+            $block | Should -Not -Match '[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFEFF]'
+
+            $parseErrs = $null; $tokens = $null
+            $parsed = [System.Management.Automation.Language.Parser]::ParseInput($block, [ref]$tokens, [ref]$parseErrs)
+            $parseErrs.Count | Should -Be 0
+            $cmdNames = @($parsed.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() })
+            $cmdNames | Should -Not -Contain 'Write-Output'
+            $cmdNames | Should -Not -Contain 'Invoke-Expression'
+            $cmdNames | Should -Not -Contain 'Write-Host'
+            $cmdNames | Should -Be @('Connect-MgGraph', 'Revoke-MgUserSignInSession', 'Get-Date', 'New-AzWvdRegistrationInfo', 'Out-Null')
+
+            # Verify Ghost Trap refuses bidi/line-separator characters in identifiers and strips them in ConvertTo-PsSingleQuoted
+            $gtSub = '00000000-0000-0000-0000-000000000001'
+            $gtRg = 'rg-avd-gt'
+            $gtHpId = "/subscriptions/$gtSub/resourceGroups/$gtRg/providers/Microsoft.DesktopVirtualization/hostPools/hp-gt"
+            $gtAgId = "/subscriptions/$gtSub/resourceGroups/$gtRg/providers/Microsoft.DesktopVirtualization/applicationGroups/ag-gt"
+            $gtSealNsgId = "/subscriptions/$gtSub/resourceGroups/$gtRg/providers/Microsoft.Network/networkSecurityGroups/nsg-seal"
+            $poisonedGtVmId = "/subscriptions/$gtSub/resourceGroups/$gtRg/providers/Microsoft.Compute/virtualMachines/vm${rlo}${lsep}Write-Output"
+            $rGtBad = & $script:w3GtScript -HostPoolResourceId $gtHpId -ApplicationGroupResourceId $gtAgId `
+                -TargetVmResourceId $poisonedGtVmId -SealNsgId $gtSealNsgId -AllowedResourceGroupName $gtRg `
+                -TrapMode ModeB -SnapShutEnabled $true -WhatIf
+            $rGtBad.status | Should -Be 'refused'
+            $rGtBad.reason | Should -Be 'invalid-vm-id'
+
+            $gtTokens = $null; $gtErrs = $null
+            $gtAst = [System.Management.Automation.Language.Parser]::ParseFile($script:w3GtScript, [ref]$gtTokens, [ref]$gtErrs)
+            $gtRm = $gtAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-SanitizedControlText' }, $true) | Select-Object -First 1
+            $gtFn = $gtAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'ConvertTo-PsSingleQuoted' }, $true) | Select-Object -First 1
+            $gtQuoted = & ([scriptblock]::Create("$($gtRm.Extent.Text)`n$($gtFn.Extent.Text)`nConvertTo-PsSingleQuoted -Value `$args[0]")) "a${lf}'${cr}${lsep}${psep}${rlo}${zwsp}${bom}b"
+            $gtQuoted | Should -Be "'a''b'"
+        }
+        finally {
+            Remove-Variable -Name AvdW3InjState -Scope Global -ErrorAction SilentlyContinue
         }
     }
 }
