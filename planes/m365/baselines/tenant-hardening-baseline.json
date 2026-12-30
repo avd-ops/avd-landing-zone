@@ -11,7 +11,7 @@
       "exchangeEnvironmentName": "O365Default",
       "teamsAdminEnvironment": null,
       "spfInclude": "spf.protection.outlook.com",
-      "teamsVdiDefaultMode": "SlimCore"
+      "teamsVdiDefaultMode": "SlimCoreAndWebRtc"
     },
     "usgov": {
       "graphEndpoint": "https://graph.microsoft.us",

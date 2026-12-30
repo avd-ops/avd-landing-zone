@@ -158,7 +158,7 @@ def validate_baseline_data(data: Any, label: str, errors: list[str]) -> None:
             errors.append(f"{label}: 'cloudProfiles' must be an object")
         else:
             for cid, expected_suffix, expected_mode in (
-                ("commercial", ".sharepoint.com", "SlimCore"),
+                ("commercial", ".sharepoint.com", "SlimCoreAndWebRtc"),
                 ("usgov", ".sharepoint.us", "WebRtc"),
             ):
                 cprof = cloud_profiles.get(cid)

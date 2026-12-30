@@ -136,6 +136,7 @@
           "type": "string",
           "enum": [
             "SlimCore",
+            "SlimCoreAndWebRtc",
             "WebRtc"
           ]
         }

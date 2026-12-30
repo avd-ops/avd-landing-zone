@@ -164,8 +164,8 @@
         ]
       },
       "privateDnsZones": {
-        "avdConnection": "privatelink.avd.azure.us",
-        "avdDiscovery": "privatelink.avd.azure.us",
+        "avdConnection": "privatelink.wvd.azure.us",
+        "avdDiscovery": "privatelink.wvd.azure.us",
         "avdGlobal": "privatelink-global.wvd.azure.us",
         "azureFiles": "privatelink.file.core.usgovcloudapi.net",
         "azureBlob": "privatelink.blob.core.usgovcloudapi.net",
@@ -385,8 +385,8 @@
         ]
       },
       "privateDnsZones": {
-        "avdConnection": "privatelink.avd.azure.us",
-        "avdDiscovery": "privatelink.avd.azure.us",
+        "avdConnection": "privatelink.wvd.azure.us",
+        "avdDiscovery": "privatelink.wvd.azure.us",
         "avdGlobal": "privatelink-global.wvd.azure.us",
         "azureFiles": "privatelink.file.core.usgovcloudapi.net",
         "azureBlob": "privatelink.blob.core.usgovcloudapi.net",
