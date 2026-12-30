@@ -73,6 +73,7 @@ Add a lesson whenever a real run fails for a reason the tests didn't catch. The 
 | 0065 | [Intune compliance PATCH rejects `scheduledActionsForRule`, and Win365 Graph v1.0 requires exact `azureADJoin` casing and current fields](0065-intune-compliance-patch-and-win365-graph-v1-payloads.md) | `planes/intune`, Win365 | — | `test_intune.py` (`test_win365_profile_rejects_invalid_graph_v1_fields`) + Pester (`Deploy-AvdIntune.Tests.ps1`: PATCH stripping & Graph v1.0 Win365 payloads) |
 | 0066 | [Windows 365 Cloud PC compliance targeting and secure-by-default redirection policies](0066-win365-cloudpc-compliance-and-default-redirection.md) | `planes/intune`, Win365 | — | `test_intune.py` (`test_win365_compliance_policy_rejects_cloudpc_incompatible_settings`) + Pester (`Deploy-AvdIntune.Tests.ps1`: Win365 compliance targeting & PATCH stripping) |
 | 0067 | [Live Graph, Intune, SharePoint, DNS, and Teams API quirks in tenant hardening](0067-tenant-hardening-live-graph-intune-teams-quirks.md) | Tenant hardening | #316 #318 #321 #322 #324 #327 | Pester (`TenantHardening.Tests.ps1`, `AvdLandingZone.Tests.ps1`) + `test_intune.py` |
+| 0068 | [M365 service plan names, Settings Catalog `PATCH`, and deployment ledger quirks](0068-m365-service-plans-and-settings-catalog-patch-quirks.md) | `planes/m365`, `planes/power-platform` | #330 #331 | `test_m365.py` + Pester (`UsGovCloud.Tests.ps1`) |
 
 ## Template
 
