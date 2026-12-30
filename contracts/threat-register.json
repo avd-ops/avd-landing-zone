@@ -1,7 +1,7 @@
 {
   "schema": "avd-threat-register/v1",
   "version": "1.0.0",
-  "updated": "2026-12-29",
+  "updated": "2026-12-30",
   "threats": [
     {
       "id": "AVD-T01",
@@ -44,6 +44,20 @@
           "url": "https://learn.microsoft.com/windows-app/require-device-security-compliance-intune",
           "addedUtc": "2026-12-29T00:00:00Z",
           "summary": "Require client device security compliance with Intune and Conditional Access for Windows App."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t01-learn-dod-overview",
+          "url": "https://learn.microsoft.com/azure/azure-government/documentation-government-overview-dod",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Microsoft Entra ID P1 and P2 availability in DoD IL5 regions while client-compliance posture depends on Intune DoD scope."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t01-learn-intune-gov",
+          "url": "https://learn.microsoft.com/intune/fundamentals/government-service",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Intune GCC High and DoD service availability and feature differences compared to commercial Intune."
         }
       ],
       "controls": [
@@ -103,13 +117,17 @@
       },
       "proofByCloud": {
         "commercial": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-landing-zone/actions/runs/52654432699",
+          "testRef": "build/tests/ci/test_secure_defaults_gate.py"
         },
         "azure-usgov": {
           "status": "not_assessed"
         },
         "m365-gcch": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-landing-zone/actions/runs/52654432699",
+          "testRef": "build/tests/ci/test_secure_defaults_gate.py"
         },
         "dod": {
           "status": "not_assessed"
@@ -148,6 +166,13 @@
           "url": "https://learn.microsoft.com/azure/virtual-desktop/set-up-mfa",
           "addedUtc": "2026-12-29T00:00:00Z",
           "summary": "Leave legacy authentication clients blocked and target Conditional Access to AVD browser, desktop, and mobile clients."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t02-learn-dod-overview",
+          "url": "https://learn.microsoft.com/azure/azure-government/documentation-government-overview-dod",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Microsoft Entra ID P1 and P2 availability in Azure Government DoD IL5 scope."
         }
       ],
       "controls": [
@@ -191,13 +216,17 @@
       },
       "proofByCloud": {
         "commercial": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-landing-zone/actions/runs/52654432699",
+          "testRef": "build/tests/ci/test_secure_defaults_gate.py"
         },
         "azure-usgov": {
           "status": "not_assessed"
         },
         "m365-gcch": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-landing-zone/actions/runs/52654432699",
+          "testRef": "build/tests/ci/test_secure_defaults_gate.py"
         },
         "dod": {
           "status": "not_assessed"
@@ -237,6 +266,13 @@
           "url": "https://learn.microsoft.com/azure/virtual-desktop/security-guide",
           "addedUtc": "2026-12-29T00:00:00Z",
           "summary": "Restrict admin roles, enforce least-privilege delegated scopes, and audit service principal permissions."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t03-learn-dod-overview",
+          "url": "https://learn.microsoft.com/azure/azure-government/documentation-government-overview-dod",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Microsoft Entra ID and Microsoft Graph authorization scope in Azure Government DoD IL5."
         }
       ],
       "controls": [
@@ -327,6 +363,13 @@
           "url": "https://learn.microsoft.com/azure/virtual-desktop/diagnostics-log-analytics",
           "addedUtc": "2026-12-29T00:00:00Z",
           "summary": "Monitor AVD HostRegistration and Management diagnostic categories to detect unexpected host joins."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t04-learn-dod-auditscope",
+          "url": "https://learn.microsoft.com/azure/azure-government/compliance/azure-services-in-fedramp-auditscope",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Azure Virtual Desktop and Azure Monitor DoD IL4 and IL5WI compliance scope in Azure Government."
         }
       ],
       "controls": [
@@ -370,7 +413,9 @@
       },
       "proofByCloud": {
         "commercial": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-swarm/actions/runs/52654698496",
+          "testRef": "scripts/agentops_eval.py"
         },
         "azure-usgov": {
           "status": "not_assessed"
@@ -405,7 +450,7 @@
       "cloudParity": {
         "commercial": "Documented",
         "azure-usgov": "Documented",
-        "m365-gcch": "N/A",
+        "m365-gcch": "Documented",
         "dod": "Partial",
         "secretTopSecretNote": "not publicly documented -- verify with Microsoft account team"
       },
@@ -423,6 +468,27 @@
           "url": "https://learn.microsoft.com/intune/device-updates/windows/manage-update-rings",
           "addedUtc": "2026-12-29T00:00:00Z",
           "summary": "Enforce Intune update rings and patching cadence across session hosts to remediate RDP protocol CVEs."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t05-learn-win365-gov",
+          "url": "https://learn.microsoft.com/windows-365/enterprise/introduction-windows-365-government",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Windows 365 Government support for GCC High tenants at DoD Impact Level 4 on Azure Government."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t05-learn-intune-gov",
+          "url": "https://learn.microsoft.com/intune/fundamentals/government-service",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Intune GCC High and DoD availability and planned update-ring limitations relative to commercial Intune."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t05-learn-dod-auditscope",
+          "url": "https://learn.microsoft.com/azure/azure-government/compliance/azure-services-in-fedramp-auditscope",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Azure Virtual Desktop DoD IL4 and IL5WI compliance scope in Azure Government."
         }
       ],
       "controls": [
@@ -526,6 +592,20 @@
           "url": "https://learn.microsoft.com/azure/virtual-desktop/redirection-remote-desktop-protocol",
           "addedUtc": "2026-12-29T00:00:00Z",
           "summary": "Restrict RDP peripheral and drive redirection on session hosts using host pool properties and Intune policy."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t06-learn-dod-auditscope",
+          "url": "https://learn.microsoft.com/azure/azure-government/compliance/azure-services-in-fedramp-auditscope",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Azure Virtual Desktop DoD IL4 and IL5WI compliance scope in Azure Government."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t06-learn-intune-gov",
+          "url": "https://learn.microsoft.com/intune/fundamentals/government-service",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Intune GCC High and DoD standard MDM device configuration profile support."
         }
       ],
       "controls": [
@@ -570,13 +650,17 @@
       },
       "proofByCloud": {
         "commercial": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-landing-zone/actions/runs/52654432699",
+          "testRef": "build/tests/ci/test_secure_defaults_gate.py; avd-swarm/scripts/agentops_eval.py (runs/52654698496)"
         },
         "azure-usgov": {
           "status": "not_assessed"
         },
         "m365-gcch": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-landing-zone/actions/runs/52654432699",
+          "testRef": "build/tests/ci/test_secure_defaults_gate.py"
         },
         "dod": {
           "status": "not_assessed"
@@ -614,6 +698,20 @@
           "url": "https://learn.microsoft.com/azure/virtual-desktop/publish-applications-stream-remoteapp",
           "addedUtc": "2026-12-29T00:00:00Z",
           "summary": "Separate RemoteApp and desktop application groups and enforce shell/AppLocker restrictions on RemoteApp hosts."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t07-learn-dod-auditscope",
+          "url": "https://learn.microsoft.com/azure/azure-government/compliance/azure-services-in-fedramp-auditscope",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Azure Virtual Desktop DoD IL4 and IL5WI compliance scope in Azure Government."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t07-learn-intune-gov",
+          "url": "https://learn.microsoft.com/intune/fundamentals/government-service",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Intune GCC High and DoD MDM support and multi-session AVD exclusions."
         }
       ],
       "controls": [
@@ -709,6 +807,20 @@
           "url": "https://learn.microsoft.com/azure/virtual-desktop/watermarking",
           "addedUtc": "2026-12-29T00:00:00Z",
           "summary": "Enable QR-code watermarking alongside screen capture protection for sensitive sessions."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t08-learn-dod-auditscope",
+          "url": "https://learn.microsoft.com/azure/azure-government/compliance/azure-services-in-fedramp-auditscope",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Azure Virtual Desktop DoD IL4 and IL5WI compliance scope in Azure Government."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t08-learn-intune-gov",
+          "url": "https://learn.microsoft.com/intune/fundamentals/government-service",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Intune GCC High and DoD MDM support and multi-session AVD feature differences."
         }
       ],
       "controls": [
@@ -750,13 +862,17 @@
       },
       "proofByCloud": {
         "commercial": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-landing-zone/actions/runs/52654432699",
+          "testRef": "build/tests/ci/test_secure_defaults_gate.py; avd-swarm/scripts/agentops_eval.py (runs/52654698496)"
         },
         "azure-usgov": {
           "status": "not_assessed"
         },
         "m365-gcch": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-landing-zone/actions/runs/52654432699",
+          "testRef": "build/tests/ci/test_secure_defaults_gate.py"
         },
         "dod": {
           "status": "not_assessed"
@@ -794,6 +910,20 @@
           "url": "https://learn.microsoft.com/azure/virtual-desktop/security-guide",
           "addedUtc": "2026-12-29T00:00:00Z",
           "summary": "Never grant standard users local administrator rights on pooled multi-session hosts and require Trusted Launch."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t09-learn-dod-auditscope",
+          "url": "https://learn.microsoft.com/azure/azure-government/compliance/azure-services-in-fedramp-auditscope",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Azure Virtual Desktop DoD IL4 and IL5WI compliance scope in Azure Government."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t09-learn-intune-gov",
+          "url": "https://learn.microsoft.com/intune/fundamentals/government-service",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Intune GCC High and DoD standard MDM configuration support."
         }
       ],
       "controls": [
@@ -847,7 +977,9 @@
       },
       "proofByCloud": {
         "commercial": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-swarm/actions/runs/52654698496",
+          "testRef": "scripts/agentops_eval.py"
         },
         "azure-usgov": {
           "status": "not_assessed"
@@ -893,6 +1025,20 @@
           "url": "https://learn.microsoft.com/azure/virtual-desktop/security-guide",
           "addedUtc": "2026-12-29T00:00:00Z",
           "summary": "Enable App Control for Business (WDAC) and ASR rules on session hosts to block unauthorized scripts and binaries."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t10-learn-dod-auditscope",
+          "url": "https://learn.microsoft.com/azure/azure-government/compliance/azure-services-in-fedramp-auditscope",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Azure Virtual Desktop and Defender for Endpoint DoD IL4 and IL5WI scope in Azure Government."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t10-learn-intune-gov",
+          "url": "https://learn.microsoft.com/intune/fundamentals/government-service",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Intune GCC High and DoD support for Defender for Endpoint security settings management."
         }
       ],
       "controls": [
@@ -982,6 +1128,13 @@
           "url": "https://learn.microsoft.com/azure/virtual-network/what-is-ip-address-168-63-129-16",
           "addedUtc": "2026-12-29T00:00:00Z",
           "summary": "Scope session-host Managed Identity RBAC to zero privileges and isolate Azure Instance Metadata Service (IMDS) / AzurePlatformIMDS access."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t11-learn-dod-overview",
+          "url": "https://learn.microsoft.com/azure/azure-government/documentation-government-overview-dod",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Virtual Machines and Virtual Network DoD IL5 scope in Azure Government."
         }
       ],
       "controls": [
@@ -1023,10 +1176,14 @@
       },
       "proofByCloud": {
         "commercial": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-landing-zone/actions/runs/52654432713",
+          "testRef": "planes/security/tests/AvdSecurity.Tests.ps1"
         },
         "azure-usgov": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-landing-zone/actions/runs/52654432713",
+          "testRef": "planes/security/tests/AvdSecurity.Tests.ps1"
         },
         "m365-gcch": {
           "status": "not_assessed"
@@ -1068,6 +1225,13 @@
           "url": "https://learn.microsoft.com/azure/virtual-desktop/security-guide",
           "addedUtc": "2026-12-29T00:00:00Z",
           "summary": "Restrict intra-subnet east-west traffic and enforce explicit outbound egress controls on session host subnets."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t12-learn-dod-overview",
+          "url": "https://learn.microsoft.com/azure/azure-government/documentation-government-overview-dod",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Virtual Network, Azure Firewall, and Network Watcher DoD IL5 scope in Azure Government."
         }
       ],
       "controls": [
@@ -1113,10 +1277,14 @@
       },
       "proofByCloud": {
         "commercial": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-landing-zone/actions/runs/52654432713",
+          "testRef": "planes/security/tests/AvdSecurity.Tests.ps1; build/tests/ci/test_secure_defaults_gate.py (runs/52654432699)"
         },
         "azure-usgov": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-landing-zone/actions/runs/52654432713",
+          "testRef": "planes/security/tests/AvdSecurity.Tests.ps1"
         },
         "m365-gcch": {
           "status": "not_assessed"
@@ -1165,6 +1333,13 @@
           "url": "https://learn.microsoft.com/intune/device-security/security-baselines/overview",
           "addedUtc": "2026-12-29T00:00:00Z",
           "summary": "Review Intune security baseline defaults before assigning them to multi-session AVD hosts."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t13-learn-intune-gov",
+          "url": "https://learn.microsoft.com/intune/fundamentals/government-service",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Intune GCC High and DoD MDM support and multi-session AVD caveats."
         }
       ],
       "controls": [
@@ -1253,6 +1428,13 @@
           "url": "https://learn.microsoft.com/azure/virtual-desktop/store-fslogix-profile",
           "addedUtc": "2026-12-29T00:00:00Z",
           "summary": "Enforce Creator Owner per-user NTFS and SMB permissions on Azure Files FSLogix profile shares."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t14-learn-dod-overview",
+          "url": "https://learn.microsoft.com/azure/azure-government/documentation-government-overview-dod",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Azure Files storage DoD IL5 scope in Azure Government."
         }
       ],
       "controls": [
@@ -1340,6 +1522,13 @@
           "url": "https://learn.microsoft.com/azure/storage/files/storage-files-identity-auth-hybrid-identities-enable",
           "addedUtc": "2026-12-29T00:00:00Z",
           "summary": "Restrict Azure Files public network access, disable shared key access where supported, and scope Entra Kerberos apps."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t15-learn-dod-overview",
+          "url": "https://learn.microsoft.com/azure/azure-government/documentation-government-overview-dod",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Azure Files and Microsoft Entra ID DoD IL5 scope in Azure Government."
         }
       ],
       "controls": [
@@ -1396,7 +1585,9 @@
       },
       "proofByCloud": {
         "commercial": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-ops/actions/runs/52654904306",
+          "testRef": "tests/deploy/SecurityWaivers.Tests.ps1; tests/deploy/Invoke-FederalAvdDeploy.Tests.ps1"
         },
         "azure-usgov": {
           "status": "not_assessed"
@@ -1440,6 +1631,20 @@
           "url": "https://learn.microsoft.com/defender-endpoint/deployment-vdi-microsoft-defender-antivirus",
           "addedUtc": "2026-12-29T00:00:00Z",
           "summary": "Scope FSLogix AV exclusions narrowly to profile virtual disk extensions and retain guest telemetry."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t16-learn-dod-overview",
+          "url": "https://learn.microsoft.com/azure/azure-government/documentation-government-overview-dod",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Microsoft Defender for Endpoint DoD IL5 scope in Azure Government."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t16-learn-intune-gov",
+          "url": "https://learn.microsoft.com/intune/fundamentals/government-service",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Intune GCC High and DoD support for Defender for Endpoint security settings management."
         }
       ],
       "controls": [
@@ -1482,13 +1687,17 @@
       },
       "proofByCloud": {
         "commercial": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-landing-zone/actions/runs/52654432699",
+          "testRef": "build/tests/ci/test_secure_defaults_gate.py"
         },
         "azure-usgov": {
           "status": "not_assessed"
         },
         "m365-gcch": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-landing-zone/actions/runs/52654432699",
+          "testRef": "build/tests/ci/test_secure_defaults_gate.py"
         },
         "dod": {
           "status": "not_assessed"
@@ -1536,6 +1745,13 @@
           "url": "https://learn.microsoft.com/azure/backup/azure-file-share-backup-overview",
           "addedUtc": "2026-12-29T00:00:00Z",
           "summary": "Protect Tier 0 recovery assets with immutable Recovery Services vault backups in production estates."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t17-learn-dod-overview",
+          "url": "https://learn.microsoft.com/azure/azure-government/documentation-government-overview-dod",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Azure Backup, Key Vault, and Azure Monitor DoD IL5 scope in Azure Government."
         }
       ],
       "controls": [
@@ -1592,10 +1808,14 @@
       },
       "proofByCloud": {
         "commercial": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-ops/actions/runs/52654904306",
+          "testRef": "tests/deploy/SecurityWaivers.Tests.ps1; avd-landing-zone/tests/deploy/SecurityWaivers.Tests.ps1 (runs/52654432699); avd-current-state/tests/SecurityWaivers.Tests.ps1 (runs/52632245064)"
         },
         "azure-usgov": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-ops/actions/runs/52654904306",
+          "testRef": "tests/deploy/SecurityWaivers.Tests.ps1; avd-landing-zone/tests/deploy/SecurityWaivers.Tests.ps1 (runs/52654432699); avd-current-state/tests/SecurityWaivers.Tests.ps1 (runs/52632245064)"
         },
         "m365-gcch": {
           "status": "not_assessed"
@@ -1643,9 +1863,23 @@
         {
           "type": "learn",
           "id": "avd-t18-learn-policy-builtins",
-          "url": "https://github.com/Azure/azure-policy",
+          "url": "https://learn.microsoft.com/azure/governance/policy/samples/built-in-policies",
           "addedUtc": "2026-12-29T00:00:00Z",
-          "summary": "Track upstream Azure Policy built-in definitions and enforce repository hygiene checks against hidden Unicode smuggling."
+          "summary": "Reference built-in Azure Policy definitions and enforce repository hygiene checks against hidden Unicode smuggling."
+        },
+        {
+          "type": "upstream-pr",
+          "id": "avd-t18-upstream-azure-policy",
+          "url": "https://github.com/Azure/azure-policy",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Track upstream Azure Policy built-in definitions across Commercial and Azure Government."
+        },
+        {
+          "type": "learn",
+          "id": "avd-t18-learn-dod-overview",
+          "url": "https://learn.microsoft.com/azure/azure-government/documentation-government-overview-dod",
+          "addedUtc": "2026-12-30T00:00:00Z",
+          "summary": "Document Azure Resource Manager governance and policy scope in Azure Government DoD IL5 regions."
         }
       ],
       "controls": [
@@ -1700,16 +1934,24 @@
       },
       "proofByCloud": {
         "commercial": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-assess/actions/runs/52654941366",
+          "testRef": "tests/check_threat_register.py; tests/check_threat_radar.py; avd-landing-zone/build/tests/ci/test_secure_defaults_gate.py (runs/52654432699); avd-ops/scripts/ops/check_hygiene.py (runs/52654904306)"
         },
         "azure-usgov": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-assess/actions/runs/52654941366",
+          "testRef": "tests/check_threat_register.py; tests/check_threat_radar.py; avd-landing-zone/build/tests/ci/test_secure_defaults_gate.py (runs/52654432699); avd-ops/scripts/ops/check_hygiene.py (runs/52654904306)"
         },
         "m365-gcch": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-assess/actions/runs/52654941366",
+          "testRef": "tests/check_threat_register.py; tests/check_threat_radar.py; avd-landing-zone/build/tests/ci/test_secure_defaults_gate.py (runs/52654432699); avd-ops/scripts/ops/check_hygiene.py (runs/52654904306)"
         },
         "dod": {
-          "status": "not_assessed"
+          "status": "static_verified",
+          "ciRef": "https://github.com/avd-ops/avd-assess/actions/runs/52654941366",
+          "testRef": "tests/check_threat_register.py; tests/check_threat_radar.py; avd-landing-zone/build/tests/ci/test_secure_defaults_gate.py (runs/52654432699); avd-ops/scripts/ops/check_hygiene.py (runs/52654904306)"
         }
       }
     }

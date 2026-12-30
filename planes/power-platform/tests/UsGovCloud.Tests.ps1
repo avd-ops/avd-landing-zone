@@ -143,6 +143,13 @@ Describe 'C26 Cloud Environment Contract and Zero-Commercial-URI AST Guard' {
         $c26.clouds.commercial.powerPlatform.pacCloud | Should -Be 'Public'
         $c26.clouds.usgov.powerPlatform.pacCloud | Should -Be 'UsGovHigh'
         $c26.clouds.usgov.powerPlatform.dataverseSuffixes | Should -Contain 'crm.microsoftdynamics.us'
+        $commVnet = @($c26.clouds.commercial.capabilities.powerPlatformVnetInjectionRegions)
+        $govVnet = @($c26.clouds.usgov.capabilities.powerPlatformVnetInjectionRegions)
+        $commVnet.Count | Should -Be 34
+        $commVnet | Should -Contain 'eastus'
+        $commVnet | Should -Not -Contain 'eastus2'
+        $govVnet | Should -Be @('usgovtexas', 'usgovvirginia')
+        $govVnet | Should -Not -Contain 'usgovarizona'
 
         if (Test-Path -LiteralPath $script:assessC26Path) {
             $localHash = (Get-FileHash -LiteralPath $script:c26Path -Algorithm SHA256).Hash

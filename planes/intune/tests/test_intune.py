@@ -579,7 +579,7 @@ $summary = & '{SCRIPTS_DIR / "Remove-AvdIntune.ps1"}' `
         raw_bytes = c26_path.read_bytes()
         self.assertEqual(
             hashlib.sha256(raw_bytes).hexdigest(),
-            "49cef352b93a46266087aaaf83bff7b97597ef2c387d4c8a364f4b7a87fd804b",
+            "1f7bf112fc47b98f97f1da0def19342e21b5c7b388b3434a5fdbbf2cd1f456fe",
         )
         c26 = json.loads(raw_bytes.decode("utf-8"))
         self.assertEqual(c26["schema"], "avd-cloud-environments/v1")
