@@ -263,7 +263,7 @@ Describe 'Mocked AzureUSGovernment / GCC High Execution & Fail-Closed Cloud Boun
                     capabilityStatus = 'Enabled'
                     servicePlans     = @(
                         @{ servicePlanName = 'SHAREPOINTENTERPRISE'; provisioningStatus = 'Success' },
-                        @{ servicePlanName = 'TEAMS1'; provisioningStatus = 'Success' },
+                        @{ servicePlanName = 'TEAMS_AR_GCCHIGH'; provisioningStatus = 'Success' },
                         @{ servicePlanName = 'OFFICESUBSCRIPTION'; provisioningStatus = 'Success' }
                     )
                 }
