@@ -1,6 +1,0 @@
-{
-  "displayName": "[avd-ops] Physical Windows Endpoints",
-  "description": "Excludes AVD session hosts and Windows 365 Cloud PCs.",
-  "platform": "windows10AndLater",
-  "rule": "(device.operatingSystemSKU -ne \"ServerRdsh\") and (device.model -notContains \"Cloud PC\") and (device.deviceName -notContains \"avd-\")"
-}

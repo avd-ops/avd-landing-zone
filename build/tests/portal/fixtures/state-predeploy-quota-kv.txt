@@ -1,5 +1,0 @@
-PS /home/admin/avd-landing-zone> (command)
-...
-Deployment portal: paste this output into https://nickprignano.github.io/avd-landing-zone/portal/ for the next step.
-<<<AVDLZ-STATE {"v":1,"stage":"predeploy","status":"notready","fix":false,"context":{"usersGroup":"AVD Users","adminsGroup":"AVD Admins","environment":"prod","namePrefix":"avdlz","parameterFile":"parameters/prod.bicepparam","location":"northcentralus"},"counts":{"pass":36,"fail":2,"warn":0,"fixed":0,"skip":0},"failures":[{"id":"quota","area":"Subscription","check":"standardDASv5Family vCPU quota","detail":"6 free, 16 needed","remediation":"Request a quota increase (Portal > Quotas) or reduce host count/size.","data":{"limit":10,"used":4,"quotaName":"standardDASv5Family","location":"northcentralus","needed":16}},{"id":"kv-softdeleted","area":"Subscription","check":"No soft-deleted Key Vault blocking the vault name","detail":"Deleted, purge-protected: kvavdlzprodabc123","remediation":"Recover it (Undo-AzKeyVaultRemoval) and redeploy into it, or change namePrefix.","data":{"vaults":["kvavdlzprodabc123"]}}],"warnings":[]} AVDLZ-STATE>>>
-PS /home/admin/avd-landing-zone>

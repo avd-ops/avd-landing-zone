@@ -1,6 +1,0 @@
-{
-  "@odata.type": "#microsoft.graph.deviceEnrollmentLimitConfiguration",
-  "displayName": "[avd-ops-hardening] Device Enrollment Limit",
-  "description": "Limits enrolled devices per user (default 5 for standard posture, tightened to 3 for itar-cui at runtime).",
-  "limit": 5
-}
